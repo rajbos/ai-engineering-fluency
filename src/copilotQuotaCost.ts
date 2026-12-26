@@ -22,6 +22,8 @@ const COPILOT_GROUP = 'GitHub Copilot';
 const USD_PER_CREDIT = 0.01;
 /** Rounding in the reading (0.1 credit) is not untracked usage. */
 const MIN_UNTRACKED_USD = 0.005;
+/** Below this, what is left after a subtraction is floating-point noise, not a cost. */
+const FLOAT_NOISE_USD = 1e-9;
 
 type CopilotCosts = Pick<PeriodStats, 'estimatedCost' | 'estimatedCostCopilot' | 'billingGroupCosts' | 'untrackedCopilotCostUsd'>;
 
@@ -31,7 +33,7 @@ export function trackedBillingGroupCosts(period: CopilotCosts): Record<string, n
 	if (!period.billingGroupCosts || untracked <= 0) { return period.billingGroupCosts; }
 	const { [COPILOT_GROUP]: total = 0, ...others } = period.billingGroupCosts;
 	const tracked = total - untracked;
-	return tracked > MIN_UNTRACKED_USD ? { [COPILOT_GROUP]: tracked, ...others } : others;
+	return tracked > FLOAT_NOISE_USD ? { [COPILOT_GROUP]: tracked, ...others } : others;
 }
 
 /**

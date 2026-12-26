@@ -402,7 +402,7 @@ function buildMetricsGroups(stats: DetailedStats, projections: Projections): Met
 	const selectedProvidersCostRows = buildProvidersCostRows(stats, projections, allProviders);
 	const costRows: MetricRow[] = [
 		...selectedProvidersCostRows,
-		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: 'Based on GitHub Copilot AI Credit rates (1 credit = $0.01) — this is what Copilot will bill you. UBB = Usage Based Billing. The month also includes usage GitHub counted outside this machine, when a quota reading is available.', icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
+		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: localize('details.copilotCostTooltip'), icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
 	];
 	const activityRows: MetricRow[] = [
 		{ label: 'Sessions', icon: '📂', color: '#66aaff', today: formatNumber(stats.today.sessions), last30Days: formatNumber(stats.last30Days.sessions), month: formatNumber(stats.month.sessions), lastMonth: formatNumber(stats.lastMonth.sessions), projected: formatNumber(projections.projectedSessions) },
@@ -474,16 +474,16 @@ function getProviderIcon(provider: string): string {
 function providerCardSubText(stats: DetailedStats, provider: string): string {
 	const { cloudAgentCostUsd = 0, untrackedCopilotCostUsd = 0 } = provider === 'GitHub Copilot' ? stats.month : {};
 	const parts = [
-		...(cloudAgentCostUsd > 0 ? [`${formatCost(cloudAgentCostUsd)} cloud agent`] : []),
-		...(untrackedCopilotCostUsd > 0 ? [`${formatCost(untrackedCopilotCostUsd)} not in local sessions`] : []),
+		...(cloudAgentCostUsd > 0 ? [localizeFormat('details.provider.cloudAgentPart', formatCost(cloudAgentCostUsd))] : []),
+		...(untrackedCopilotCostUsd > 0 ? [localizeFormat('details.provider.untrackedPart', formatCost(untrackedCopilotCostUsd))] : []),
 	];
-	return parts.length > 0 ? `Cost this month (incl. ${parts.join(', ')})` : 'Cost this month';
+	return parts.length > 0 ? localizeFormat('details.provider.costThisMonthIncluding', parts.join(', ')) : localize('details.provider.costThisMonth');
 }
 
 /** Card tooltip line explaining the untracked part of the Copilot cost. */
 function untrackedCostHint(stats: DetailedStats, provider: string): string {
 	if (provider !== 'GitHub Copilot' || !stats.month.untrackedCopilotCostUsd) { return ''; }
-	return "\n\nIncludes usage GitHub counted this month that this machine's sessions do not show: other devices, web chat, code review and other agents.";
+	return `\n\n${localize('details.provider.untrackedHint')}`;
 }
 
 /** Builds a single clickable provider card; clicking toggles it in/out of `excludedProviders`. */
@@ -524,7 +524,7 @@ function buildProviderTotalCard(stats: DetailedStats, allProviders: string[]): H
 	card.append(
 		el('div', 'provider-card-label', '∑ Total (selected)'),
 		el('div', 'provider-card-value', formatCost(sumBillingGroupCosts(stats.month.billingGroupCosts, included))),
-		el('div', 'provider-card-sub', 'Cost this month')
+		el('div', 'provider-card-sub', localize('details.provider.costThisMonth'))
 	);
 	return card;
 }

@@ -65,6 +65,15 @@ test('withUntrackedCopilotCost: no local Copilot usage still gets a Copilot cost
 	assert.deepEqual(trackedBillingGroupCosts(result), { Anthropic: 4 });
 });
 
+test('withUntrackedCopilotCost: a tracked cost below the rounding tolerance is kept', () => {
+	const input = month({ estimatedCost: 0.003, estimatedCostCopilot: 0.003, billingGroupCosts: { 'GitHub Copilot': 0.003 } });
+	const near = (actual: number | undefined, expected: number): void => assert.ok(Math.abs((actual ?? NaN) - expected) < 1e-9, `${actual} is not ${expected}`);
+	const twice = withUntrackedCopilotCost(withUntrackedCopilotCost(input, 1), 1);
+	near(twice.billingGroupCosts?.['GitHub Copilot'], 1);
+	near(twice.estimatedCostCopilot, 1);
+	near(withUntrackedCopilotCost(twice, null).billingGroupCosts?.['GitHub Copilot'], 0.003);
+});
+
 test('trackedBillingGroupCosts: leaves out only the untracked part', () => {
 	assert.deepEqual(trackedBillingGroupCosts(withUntrackedCopilotCost(month(), 25)), { 'GitHub Copilot': 10, Anthropic: 4 });
 	assert.deepEqual(trackedBillingGroupCosts(month()), { 'GitHub Copilot': 10, Anthropic: 4 });

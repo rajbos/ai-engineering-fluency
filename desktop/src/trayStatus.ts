@@ -10,6 +10,7 @@
 import type { DetailedStats } from '../../src/types';
 import {
     formatStatusBarTokens,
+    hasNothingToShow,
     statusBarCostValues,
     statusBarPeriods,
     statusBarTokenValues,
@@ -63,11 +64,11 @@ export function buildTrayStatus(stats: DetailedStats | null, options: TrayStatus
         return { menuLabel: 'Loading token usage…', tooltip: `${TRAY_APP_NAME}\nLoading token usage…` };
     }
     // Same rule as the status bar's "no session data" text.
-    if (stats.today.sessions === 0 && stats.last30Days.sessions === 0) {
+    const showCost = options.showCost ?? TRAY_SHOW_COST;
+    if (hasNothingToShow(stats, showCost)) {
         return { menuLabel: 'No session data found', tooltip: `${TRAY_APP_NAME}\nNo session data found` };
     }
     const showTokens = options.showTokens ?? TRAY_SHOW_TOKENS;
-    const showCost = options.showCost ?? TRAY_SHOW_COST;
     const lines: string[] = [];
     if (showTokens !== 'none') {
         const values = statusBarTokenValues(showTokens, stats, (v) => formatStatusBarTokens(v, options.compactNumbers, options.locale));

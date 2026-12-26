@@ -59,10 +59,9 @@ test('a quota reading raises the computed month\'s Copilot cost, and signing out
 	assert.deepEqual(stored.map(r => r?.usedCredits ?? null), [2_500, null], 'stored for the other hosts, then removed');
 });
 
-test('an account without a metered quota stores nothing and removes nothing', async () => {
+test('a lookup without a metered quota stores nothing and removes nothing', async () => {
 	const { internals, detailed, stored } = makeAccount();
 	internals.logCopilotPlanResult({ planInfo: { copilot_plan: 'business', quota_snapshots: { premium_interactions: { entitlement: 0, unlimited: true } } } });
-	internals.clearPreferredAccountBudgetState();
 	internals.refreshBudgetDependentUi();
 	await internals._quotaStoreQueue;
 	assert.equal(detailed.month.estimatedCostCopilot, 10);

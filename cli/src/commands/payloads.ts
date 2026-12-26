@@ -52,6 +52,16 @@ export function createEmptyDetailsPayload(now = new Date(), budget: BudgetStatus
 	};
 }
 
+/**
+ * Details payload when no session files were found: empty, unless a stored quota reading shows
+ * Copilot usage from elsewhere this month, which is then reported with its cost and budget.
+ */
+export function createNoSessionsDetailsPayload(stats: DetailedStats) {
+	return stats.month.untrackedCopilotCostUsd
+		? createDetailsPayload(stats)
+		: createEmptyDetailsPayload(stats.lastUpdated, budgetFromDetailedStats(stats));
+}
+
 /** Empty chart payload — built by the shared chart builder, see analysis.ts. */
 export { createEmptyChartPayload } from '../analysis';
 

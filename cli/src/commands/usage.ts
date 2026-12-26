@@ -8,9 +8,8 @@ import { ProgressTracker } from '../progress';
 import type { PeriodStats, ModelUsage } from '../../../src/types';
 import { getModelTier } from '../../../src/tokenEstimation';
 import { shouldOutputJson } from '../commandUtils';
-import { budgetFromDetailedStats, createDetailsPayload, createEmptyDetailsPayload } from './payloads';
-import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
-import { getBudgetConfig } from '../config';
+import { budgetFromDetailedStats, createDetailsPayload, createNoSessionsDetailsPayload } from './payloads';
+import { formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 export const usageCommand = new Command('usage')
@@ -26,13 +25,7 @@ export const usageCommand = new Command('usage')
 		progress.done();
 
 		if (files.length === 0) {
-			// Budget is still reported (with zero spend) so scripts see a stable shape.
-			const budget = computeBudgetStatus(getBudgetConfig(), { monthTokens: 0, monthCostUsd: 0 });
-			if (json) {
-				process.stdout.write(JSON.stringify(createEmptyDetailsPayload(new Date(), budget)));
-			} else {
-				console.log(chalk.yellow('⚠️  No session files found.'));
-			}
+			await reportWithoutSessions(json);
 			return;
 		}
 
@@ -63,6 +56,21 @@ export const usageCommand = new Command('usage')
 
 		console.log(chalk.dim(`Last updated: ${stats.lastUpdated.toLocaleString()}\n`));
 	});
+
+/** No session files: the budget is still reported so scripts see a stable shape, and so is Copilot usage from elsewhere. */
+async function reportWithoutSessions(json: boolean): Promise<void> {
+	const stats = await calculateDetailedStats([]);
+	if (json) {
+		process.stdout.write(JSON.stringify(createNoSessionsDetailsPayload(stats)));
+		return;
+	}
+	console.log(chalk.yellow('⚠️  No session files found.'));
+	if (!stats.month.untrackedCopilotCostUsd) { return; }
+	console.log(chalk.bold('\n📆 This Month'));
+	printCopilotCost(stats.month);
+	console.log();
+	printBudget(budgetFromDetailedStats(stats));
+}
 
 /** Prints the monthly budget state, when a budget is configured. */
 function printBudget(budget: BudgetStatus | null): void {

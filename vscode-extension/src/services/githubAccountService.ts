@@ -66,7 +66,7 @@ export class GitHubAccountService {
 	copilotQuotaReading: CreditSnapshot | undefined;
 	/** Writes of the stored reading, one after the other, so a removal cannot be overtaken by an earlier write. */
 	private _quotaStoreQueue: Promise<void> = Promise.resolve();
-	/** Whether this window stored a reading, and so has one to remove. */
+	/** Whether there may be a stored reading to remove; a lookup without a quota leaves another window's alone. */
 	private _quotaStored = false;
 	/** Copilot budget per GitHub account signed in to VS Code (not only the one this extension prefers). */
 	_accountBudgets: AccountBudget[] = [];
@@ -324,8 +324,6 @@ export class GitHubAccountService {
 			this._accountBudgets = [];
 			this._accountBudgetsRefreshSeq++;
 			this.lookupHealth.reset();
-			// An earlier session may have stored a reading even when this one's lookup never succeeded.
-			this._quotaStored = true;
 			this.clearPreferredAccountBudgetState();
 			this.pushAccountBudgetsToPanels();
 			this.refreshBudgetDependentUi();
@@ -604,6 +602,9 @@ export class GitHubAccountService {
 		if (invalidateInFlight) {
 			this._preferredPlanGeneration++;
 			this._preferredPlanAccountId = undefined;
+			// The account is gone (signed out, session removed, switched), so its stored reading goes too:
+			// an earlier window may have stored one even when this one's lookup never succeeded.
+			this._quotaStored = true;
 			this.setCopilotQuotaReading(undefined);
 		}
 		this._copilotPlanResolved = undefined;
@@ -616,8 +617,9 @@ export class GitHubAccountService {
 	 */
 	private setCopilotQuotaReading(reading: CreditSnapshot | undefined): void {
 		this.copilotQuotaReading = reading;
-		const stored = getGitHubAuthProviderId() === PUBLIC_GITHUB_AUTH_PROVIDER_ID ? reading : undefined;
-		if (!stored && !this._quotaStored) { return; }
+		const isGitHubCom = getGitHubAuthProviderId() === PUBLIC_GITHUB_AUTH_PROVIDER_ID;
+		const stored = isGitHubCom ? reading : undefined;
+		if (!stored && !(this._quotaStored && isGitHubCom)) { return; }
 		this._quotaStored = stored !== undefined;
 		this._quotaStoreQueue = this._quotaStoreQueue
 			.then(() => this.storeQuotaReading(stored ?? null))
