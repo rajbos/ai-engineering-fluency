@@ -83,10 +83,11 @@ const TWO_FORM_SESSIONS: ReadonlyArray<[tool: string, pattern: RegExp]> = [
 ];
 
 function sessionIdentity(sessionFile: string, homeDir: string): string {
-	// One Copilot CLI session can be read from its events.jsonl or from session-store.db.
-	const copilotCli = extractCopilotCliSessionId(sessionFile);
-	if (copilotCli) { return `copilot-cli:${copilotCli.toLowerCase()}`; }
+	// First, as path functions only split on backslashes on Windows, and the ID must not depend on that.
 	const slashed = sessionFile.replace(/\\/g, '/');
+	// One Copilot CLI session can be read from its events.jsonl or from session-store.db.
+	const copilotCli = extractCopilotCliSessionId(slashed);
+	if (copilotCli) { return `copilot-cli:${copilotCli.toLowerCase()}`; }
 	for (const [tool, pattern] of TWO_FORM_SESSIONS) {
 		const id = pattern.exec(slashed)?.[1];
 		if (id) { return `${tool}:${tool === 'opencode' ? id : id.toLowerCase()}`; }

@@ -84,8 +84,8 @@ const runGitCredential: RunGitCredential = (input, env) => execFileSync(trustedE
  * git would use for this repository. `GH_TOKEN` and `GITHUB_TOKEN` are not read on purpose.
  */
 export function resolveSyncToken(repository: string, env: NodeJS.ProcessEnv = process.env, run: RunGitCredential = runGitCredential): string | undefined {
-	const own = usableToken(env[SYNC_TOKEN_ENV]);
-	if (own) { return own; }
+	// A token that was set but is malformed must not fall back to git's, which can often do much more.
+	if (env[SYNC_TOKEN_ENV]?.trim()) { return usableToken(env[SYNC_TOKEN_ENV]); }
 	// Every way git and its helpers can ask a question is off: this runs from hooks.
 	const gitEnv: NodeJS.ProcessEnv = { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' };
 	delete gitEnv.GIT_DIR;

@@ -62,6 +62,7 @@ test('the kind of environment and its name are detected, and a chosen name wins'
 test('the sync token wins, then git is asked without any prompt', () => {
 	const never = (): string => { throw new Error('git was called'); };
 	assert.equal(resolveSyncToken('o/r', { AI_ENGINEERING_FLUENCY_SYNC_TOKEN: ` ${TOKEN}\n` }, never), TOKEN);
+	assert.equal(resolveSyncToken('o/r', { AI_ENGINEERING_FLUENCY_SYNC_TOKEN: 'two words' }, never), undefined, 'a malformed token does not fall back to git');
 
 	let seen: { input: string; env: NodeJS.ProcessEnv } | undefined;
 	const token = resolveSyncToken('o/r', { GIT_DIR: '/repo/.git', GIT_ASKPASS: 'ask', GH_TOKEN: 'other', GITHUB_TOKEN: 'other' }, (input, env) => {

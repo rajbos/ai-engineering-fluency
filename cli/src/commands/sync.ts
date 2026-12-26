@@ -155,7 +155,7 @@ function describeResult(result: SyncResult, repository: string, environment: Usa
 		case 'unchanged': return { text: `Nothing new to sync to ${repository}.` };
 		case 'throttled': return { text: 'Skipped: the last attempt was less than 15 minutes ago. Use --now to sync anyway.' };
 		case 'busy': return { text: 'Another sync is running.' };
-		case 'no-credential': return { text: `No GitHub credential found. Sign in to github.com with git, or set ${SYNC_TOKEN_ENV}.`, failed: true };
+		case 'no-credential': return { text: `No usable GitHub credential found. Sign in to github.com with git, or set ${SYNC_TOKEN_ENV} to a valid token.`, failed: true };
 	}
 }
 
