@@ -117,6 +117,8 @@ test('a sub-agent transcript without turns gets no interactions from the day spl
 	const totals = (rows: UsageSyncRow[]): number[] => [rows.length, rows.reduce((sum, row) => sum + row.interactions, 0), rows.reduce((sum, row) => sum + row.tokens, 0)];
 	assert.deepEqual(totals(sessionUsageRows(data(0), undefined, home)), [2, 0, 100]);
 	assert.deepEqual(totals(sessionUsageRows(data(4), undefined, home)), [2, 4, 100]);
+	assert.deepEqual(totals(sessionUsageRows(data(3), undefined, home)), [2, 3, 100], 'rounding adds no turn');
+	assert.deepEqual(totals(sessionUsageRows(data(1), undefined, home)), [2, 1, 100]);
 });
 
 test('a day with only a billed charge is kept, so the cost adds up to the session total', () => {

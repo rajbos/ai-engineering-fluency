@@ -48,7 +48,9 @@ Prompts, responses, file names and local paths are never stored.
 
 ### Rules that prevent wrong totals
 
-1. **Deduplicate on (session ID, day) when reading**, keeping the highest count. A
+1. **Take each session from one environment when reading**: the one with the highest total for it,
+   with all its days. Comparing per day is not enough: days follow each machine's own time zone,
+   and containers usually run in UTC, so one session can be dated differently on each side. A
    container that mounts the host's `~/.claude`, or keeps it in a volume across rebuilds,
    reports the same sessions under a second environment.
 2. **Never drop a stored session because it is gone locally.** Transcripts get cleaned up, and

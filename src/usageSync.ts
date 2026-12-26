@@ -112,6 +112,21 @@ export function monthOf(day: string): string {
 	return day.slice(0, 7);
 }
 
+/**
+ * Split a whole `total` in proportion to `weights`, so the parts add up to it exactly. The day
+ * split of a session gives each day at least one turn, which can add up to more than it had.
+ */
+export function apportion(total: number, weights: readonly number[]): number[] {
+	const sum = weights.reduce((a, b) => a + b, 0);
+	if (sum <= 0) { return weights.map(() => 0); }
+	const shares = weights.map(weight => weight * total / sum);
+	const parts = shares.map(Math.floor);
+	const byRemainder = shares.map((share, i) => ({ i, rest: share - parts[i] })).sort((a, b) => b.rest - a.rest || a.i - b.i);
+	const missing = Math.round(total) - parts.reduce((a, b) => a + b, 0);
+	for (const { i } of byRemainder.slice(0, Math.max(0, missing))) { parts[i]++; }
+	return parts;
+}
+
 /** Collapse rows for the same session and day (one session found in two places), keeping the highest count. */
 export function dedupeUsageRows(rows: Iterable<UsageSyncRow>): UsageSyncRow[] {
 	const byKey = new Map<string, UsageSyncRow>();
@@ -175,14 +190,20 @@ function isSyncModel(value: unknown): value is UsageSyncModel {
 		&& [model.cachedReadTokens, model.cacheCreationTokens].every(count => count === undefined || isCount(count));
 }
 
-function isUsageRow(value: unknown): value is UsageSyncRow {
-	const row = value as Partial<UsageSyncRow> | null;
-	return typeof row === 'object' && row !== null
-		&& typeof row.session === 'string' && row.session.length > 0
-		&& typeof row.day === 'string' && DAY.test(row.day)
-		&& typeof row.editor === 'string'
-		&& (row.repository === undefined || typeof row.repository === 'string')
-		&& isCount(row.tokens) && isCount(row.interactions) && isCount(row.costUsd)
+function isText(value: unknown): value is string {
+	return typeof value === 'string' && value.length > 0;
+}
+
+function hasValidNumbers(row: Partial<UsageSyncRow>): boolean {
+	return [row.tokens, row.interactions, row.costUsd].every(isCount)
 		&& typeof row.models === 'object' && row.models !== null && !Array.isArray(row.models)
 		&& Object.values(row.models).every(isSyncModel);
+}
+
+function isUsageRow(value: unknown): value is UsageSyncRow {
+	if (typeof value !== 'object' || value === null) { return false; }
+	const row = value as Partial<UsageSyncRow>;
+	return isText(row.session) && isText(row.editor) && isText(row.day) && DAY.test(row.day)
+		&& (row.repository === undefined || isText(row.repository))
+		&& hasValidNumbers(row);
 }

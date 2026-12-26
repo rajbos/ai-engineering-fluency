@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import {
+	apportion,
 	dedupeUsageRows,
 	mergeUsageRows,
 	parseUsageSyncFile,
@@ -58,6 +59,15 @@ test('environment IDs are safe path segments and stay distinct for look-alike na
 	}
 	assert.notEqual(syncEnvironmentId('my laptop'), syncEnvironmentId('my-laptop'));
 	assert.equal(usageSyncPath('box-1', '2026-12'), 'usage/v1/box-1/2026-12.json');
+});
+
+test('turns are split over days without adding or losing any', () => {
+	assert.deepEqual(apportion(3, [2, 2]), [2, 1]);
+	assert.deepEqual(apportion(2, [1, 1, 1, 1]), [1, 1, 0, 0]);
+	assert.deepEqual(apportion(7, [3, 0, 4]), [3, 0, 4], 'an exact split is left alone');
+	assert.deepEqual(apportion(0, [1, 1]), [0, 0]);
+	assert.deepEqual(apportion(5, [0, 0]), [0, 0]);
+	assert.deepEqual(apportion(5, []), []);
 });
 
 test('duplicate rows keep the highest count, whatever their order', () => {

@@ -39,7 +39,7 @@ import { sessionContributesToTotals } from '../../../src/sessionCounting';
 import { createSessionAttributesCache } from '../../../src/sessionRepository';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../../src/tokenEstimation';
 import type { DailyRollupEntry, ModelUsage } from '../../../src/types';
-import { dedupeUsageRows, syncSessionId, type UsageSyncEnvironment, type UsageSyncModel, type UsageSyncRow } from '../../../src/usageSync';
+import { apportion, dedupeUsageRows, syncSessionId, type UsageSyncEnvironment, type UsageSyncModel, type UsageSyncRow } from '../../../src/usageSync';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 import { repositoryIdentity } from '../../../src/workspaceGrouping';
 
@@ -81,14 +81,15 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 	// Drops local remotes and any credential in the URL.
 	const identity = repositoryIdentity(repository);
 	const useActual = effectiveTokens(data) === data.actualTokens;
-	return Object.entries(dailyRollupsFromCliData(data, exactCost))
-		.map(([day, rollup]): UsageSyncRow => ({
+	const days = Object.entries(dailyRollupsFromCliData(data, exactCost));
+	const turns = apportion(Math.max(0, data.interactions), days.map(([, rollup]) => rollup.interactions));
+	return days
+		.map(([day, rollup], i): UsageSyncRow => ({
 			session,
 			day,
 			editor: data.editorSource,
 			...(identity ? { repository: identity } : {}),
-			// The day split counts at least one turn per day, but a sub-agent transcript has none.
-			interactions: data.interactions > 0 ? Math.round(rollup.interactions) : 0,
+			interactions: turns[i],
 			tokens: Math.round(useActual ? rollup.actualTokens : rollup.tokens),
 			costUsd: dayCostUsd(rollup, data.editorSource),
 			models: syncModels(rollup.modelUsage),
