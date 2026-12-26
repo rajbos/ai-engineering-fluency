@@ -25,6 +25,7 @@ import { queryCommand } from './commands/query';
 import { budgetCommand } from './commands/budget';
 import { backlogCommand } from './commands/backlog';
 import { creditLedgerCommand } from './commands/creditLedger';
+import { syncCommand } from './commands/sync';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
 import { setWslScanDisabled } from '../../src/wslDiscovery';
 
@@ -42,12 +43,13 @@ export function createProgram(): Command {
 		.option('--no-wsl', 'Windows only: do not scan running WSL distros for session files');
 
 	// Initialise / tear-down cache around every sub-command
-	program.hook('preAction', () => {
+	program.hook('preAction', (_program, actionCommand) => {
 		if (program.opts().wsl === false) { setWslScanDisabled(true); }
 		if (program.opts().cache === false) {
 			disableCache();
 		} else {
-			loadCache();
+			// `sync` runs from hooks with a tight time limit, so it loads the cache only once it needs it.
+			if (actionCommand !== syncCommand) { loadCache(); }
 			saveCacheOnSignals();
 		}
 	});
@@ -76,6 +78,7 @@ export function createProgram(): Command {
 	program.addCommand(budgetCommand);
 	program.addCommand(backlogCommand);
 	program.addCommand(creditLedgerCommand);
+	program.addCommand(syncCommand);
 
 	return program;
 }

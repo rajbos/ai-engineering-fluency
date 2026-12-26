@@ -1,0 +1,190 @@
+/**
+ * The parts of `sync` around the session walk: settings from the environment, the credential
+ * lookup, the local state that throttles runs, and the upload itself. The file format and merge
+ * rules are shared (src/usageSync.ts), as are the GitHub calls (src/usageSyncGithub.ts).
+ */
+import { execFileSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import {
+	mergeUsageRows,
+	monthOf,
+	parseUsageSyncFile,
+	serializeUsageSyncFile,
+	sha256Hex,
+	syncEnvironmentId,
+	usageSyncPath,
+	USAGE_SYNC_VERSION,
+	type UsageSyncEnvironment,
+	type UsageSyncRow,
+} from '../../src/usageSync';
+import { assertPrivateRepository, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../../src/usageSyncGithub';
+import { trustedExecutable } from '../../src/utils/trustedExecutable';
+import { writeFileAtomic } from './cliCache';
+import { getCacheDir } from './dataDir';
+import { mkdirPrivateSync } from './privateFsSync';
+
+export const SYNC_REPO_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_REPO';
+export const SYNC_TOKEN_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_TOKEN';
+export const SYNC_ENVIRONMENT_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT';
+
+export const SYNC_INTERVAL_MS = 15 * 60_000;
+const CREDENTIAL_TIMEOUT_MS = 5_000;
+
+/** The repository to sync to; undefined when sync is not set up. Throws on an unusable value. */
+export function syncRepositoryFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const raw = env[SYNC_REPO_ENV]?.trim();
+	if (!raw) { return undefined; }
+	const repository = parseSyncRepository(raw);
+	if (!repository) { throw new Error(`${SYNC_REPO_ENV} must be <owner>/<repository>`); }
+	return repository;
+}
+
+function environmentType(env: NodeJS.ProcessEnv, exists: (file: string) => boolean): string {
+	if (env.CODESPACES === 'true') { return 'codespace'; }
+	if (env.GITHUB_ACTIONS === 'true' || env.CI === 'true') { return 'ci'; }
+	if (env.REMOTE_CONTAINERS === 'true' || env.DEVCONTAINER === 'true') { return 'devcontainer'; }
+	if (env.KUBERNETES_SERVICE_HOST || env.container || exists('/.dockerenv') || exists('/run/.containerenv')) { return 'container'; }
+	return env.WSL_DISTRO_NAME ? 'wsl' : 'local';
+}
+
+/** Where this is running: a name the user chose, else the codespace's or the host's. */
+export function detectSyncEnvironment(
+	env: NodeJS.ProcessEnv = process.env,
+	hostname: string = os.hostname(),
+	exists: (file: string) => boolean = fs.existsSync,
+): UsageSyncEnvironment {
+	const type = environmentType(env, exists);
+	const name = env[SYNC_ENVIRONMENT_ENV]?.trim() || (type === 'codespace' && env.CODESPACE_NAME?.trim()) || hostname || type;
+	return { id: syncEnvironmentId(name), name, type };
+}
+
+function usableToken(value: string | undefined): string | undefined {
+	const token = value?.trim();
+	return token && /^[\x21-\x7e]+$/.test(token) ? token : undefined;
+}
+
+export type RunGitCredential = (input: string, env: NodeJS.ProcessEnv) => string;
+
+const runGitCredential: RunGitCredential = (input, env) => execFileSync(trustedExecutable('git'), ['credential', 'fill'], {
+	input,
+	env,
+	// Not the current folder: a repository's own config could name another credential helper.
+	cwd: os.homedir(),
+	encoding: 'utf8',
+	stdio: ['pipe', 'pipe', 'ignore'],
+	timeout: CREDENTIAL_TIMEOUT_MS,
+	windowsHide: true,
+});
+
+/**
+ * The credential for the upload, read on every run and never stored: the sync token, else what
+ * git would use for this repository. `GH_TOKEN` and `GITHUB_TOKEN` are not read on purpose.
+ */
+export function resolveSyncToken(repository: string, env: NodeJS.ProcessEnv = process.env, run: RunGitCredential = runGitCredential): string | undefined {
+	const own = usableToken(env[SYNC_TOKEN_ENV]);
+	if (own) { return own; }
+	// Every way git and its helpers can ask a question is off: this runs from hooks.
+	const gitEnv: NodeJS.ProcessEnv = { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' };
+	delete gitEnv.GIT_DIR;
+	delete gitEnv.GIT_WORK_TREE;
+	try {
+		const output = run(`protocol=https\nhost=github.com\npath=${repository}.git\n\n`, gitEnv);
+		return usableToken(/^password=(.*)$/m.exec(output)?.[1]);
+	} catch {
+		return undefined;
+	}
+}
+
+export interface SyncState {
+	repository: string;
+	environmentId: string;
+	/** When a run last started, whether it worked or not. */
+	lastRunAt?: string;
+	/** Hash per month of the local rows that were last uploaded. */
+	uploaded: Record<string, string>;
+}
+
+export function syncStatePath(): string { return path.join(getCacheDir(), 'usage-sync.json'); }
+
+/** The state for this destination; a different repository or environment starts empty. */
+export function readSyncState(repository: string, environmentId: string, filePath: string = syncStatePath()): SyncState {
+	try {
+		const state = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<SyncState> | null;
+		if (state?.repository === repository && state.environmentId === environmentId && typeof state.uploaded === 'object' && state.uploaded !== null) {
+			return state as SyncState;
+		}
+	} catch { /* none yet, or unreadable: everything is compared with the repository again */ }
+	return { repository, environmentId, uploaded: {} };
+}
+
+export function writeSyncState(state: SyncState, filePath: string = syncStatePath()): void {
+	mkdirPrivateSync(path.dirname(filePath));
+	writeFileAtomic(filePath, JSON.stringify(state));
+}
+
+/** Whether the last run was less than the interval ago. A time in the future (clock change) does not count. */
+export function isSyncThrottled(state: SyncState, now: number = Date.now()): boolean {
+	const age = now - Date.parse(state.lastRunAt ?? '');
+	return age >= 0 && age < SYNC_INTERVAL_MS;
+}
+
+export interface SyncUploadOptions {
+	repository: string;
+	environment: UsageSyncEnvironment;
+	/** Every row of this machine, all months. */
+	rows: readonly UsageSyncRow[];
+	state: SyncState;
+	/** Called only when there is something to upload. */
+	getToken: () => string | undefined;
+	saveState: (state: SyncState) => void;
+	github?: Omit<UsageSyncGithubDeps, 'token'>;
+	now?: () => Date;
+}
+
+export type SyncUploadResult = { status: 'unchanged' } | { status: 'no-credential' } | { status: 'synced'; months: string[] };
+
+const NO_ROWS_HASH = sha256Hex('[]');
+
+/** Months whose local rows differ from the last upload, newest first so an interrupted run has the latest. */
+function changedMonths(rows: readonly UsageSyncRow[], uploaded: Record<string, string>): Array<[month: string, hash: string]> {
+	const byMonth = new Map<string, UsageSyncRow[]>(Object.keys(uploaded).map(month => [month, []]));
+	for (const row of rows) {
+		const month = monthOf(row.day);
+		const monthRows = byMonth.get(month);
+		if (monthRows) { monthRows.push(row); } else { byMonth.set(month, [row]); }
+	}
+	return [...byMonth]
+		.map(([month, monthRows]): [string, string] => [month, monthRows.length > 0 ? sha256Hex(JSON.stringify(monthRows)) : NO_ROWS_HASH])
+		.filter(([month, hash]) => uploaded[month] !== hash)
+		.sort(([a], [b]) => b.localeCompare(a));
+}
+
+/** Upload the months that changed. The repository is checked to be private before the first write. */
+export async function uploadUsage(options: SyncUploadOptions): Promise<SyncUploadResult> {
+	const { repository, environment, rows } = options;
+	const pending = changedMonths(rows, options.state.uploaded);
+	if (pending.length === 0) { return { status: 'unchanged' }; }
+	const token = options.getToken();
+	if (!token) { return { status: 'no-credential' }; }
+	const deps: UsageSyncGithubDeps = { ...options.github, token };
+	await assertPrivateRepository(deps, repository);
+
+	const months: string[] = [];
+	let state = options.state;
+	for (const [month, hash] of pending) {
+		const written = await updateRepositoryFile(deps, repository, usageSyncPath(environment.id, month), `usage: ${environment.id} ${month}`, storedText => {
+			const stored = storedText === undefined ? undefined : parseUsageSyncFile(storedText);
+			const merged = mergeUsageRows(stored?.rows ?? [], rows, month);
+			if (JSON.stringify(merged) === JSON.stringify(stored?.rows ?? [])) { return undefined; }
+			return serializeUsageSyncFile({ version: USAGE_SYNC_VERSION, environment, month, updatedAt: (options.now?.() ?? new Date()).toISOString(), rows: merged });
+		});
+		if (written) { months.push(month); }
+		// Saved per month, so a run that is cut short continues where it stopped.
+		state = { ...state, uploaded: { ...state.uploaded, [month]: hash } };
+		options.saveState(state);
+	}
+	return months.length > 0 ? { status: 'synced', months } : { status: 'unchanged' };
+}

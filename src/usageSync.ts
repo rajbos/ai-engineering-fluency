@@ -1,0 +1,160 @@
+/**
+ * File format and merge rules of the private-repository usage sync
+ * (docs/specs/private-repo-sync.md).
+ *
+ * Every environment (laptop, container, codespace) writes its own files, one per month:
+ * `usage/v1/<environment-id>/<yyyy-mm>.json`. A file holds one row per session and day. Rows
+ * carry numbers, model and editor names, the repository and an opaque session ID: never
+ * prompts, responses, file names or local paths.
+ */
+import { createHash } from 'crypto';
+
+import { extractCopilotCliSessionId } from './copilotCliOtel';
+
+export const USAGE_SYNC_VERSION = 1;
+
+export interface UsageSyncModel {
+	/** Includes cache reads and cache writes, as in ModelUsage. */
+	inputTokens: number;
+	outputTokens: number;
+	cachedReadTokens?: number;
+	cacheCreationTokens?: number;
+}
+
+/** One session on one day. */
+export interface UsageSyncRow {
+	/** Opaque ID, the same for one session wherever its log is read; see syncSessionId(). */
+	session: string;
+	/** `yyyy-mm-dd`. */
+	day: string;
+	editor: string;
+	/** Normalized git remote, e.g. `github.com/owner/name`; absent when the session has none. */
+	repository?: string;
+	interactions: number;
+	tokens: number;
+	/** Exact GitHub Copilot billing when the session recorded it, else an estimate. */
+	costUsd: number;
+	models: Record<string, UsageSyncModel>;
+}
+
+export interface UsageSyncEnvironment {
+	id: string;
+	name: string;
+	/** `local`, `wsl`, `container`, `devcontainer`, `codespace` or `ci`. */
+	type: string;
+}
+
+export interface UsageSyncFile {
+	version: typeof USAGE_SYNC_VERSION;
+	environment: UsageSyncEnvironment;
+	/** `yyyy-mm`. */
+	month: string;
+	updatedAt: string;
+	rows: UsageSyncRow[];
+}
+
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const DAY = /^\d{4}-(?:0[1-9]|1[0-2])-\d{2}$/;
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+export function sha256Hex(text: string): string {
+	return createHash('sha256').update(text).digest('hex');
+}
+
+/**
+ * An ID that is the same when one session is read from two places, such as `~/.claude` on the
+ * host and the same folder mounted in a container under another user. It is hashed, because a
+ * path can hold user and project names.
+ *
+ * Most tools name the session file or its folder after a UUID, so the path from that UUID on
+ * identifies the session (a sub-agent's log keeps an ID of its own). Without one, the path below
+ * the home folder is used.
+ */
+export function syncSessionId(sessionFile: string, homeDir: string): string {
+	return sha256Hex(sessionIdentity(sessionFile, homeDir)).slice(0, 24);
+}
+
+function sessionIdentity(sessionFile: string, homeDir: string): string {
+	// One Copilot CLI session can be read from its events.jsonl or from session-store.db.
+	const copilotCli = extractCopilotCliSessionId(sessionFile);
+	if (copilotCli) { return `copilot-cli:${copilotCli.toLowerCase()}`; }
+	const slashed = sessionFile.replace(/\\/g, '/');
+	const home = `${homeDir.replace(/\\/g, '/').replace(/\/+$/, '')}/`;
+	const relative = home.length > 1 && slashed.toLowerCase().startsWith(home.toLowerCase()) ? slashed.slice(home.length) : slashed;
+	const uuid = UUID.exec(relative);
+	return uuid ? relative.slice(uuid.index).toLowerCase() : relative;
+}
+
+/** A folder name for an environment: readable, safe in a URL path, and distinct per name. */
+export function syncEnvironmentId(name: string): string {
+	const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+	return `${slug || 'environment'}-${sha256Hex(name).slice(0, 8)}`;
+}
+
+export function usageSyncPath(environmentId: string, month: string): string {
+	return `usage/v${USAGE_SYNC_VERSION}/${environmentId}/${month}.json`;
+}
+
+export function monthOf(day: string): string {
+	return day.slice(0, 7);
+}
+
+/** Collapse rows for the same session and day (one session found in two places), keeping the highest count. */
+export function dedupeUsageRows(rows: Iterable<UsageSyncRow>): UsageSyncRow[] {
+	const byKey = new Map<string, UsageSyncRow>();
+	for (const row of rows) {
+		const key = `${row.session}\0${row.day}`;
+		const kept = byKey.get(key);
+		if (!kept || row.tokens > kept.tokens || (row.tokens === kept.tokens && row.interactions > kept.interactions)) { byKey.set(key, row); }
+	}
+	return [...byKey.values()].sort((a, b) => a.day.localeCompare(b.day) || a.session.localeCompare(b.session));
+}
+
+/**
+ * The rows of one month after a sync. A session this machine still has usage for replaces
+ * everything stored for it, so a re-attributed day leaves nothing behind. Any other stored
+ * session is kept: transcripts are cleaned up and a rebuilt container starts empty, but the
+ * usage happened. `local` holds the rows of every month.
+ */
+export function mergeUsageRows(stored: readonly UsageSyncRow[], local: readonly UsageSyncRow[], month: string): UsageSyncRow[] {
+	const localSessions = new Set(local.map(row => row.session));
+	// The repository can no longer be looked up once its folder is gone, so a known one is kept.
+	const knownRepository = new Map(stored.filter(row => row.repository).map(row => [row.session, row.repository]));
+	return dedupeUsageRows([
+		...stored.filter(row => !localSessions.has(row.session)),
+		...local.filter(row => monthOf(row.day) === month).map(row => {
+			const repository = row.repository ?? knownRepository.get(row.session);
+			return repository ? { ...row, repository } : row;
+		}),
+	]);
+}
+
+/** One row per line, so the repository's history shows which sessions changed. */
+export function serializeUsageSyncFile(file: UsageSyncFile): string {
+	const { rows, ...head } = file;
+	const lines = rows.map(row => `  ${JSON.stringify(row)}`).join(',\n');
+	return `${JSON.stringify(head).slice(0, -1)},"rows":[${lines ? `\n${lines}\n` : ''}]}\n`;
+}
+
+/** Throws when the file is not one this version can safely rewrite, so it is never overwritten. */
+export function parseUsageSyncFile(text: string): UsageSyncFile {
+	let parsed: unknown;
+	try { parsed = JSON.parse(text); } catch { throw new Error('the stored usage file is not valid JSON'); }
+	const file = parsed as Partial<Omit<UsageSyncFile, 'version'>> & { version?: unknown } | null;
+	if (typeof file?.version === 'number' && file.version > USAGE_SYNC_VERSION) {
+		throw new Error('the stored usage file was written by a newer version; update this CLI');
+	}
+	if (file?.version !== USAGE_SYNC_VERSION || typeof file.month !== 'string' || !MONTH.test(file.month) || !Array.isArray(file.rows) || !file.rows.every(isUsageRow)) {
+		throw new Error('the stored usage file has an unknown format');
+	}
+	return file as UsageSyncFile;
+}
+
+function isUsageRow(value: unknown): value is UsageSyncRow {
+	const row = value as Partial<UsageSyncRow> | null;
+	return typeof row === 'object' && row !== null
+		&& typeof row.session === 'string' && row.session.length > 0
+		&& typeof row.day === 'string' && DAY.test(row.day)
+		&& typeof row.tokens === 'number' && typeof row.interactions === 'number'
+		&& typeof row.models === 'object' && row.models !== null;
+}
