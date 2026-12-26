@@ -22,6 +22,7 @@ import {
 	type WorkspaceGroup,
 } from '../../../src/workspaceGrouping';
 import { readWorkspaceGitInfo, prefetchWorkspaceGroupingProbes } from '../../../src/workspaceGroupingProbes';
+import { parseGitRemoteUrl } from '../../../src/workspaceHelpers';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -666,6 +667,18 @@ test('repositoryIdentity normalises remote URL forms', () => {
 		assert.equal(repositoryIdentity(local), undefined, `local remote ${local} names no hosted repository`);
 	}
 	assert.equal(repositoryIdentity('(unknown)'), undefined);
+});
+
+test('a relative origin in a git config is a local folder, not a GitHub repository', () => {
+	const origin = (url: string) => parseGitRemoteUrl(`[remote "origin"]\n\turl = ${url}\n`);
+	for (const local of ['clients/acme', 'clients/acme.git', 'acme', 'a/b:c', '../clients/acme', '/srv/acme/widget', 'clients\\\\acme']) {
+		assert.equal(repositoryIdentity(origin(local)), undefined, local);
+	}
+	assert.equal(origin('clients/acme'), './clients/acme');
+	for (const hosted of ['https://github.com/acme/widget.git', 'git@github.com:acme/widget.git', 'ssh://git@github.com:22/acme/widget', 'github.com:acme/widget']) {
+		assert.equal(origin(hosted), hosted);
+		assert.equal(repositoryIdentity(origin(hosted)), 'github.com/acme/widget');
+	}
 });
 
 test('repositoryIdentity keeps hosts and namespaces apart', () => {
