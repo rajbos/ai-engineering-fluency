@@ -1,6 +1,10 @@
 {
   "schemaVersion": 1,
   "skills": {
+    "copilot-cost-discovery": {
+      "status": "modelled-by",
+      "skill": "ai-workflow-credits"
+    },
     "discover-debug-log-schema": {
       "status": "exempt",
       "reason": "Read-only. Reads VS Code Copilot Chat debug logs under the user's home/AppData, makes no network calls, runs no programs and writes nothing. Privacy note (trigger 6): by default it prints only field paths, types, counts and model IDs; field values (which can hold prompts and paths) appear only behind the explicit --include-examples flag, so the default output is safe to paste into a chat or CI log."

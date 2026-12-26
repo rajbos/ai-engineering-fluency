@@ -131,3 +131,6 @@ vscode-extension/pi-test-*/
 vscode-extension/pi-discover-*/
 vscode-extension/ctt-otel-test-*/
 vscode-extension/skipped-files-test-*/
+
+# APM dependencies
+apm_modules/
