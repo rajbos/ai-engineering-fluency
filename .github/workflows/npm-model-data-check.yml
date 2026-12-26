@@ -13,7 +13,7 @@ name: npm Model Data Check
 
 on:
   schedule:
-    - cron: '37 9 * * *' # daily 09:37 UTC, after update-model-data.yml (08:15)
+    - cron: '35 8 * * *' # daily 08:35 UTC, after update-model-data.yml (runs at 08:15)
   workflow_dispatch:
   pull_request:
     paths:
