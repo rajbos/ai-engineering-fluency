@@ -78,9 +78,12 @@ function gitdirPointerTarget(folder: string, text: string): string | undefined {
 	return (process.platform === 'win32' ? path.win32 : path.posix).resolve(folder, text.slice(prefix.length, end));
 }
 
-/** Whether git accepts this `HEAD`. It reads the first 255 bytes only. */
+/**
+ * Whether git accepts this `HEAD`. It reads the first 255 bytes only. A linked `HEAD` never counts:
+ * git judges it by the text of the link, not by the file it leads to, so the contents say nothing.
+ */
 async function isValidHead(file: string): Promise<boolean> {
-	if (!(await isLocalProbeTarget(file))) { return false; }
+	if (await fs.promises.readlink(file).then(() => true, () => false)) { return false; }
 	const head = await readSmallFile(file);
 	return typeof head === 'object' && /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/.test(head.text.slice(0, 255));
 }

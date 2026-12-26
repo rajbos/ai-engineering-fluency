@@ -188,6 +188,38 @@ test('a long-path spelling of a local drive is still discovered', { skip: proces
 	});
 });
 
+test('scan roots typed or saved with the long-path prefix are scanned as plain drive paths', { skip: process.platform !== 'win32' && 'needs a Windows drive path' }, async () => {
+	await withTempDir(async (dir) => {
+		const wt = makeFolder(dir, 'wt', makeFolder(dir, 'main/.git/worktrees/wt'));
+		const prefixed = `\\\\?\\${dir}`;
+		const { service, state, posted } = makeService({ 'worktrees.scanRoots': [prefixed] });
+		const git = stubExecFile();
+		try {
+			assert.deepEqual(service.buildInitialWorktreeRoots(), [dir]);
+			await service.maybeStartBackgroundWorktreeScan();
+			await service.discoverAndSendWorktreeRoots(sessionsIn([dir]));
+			assert.deepEqual(state.get('worktrees.scanRoots'), [dir]);
+			await service.diagHandleScanWorktrees({ rootPaths: [prefixed] });
+		} finally {
+			git.restore();
+		}
+		assert.deepEqual((state.get(WorktreeService.WORKTREE_BG_SCAN_RESULT_KEY) as { worktrees: { path: string }[] }).worktrees.map(w => w.path), [wt]);
+		assert.deepEqual(state.get('worktrees.scanRoots'), [dir]);
+		assert.deepEqual(posted.filter(m => m.command === 'worktreeScanRootSkipped'), []);
+		assert.equal(posted.find(m => m.command === 'worktreeScanComplete')?.totalWorktrees, 1);
+	});
+});
+
+test('a .git marker that became a link to a share after the walk is not opened', async () => {
+	await withTempDir(async (dir) => {
+		const marker = path.join(makeFolder(dir, 'wt'), '.git');
+		const service = makeService({}).service as unknown as { resolveWorktreeRootFromMarker(marker: string, found: string[]): Promise<string | null> };
+		await withShareLinks([marker], async () => {
+			assert.equal(await service.resolveWorktreeRootFromMarker(marker, []), null);
+		});
+	});
+});
+
 test('both scans skip persisted network roots and worktrees whose .git points to one', async () => {
 	await withTempDir(async (dir) => {
 		const main = makeFolder(dir, 'main/.git/worktrees/good');
@@ -317,12 +349,27 @@ function makeUsableRepos(outer: string): string[] {
 	];
 }
 
+/** A `HEAD` that links to a valid one. Git looks at the link itself. Empty where links need privileges. */
+function linkedHeadRepo(outer: string): string[] {
+	const repo = makeRepo(outer, 'linked-head');
+	const head = path.join(repo, '.git', 'HEAD');
+	fs.renameSync(head, path.join(repo, 'local-head'));
+	try {
+		fs.symlinkSync('../local-head', head, 'file');
+	} catch (e) {
+		if (process.platform === 'win32' && (e as NodeJS.ErrnoException).code === 'EPERM') { return []; }
+		throw e;
+	}
+	return [repo];
+}
+
 /** `.git` directories git skips, so that its search goes on to the parent. */
 function makeUnusableRepos(outer: string): string[] {
 	return [
 		makeFolder(outer, 'no-git'),
 		makeRepo(outer, 'no-head', g => fs.rmSync(path.join(g, 'HEAD'))),
 		makeRepo(outer, 'junk-head', g => fs.writeFileSync(path.join(g, 'HEAD'), 'junk\n')),
+		...linkedHeadRepo(outer),
 		makeRepo(outer, 'no-objects', g => fs.rmdirSync(path.join(g, 'objects'))),
 		makeRepo(outer, 'no-refs', g => fs.rmdirSync(path.join(g, 'refs'))),
 		makeRepo(outer, 'commondir', g => fs.writeFileSync(path.join(g, 'commondir'), '../nowhere\n')),

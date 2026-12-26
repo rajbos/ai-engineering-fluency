@@ -55,6 +55,12 @@ async function isLocalDirectory(root: string): Promise<boolean> {
 	try { return (await fs.promises.stat(root)).isDirectory(); } catch { return false; }
 }
 
+/** A scan root as a plain drive path when it was typed or saved as `\\?\C:\...`; others are unchanged. */
+function plainScanRoot(root: string): string {
+	const plain = _stripWindowsLongPathPrefix(root);
+	return /^[a-z]:[\\/]/i.test(plain) ? plain : root;
+}
+
 /**
  * A discovered git worktree row for the diagnostics Worktrees tab. `files`/`folders`/`bytes`
  * are -1 while their (expensive) size walk is still pending; `pushed` is "?" until the
@@ -152,7 +158,7 @@ export class WorktreeService {
 
   async diagHandleScanWorktrees(message: any): Promise<void> {
     const rootPaths: string[] = Array.isArray(message.rootPaths)
-      ? message.rootPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim())
+      ? message.rootPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => plainScanRoot(p.trim()))
       : [];
     await this.host.context.globalState.update("worktrees.scanRoots", rootPaths);
     if (!this.host.panels.analysis) { return; }
@@ -440,6 +446,8 @@ export class WorktreeService {
    * worktree root, or null.
    */
   private async resolveWorktreeRootFromMarker(markerFile: string, foundRoots: string[]): Promise<string | null> {
+    // The walk only collects regular files, but it can take minutes: look again right before the read.
+    if (!(await isLocalProbeTarget(markerFile))) { return null; }
     let firstLine = "";
     try {
       const handle = await fs.promises.open(markerFile, "r");
@@ -1005,7 +1013,7 @@ export class WorktreeService {
    */
   private async mergeAndPersistWorktreeRoots(newRoots: string[]): Promise<string[]> {
     const existing = this.host.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    const merged = dedupePathList([...existing, ...newRoots]);
+    const merged = dedupePathList([...existing.map(plainScanRoot), ...newRoots]);
     await this.host.context.globalState.update("worktrees.scanRoots", merged);
     return merged;
   }
@@ -1027,7 +1035,7 @@ export class WorktreeService {
   /** Union of persisted scan roots and known-folder roots, for the initial diagnostics render. */
   buildInitialWorktreeRoots(): string[] {
     const persisted = this.host.context.globalState.get<string[]>("worktrees.scanRoots") ?? [];
-    return dedupePathList([...persisted, ...this.getKnownFolderWorktreeRoots()]);
+    return dedupePathList([...persisted.map(plainScanRoot), ...this.getKnownFolderWorktreeRoots()]);
   }
 
   /**
