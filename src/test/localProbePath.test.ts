@@ -229,13 +229,15 @@ test('parseCodeWorkspaceFolders leaves out share and device folders untouched an
 	await withTempDir(async (dir) => {
 		const local = path.join(dir, 'local');
 		fs.mkdirSync(local);
+		// The result has the long name; a temp folder can be a short one (`RUNNER~1`).
+		const realLocal = fs.realpathSync.native(local);
 		const file = path.join(dir, 'team.code-workspace');
 		const folders: object[] = [{ uri: SHARE_URI }, { path: 'local' }, { path: local }];
 		// Only Windows' own `path` module reads these as absolute.
 		if (onWindows) { folders.push({ path: `${SHARE}\\repo` }, { path: '//pa02-share.invalid/share/repo' }, { path: '\\\\?\\UNC\\pa02-share.invalid\\share' }); }
 		fs.writeFileSync(file, JSON.stringify({ folders }));
 		assertShareUntouched(() => {
-			assert.deepEqual(parseCodeWorkspaceFolders(file), [local, local]);
+			assert.deepEqual(parseCodeWorkspaceFolders(file), [realLocal, realLocal]);
 			assert.deepEqual(parseCodeWorkspaceFolders(`${SHARE}\\team.code-workspace`), []);
 		});
 	});
@@ -261,9 +263,11 @@ test('a workspace folder that is a local link to a share is never followed', asy
 		const original = { lstatSync: raw.lstatSync, readlinkSync: raw.readlinkSync, native: native.native };
 		const links: Record<string, string> = { [link]: `${SHARE}\\repo`, [viaLink]: link };
 		const followed: string[] = [];
-		raw.lstatSync = (p, ...rest) => String(p) in links ? { isSymbolicLink: () => true } : original.lstatSync(p, ...rest);
-		raw.readlinkSync = (p, ...rest) => links[String(p)] ?? original.readlinkSync(p, ...rest);
-		native.native = (p) => { if (p in links) { followed.push(p); } return original.native(p); };
+		// Under Windows path rules the target of `via-link` is looked up as `\\tmp\\...` on Linux.
+		const target = (p: unknown) => links[String(p)] ?? (onWindows ? undefined : links[String(p).replace(/\\/g, '/')]);
+		raw.lstatSync = (p, ...rest) => target(p) !== undefined ? { isSymbolicLink: () => true } : original.lstatSync(p, ...rest);
+		raw.readlinkSync = (p, ...rest) => target(p) ?? original.readlinkSync(p, ...rest);
+		native.native = (p) => { if (target(p) !== undefined) { followed.push(p); } return original.native(p); };
 		try {
 			assertShareUntouched(() => {
 				assert.deepEqual(parseCodeWorkspaceFolders(file), [realLocal, realLocal]);

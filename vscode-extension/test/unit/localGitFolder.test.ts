@@ -341,6 +341,49 @@ test('a repository inside a folder whose .git points to a share is allowed, unle
 	});
 });
 
+test('a pointer is judged whole: long multibyte paths are followed to their end, unreadable ones refused', async () => {
+	await withTempDir(async (dir) => {
+		// Over 8192 bytes but under 4096 characters: cut short, it would name some missing local folder.
+		const target = path.join(dir, ...Array(35).fill('\u6f22'.repeat(80)), 'link');
+		assert.ok(target.length < 4096 && Buffer.byteLength(target) > 8192);
+		const local = makeFolder(dir, 'long-local', target);
+		const evil = [makeFolder(dir, 'long', target)];
+		const write = (name: string, content: string | Buffer) => {
+			evil.push(makeFolder(dir, name, 'x'));
+			fs.writeFileSync(path.join(evil.at(-1)!, '.git'), content);
+		};
+		write('oversized', `gitdir: ${path.join(dir, 'x')}${'\n'.repeat(20_000)}`);
+		write('not-utf8', Buffer.concat([Buffer.from(`gitdir: ${path.join(dir, 'x')}`), Buffer.from([0xff, 0x0a])]));
+		assert.equal(await isLocalGitFolder(local), true, 'the same long path is fine when it is not a link');
+		// Under Windows path rules the target is looked up as `\\tmp\\...` on Linux.
+		await withShareLinks([target, path.win32.resolve(target)], async () => {
+			for (const folder of evil) { assert.equal(await isLocalGitFolder(folder), false, folder); }
+		});
+	});
+});
+
+test('a pointer is read as git reads it: nothing trimmed or cut but the closing line breaks', async () => {
+	await withTempDir(async (dir) => {
+		// Each names a link into the share; without its tail, a missing local folder.
+		const targets = ['\u00a0', '\u2028x'].map(tail => path.join(dir, `main${tail}`));
+		await withShareLinks(targets.flatMap(t => [t, path.win32.resolve(t)]), async () => {
+			for (const [i, target] of targets.entries()) { assert.equal(await isLocalGitFolder(makeFolder(dir, `wt-${i}`, target)), false, JSON.stringify(target)); }
+		});
+	});
+});
+
+test('an oversized HEAD, or a ref beyond the bytes git reads, does not end the search', async () => {
+	await withTempDir(async (dir) => {
+		const outer = makeFolder(dir, 'outer', NETWORK_PATHS[0]);
+		const withHead = (name: string, head: string) => makeRepo(outer, name, g => fs.writeFileSync(path.join(g, 'HEAD'), head));
+		await withShareLinks([], async () => {
+			assert.equal(await isLocalGitFolder(withHead('long-branch', `ref: refs/heads/${'b'.repeat(300)}\n`)), true);
+			assert.equal(await isLocalGitFolder(withHead('late-ref', `ref:${' '.repeat(260)}refs/heads/main\n`)), false);
+			assert.equal(await isLocalGitFolder(withHead('huge', `ref: refs/heads/main\n${'x'.repeat(20_000)}`)), false);
+		});
+	});
+});
+
 test('the installed git stops, or searches on, exactly where the check above assumes', () => {
 	return withTempDir(async (dir) => {
 		const outer = makeRepo(dir, 'outer');
@@ -354,7 +397,8 @@ test('the installed git stops, or searches on, exactly where the check above ass
 		for (const text of ['junk\n', 'gitdir: ../nowhere\n']) {
 			const folder = makeFolder(outer, 'bad-file');
 			fs.writeFileSync(path.join(folder, '.git'), text);
-			assert.throws(() => found(folder), /not a git repository|invalid gitfile/, text);
+			// The exit status, not the message: git's wording differs per version.
+			assert.throws(() => found(folder), (e: { status?: unknown }) => typeof e.status === 'number' && e.status !== 0, text);
 		}
 	});
 });
