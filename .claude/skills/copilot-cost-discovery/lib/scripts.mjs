@@ -21,6 +21,18 @@ const INLINE_E = /^(?:-[a-z]*[ep]|--eval|--print)$/;
 /** Flags of package managers that have a value. */
 const VALUE_FLAG = /^(?:-C|-F|-w|--dir|--filter|--prefix|--workspace|--cwd)$/;
 const IMPORT = /(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"](\.{1,2}\/[^'"\n]+)['"]/g;
+const RUBY_IMPORT = /\brequire_relative[\s(]+['"]([^'"\n]+)['"]/g;
+const PYTHON_IMPORT = /^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., \t]+))/gm;
+
+/** Calls that start another program, in JavaScript, Python, Ruby and Perl. Not `regex.exec(...)`. */
+const LAUNCH = new RegExp('(?<!function\\s+|def\\s+)(?<![\\w.$])(?:'
+	+ '(?:(?:child_process|childProcess|cp|exec|execa|shell|os|subprocess)\\.)?'
+	+ '(spawn|spawnSync|spawnAsync|exec|execSync|execAsync|execFile|execFileSync|execFileAsync|fork|execa|execaSync|getExecOutput|Worker|Popen|popen|check_call|check_output|call|system)'
+	+ '|subprocess\\.(?:run|getoutput|getstatusoutput)|os\\.(?:exec|spawn)\\w+|asyncio\\.create_subprocess_\\w+)\\b', 'g');
+const SHELL_TEMPLATE = /(?<![\w$])\$(?:\([^)]*\))?`((?:\\.|[^`\\])*)`/g;
+const BACKTICKS = /`([^`\n]+)`/g;
+/** Words in the arguments of a call that are no argument themselves. */
+const NO_VALUE = /^(?:new|await|true|false|null|undefined|None|True|False|import\.meta\.\w+)$/;
 
 const FOLDER = /\$\((?:dirname|pwd|cd|git rev-parse)\b[^()]*\)/g;
 
@@ -58,6 +70,87 @@ export function startedBy(code) {
 		for (const name of names) if (name) packageScripts.set(name, isRun || (packageScripts.get(name) ?? false));
 	}
 	return { files: [...files], required: [...required], packageScripts, opaque };
+}
+
+/**
+ * The arguments of a call from `start`, just after its opening bracket, as words of a command line. Lists are
+ * flattened, `path.join(...)` and `a + b` become one word, and what is not a literal becomes `$X`. Objects and
+ * named arguments are options, so they are left out.
+ */
+function argumentWords(code, start, close = ')') {
+	const words = [];
+	let glue = false;
+	let i = start;
+	const push = word => {
+		if (glue && words.length) words.push(words.pop() + word); else words.push(word);
+		glue = false;
+	};
+	/** Skips to the end of a value: a comma or closing bracket at this level. */
+	const skipValue = () => {
+		for (let depth = 0; i < code.length; i++) {
+			const c = code[i];
+			if (/['"`]/.test(c)) { literal(); i--; continue; }
+			if (depth === 0 && /[,)\]}]/.test(c)) return;
+			if (/[([{]/.test(c)) depth++;
+			if (/[)\]}]/.test(c)) depth--;
+		}
+	};
+	const literal = () => {
+		const quote = code[i];
+		let text = '';
+		for (i++; i < code.length && code[i] !== quote; i++) {
+			if (code[i] === '\\') { i++; text += code[i] === 'n' ? '\n' : code[i] ?? ''; } else text += code[i];
+		}
+		i++;
+		return quote === '`' ? text.replace(/\$\{[^}]*\}/g, '$X') : text;
+	};
+	for (let depth = 0; i < code.length;) {
+		const c = code[i];
+		if (depth === 0 && c === close) break;
+		if (/['"`]/.test(c)) { push(literal()); continue; }
+		if (c === '{') { i++; for (let braces = 1; i < code.length && braces; i++) { if (/['"`]/.test(code[i])) { literal(); i--; } else if (code[i] === '{') braces++; else if (code[i] === '}') braces--; } continue; }
+		if (c === '+') glue = true;
+		else if (/[([]/.test(c)) depth++;
+		else if (/[)\]]/.test(c)) depth--;
+		const name = /^\.{0,3}[A-Za-z_$][\w$.]*/.exec(code.slice(i, i + 200))?.[0].replace(/^\.+/, '');
+		if (!name || code[i - 1] === ')') { i++; continue; }
+		i += code.slice(i).indexOf(name) + name.length;
+		const next = /^\s*(\(|=(?![=>]))?/.exec(code.slice(i, i + 50));
+		if (next[1] === '=') { skipValue(); continue; }
+		if (next[1] === '(') {
+			if (!/(?:^|\.)(?:join|resolve)$/.test(name)) continue;
+			const inner = argumentWords(code, i + next[0].length);
+			push(inner.words.join('/'));
+			i = inner.end + 1;
+			continue;
+		}
+		if (/^[furbFURB]{1,2}$/.test(name) && /['"]/.test(code[i])) continue;
+		if (/^process\.(?:execPath|argv0)$/.test(name)) push('node');
+		else if (name === 'sys.executable') push('python');
+		else if (!NO_VALUE.test(name)) push('$X');
+	}
+	return { words, end: i };
+}
+
+/**
+ * The command lines that a JavaScript, Python, Ruby or Perl file starts. A command that begins with `$X` is
+ * one that the file only knows at runtime.
+ */
+export function childCommands(code, path) {
+	const commands = [];
+	const loose = /\.(?:rb|pl)$/.test(path);
+	for (const match of code.matchAll(LAUNCH)) {
+		const after = match.index + match[0].length;
+		const open = (loose ? /^(?:\s*\(|[ \t]+(?=['"]))/ : /^\s*\(/).exec(code.slice(after, after + 50));
+		if (!open) continue;
+		const { words } = argumentWords(code, after + open[0].length, open[0].endsWith('(') ? ')' : '\n');
+		if (!words.length) continue;
+		commands.push(`${/^(?:fork|Worker)$/.test(match[1]) ? 'node ' : ''}${words.join(' ')}`);
+		// `sh -c` and the like have a whole command line as one argument.
+		commands.push(...words.slice(1).filter(word => /\s/.test(word)));
+	}
+	for (const [, text] of code.matchAll(loose ? BACKTICKS : SHELL_TEMPLATE)) commands.push(text.replace(/\$\{[^}]*\}|#\{[^}]*\}/g, '$X'));
+	return commands;
 }
 
 /** Joins a relative path to the folder of `from`. */
@@ -152,7 +245,26 @@ export function scriptCheck(rest, repo) {
 					if (!file) return true;
 					add(file);
 				}
+				if (path.endsWith('.py')) {
+					for (const [, from, names] of code.matchAll(PYTHON_IMPORT)) {
+						for (const name of from ? [from] : names.split(',').map(n => n.trim().split(/\s/)[0])) {
+							// Without a file here it is a package or the standard library.
+							const module = name.replace(/^\.+/, '').replaceAll('.', '/');
+							if (module) for (const file of [`${module}.py`, `${module}/__init__.py`]) [join(path, file), file].filter(p => tree.has(p)).forEach(add);
+						}
+					}
+				}
+				if (path.endsWith('.rb')) {
+					for (const [, target] of code.matchAll(RUBY_IMPORT)) {
+						const file = join(path, target.replace(/(?:\.rb)?$/, '.rb'));
+						if (!tree.has(file)) return true;
+						add(file);
+					}
+				}
 				for (const file of code.match(SCRIPT) ?? []) if (file.includes('/')) find(file).forEach(add);
+				for (const command of childCommands(code, path)) {
+					if (/^\s*\$X(?![/\w])/.test(command) || !await follow(startedBy(command))) return true;
+				}
 			} else if (!await follow(startedBy(code))) return true;
 		}
 		return false;
