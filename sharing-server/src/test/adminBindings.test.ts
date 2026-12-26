@@ -9,6 +9,7 @@
  *  - a different ID presenting a bound login (any case) is refused and audited
  *  - removing a login revokes and unbinds; re-adding re-binds on the next sign-in
  *  - a renamed admin loses the role until the new login is listed; the binding then moves
+ *  - emptying or unsetting the whole configuration revokes what it granted, and only that
  *  - ADMIN_GITHUB_IDS pins admins by ID without a binding
  *  - upgrade migration binds existing admins instead of demoting or re-opening them
  *  - /admin shows the bindings; a non-admin still cannot reach it
@@ -22,6 +23,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../app.js';
 import {
 	ADMIN_ENV_ACTOR, closeDb, getAdminBindings, getDb, getRecentAuditLog, getUserByGithubId,
@@ -218,6 +220,91 @@ describe('admin login bindings (trust on first use)', () => {
 		// After migration, a squatter on the migrated login is refused.
 		captureWarnings(() => upsertUser(970099, 'BIND-ALICE', null, null));
 		assert.equal(isAdmin(970099), false);
+	});
+
+	// Unset and empty must behave the same: Terraform omits the variable when it is empty, and
+	// .env.example ships it empty. ' , ' and an ID typo leave nobody listed either.
+	for (const [name, logins, ids] of [
+		['unset', undefined, undefined], ['empty', '', ''], ['only separators', ' , ', ','], ['no valid ID', '', 'not-an-id'],
+	] as const) {
+		const clearConfig = () => {
+			if (logins === undefined) delete process.env.ADMIN_GITHUB_LOGINS; else process.env.ADMIN_GITHUB_LOGINS = logins;
+			if (ids === undefined) delete process.env.ADMIN_GITHUB_IDS; else process.env.ADMIN_GITHUB_IDS = ids;
+		};
+
+		test(`removing the last configured admin (${name}) revokes it at startup`, async () => {
+			process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
+			process.env.ADMIN_GITHUB_IDS = '970010';
+			const alice = upsertUser(970001, 'bind-alice', null, null);
+			upsertUser(970010, 'bind-pinned', null, null);
+			syncAdminLogins();
+			assert.equal(isAdmin(970001) && isAdmin(970010), true);
+			const adminPage = () => app.request('/admin', { headers: { Cookie: `${COOKIE_NAME}=${encodeSession(makeClaims(alice.id))}` } });
+			assert.equal((await adminPage()).status, 200);
+
+			clearConfig();
+			captureWarnings(() => syncAdminLogins());
+			assert.equal(isAdmin(970001), false);
+			assert.equal(isAdmin(970010), false);
+			assert.equal((await adminPage()).status, 302, 'the open admin session loses /admin');
+			assert.equal(getAdminBindings().length, 0);
+			assert.deepEqual(audit('admin-role.revoke').map(r => r.login).sort(), ['bind-alice', 'bind-pinned']);
+
+			// A role set by hand afterwards is the operator's own and stays.
+			getDb().prepare('UPDATE users SET is_admin = 1 WHERE github_id = 970001').run();
+			captureWarnings(() => { syncAdminLogins(); upsertUser(970001, 'bind-alice', null, null); });
+			assert.equal(isAdmin(970001), true);
+		});
+
+		test(`removing the last configured admin (${name}) revokes it at sign-in`, () => {
+			process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
+			upsertUser(970001, 'bind-alice', null, null);
+			clearConfig();
+			assert.equal(captureWarnings(() => upsertUser(970001, 'bind-alice', null, null)).result.is_admin, 0);
+			assert.deepEqual(audit('admin-role.revoke'), [{ login: 'bind-alice' }]);
+		});
+	}
+
+	test('emptying the configuration keeps admins it did not grant', () => {
+		process.env.ADMIN_GITHUB_LOGINS = 'bind-alice';
+		upsertUser(970001, 'bind-alice', null, null);
+		upsertUser(970002, 'bind-bob', null, null);
+		syncAdminLogins();
+		// The operator hands over to manual management: grant Bob in SQLite, then drop the list.
+		getDb().prepare('UPDATE users SET is_admin = 1 WHERE github_id = 970002').run();
+		delete process.env.ADMIN_GITHUB_LOGINS;
+		const { warnings } = captureWarnings(() => syncAdminLogins());
+		assert.equal(isAdmin(970001), false);
+		assert.equal(isAdmin(970002), true);
+		assert.ok(warnings.some(w => w.includes('revoked 1') && w.includes('kept 1')));
+	});
+
+	test('upgrade: an admin left behind by an already emptied configuration is revoked, a manual one kept', () => {
+		upsertUser(970001, 'bind-alice', null, null);
+		upsertUser(970010, 'bind-pinned', null, null);
+		upsertUser(970011, 'bind-regranted', null, null);
+		upsertUser(970002, 'bind-bob', null, null);
+		closeDb();
+
+		// Rewind the file to the schema before `admin_from_env`, as the previous version left it.
+		const old = new DatabaseSync(join(dataDir, 'sharing.db'));
+		old.exec(`
+			ALTER TABLE users DROP COLUMN admin_from_env;
+			UPDATE users SET is_admin = 1;
+			INSERT INTO admin_bindings (login, github_id) VALUES ('bind-alice', 970001);
+		`);
+		const log = old.prepare('INSERT INTO audit_log (actor, action, detail_json) VALUES (?, ?, ?)');
+		log.run(ADMIN_ENV_ACTOR, 'admin-role.grant', JSON.stringify({ login: 'bind-pinned' }));
+		// Revoked by the configuration, then granted by hand: the last audited change is a revoke.
+		log.run(ADMIN_ENV_ACTOR, 'admin-role.grant', JSON.stringify({ login: 'bind-regranted' }));
+		log.run(ADMIN_ENV_ACTOR, 'admin-role.revoke', JSON.stringify({ login: 'bind-regranted' }));
+		old.close();
+
+		captureWarnings(() => syncAdminLogins());
+		assert.equal(isAdmin(970001), false, 'granted through a login binding');
+		assert.equal(isAdmin(970010), false, 'granted through a pinned ID');
+		assert.equal(isAdmin(970011), true, 'granted by hand after a revoke');
+		assert.equal(isAdmin(970002), true, 'granted by hand');
 	});
 
 	test('no ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS: nothing is bound, granted or revoked', () => {

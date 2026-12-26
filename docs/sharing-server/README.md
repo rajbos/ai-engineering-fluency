@@ -200,6 +200,7 @@ authentication prompt, no API keys. It reuses your existing GitHub session from 
 | `ALLOWED_GITHUB_ORG` | ❌ | *(any user)* | Restrict uploads and dashboard to members of this GitHub org |
 | `GITHUB_ORG_CHECK_TOKEN` | ❌ | *(user's token)* | Server PAT for the org membership check; also re-checks signed-in dashboard users and upload-token owners every 10 minutes, ending a leaver's sessions and tokens (without it, dashboard membership is checked only at sign-in) |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `false` | Also accept raw GitHub tokens from older clients (migration aid; logs a warning on start) |
+| `TRUSTED_PROXY_HOPS` | ❌ | `0` (`1` on Azure Container Apps) | Number of reverse proxies in front of the server. **Set it (usually `1`) if you run behind one**, or all clients share one address in the per-IP limits; see [Client address behind a proxy](../../sharing-server/README.md#client-address-behind-a-proxy) |
 | `ADMIN_GITHUB_LOGINS` | ❌ | *(manual)* | Comma-separated GitHub logins that get the admin role; each is bound to the GitHub user ID that first signs in with it (see below) |
 | `ADMIN_GITHUB_IDS` | ❌ | — | Optional numeric GitHub user IDs that are admin without a login binding |
 
@@ -229,7 +230,9 @@ member's upload tokens stop working within 10 minutes; without it, upload tokens
 renamed and re-registered by someone else, the server binds each listed login to the
 numeric GitHub user ID that first signs in with it, and afterwards grants admin only to
 that account. Another account presenting the same login is refused and audited. An admin
-who renames on GitHub loses the role until you list the new login and restart. The
+who renames on GitHub loses the role until you list the new login and restart. Removing a
+login, the last one included, revokes its admin role at the next start; admins set by hand
+in SQLite are kept only while no admin is configured. The
 admin dashboard shows every binding. Details, including removing, re-adding and
 upgrading, are in the [server README](../../sharing-server/README.md#admin-role-logins-bound-to-github-ids).
 

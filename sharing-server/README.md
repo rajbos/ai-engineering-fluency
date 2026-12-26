@@ -60,6 +60,10 @@ services:
       - GITHUB_CLIENT_SECRET=your_client_secret
       - SESSION_SECRET=${SESSION_SECRET:?Missing SESSION_SECRET}
       - BASE_URL=https://your-server.example.com
+      # Number of reverse proxies in front, such as the one that terminates HTTPS for BASE_URL.
+      # Leave it out only when clients reach port 3000 directly; with a proxy, also publish
+      # the port to the proxy only ("127.0.0.1:3000:3000").
+      # - TRUSTED_PROXY_HOPS=1
       # Optional: restrict uploads to members of a specific GitHub org
       # - ALLOWED_GITHUB_ORG=your-org-name
     volumes:
@@ -203,7 +207,7 @@ stubbed GitHub access, never production data or live GitHub; see the
 | `GITHUB_ORG_CHECK_TOKEN` | ❌ | Server PAT (classic, `read:org`, SSO-authorized for the org) for the `ALLOWED_GITHUB_ORG` membership check. With it, signed-in dashboard users and upload-token owners are re-checked with GitHub every 10 minutes, so a leaver's sessions end and their upload tokens stop working within that window. Without it, dashboard membership is checked only at sign-in, and upload tokens are honoured only for 30 days after the owner's last dashboard sign-in |
 | `ALLOW_GITHUB_TOKEN_UPLOADS` | ❌ | `true` to also accept raw GitHub tokens as API bearer tokens (clients from before upload tokens). **Default off.** Logs a warning on every start while on; see [Upgrading](#upgrading-to-upload-tokens) |
 | `TRUSTED_PROXY_HOPS` | ❌ | Number of trusted reverse proxies in front of the server. **Default `0`** (`x-forwarded-for` is ignored), or `1` on Azure Container Apps. **Set it if you run behind a reverse proxy.** With `1` or more, the client address for rate limits is the `x-forwarded-for` entry this many places from the right; `0` uses the TCP peer address. See [Client address behind a proxy](#client-address-behind-a-proxy). |
-| `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset to manage admins manually via SQLite. |
+| `ADMIN_GITHUB_LOGINS` | ❌ | Comma-separated GitHub logins to grant admin access (e.g. `alice,bob`, case-insensitive). Each login is bound to the GitHub user ID that first signs in with it; see [Admin role](#admin-role-logins-bound-to-github-ids). When this or `ADMIN_GITHUB_IDS` is set, the configuration is authoritative: entitled users get admin, all others do not. Leave both unset or empty to manage admins manually via SQLite; removing the last entry revokes the admins the configuration granted (see [Admin role](#admin-role-logins-bound-to-github-ids)). |
 | `ADMIN_GITHUB_IDS` | ❌ | Optional comma-separated numeric GitHub user IDs that are admin without a login binding (e.g. `583231`). |
 
 ### Admin role: logins bound to GitHub IDs
@@ -227,6 +231,13 @@ first use), stored in the `admin_bindings` table:
 - **Removing** a login from the list revokes admin and deletes its binding at the next
   start. Re-adding it later binds afresh on the next sign-in with that login, so remove and
   re-add a login (two restarts) to deliberately hand it to a different account.
+- **Removing the last entry** works the same. Once neither variable names anyone (unset and
+  empty mean the same), the next start revokes every admin the configuration granted and
+  keeps admins you set by hand in SQLite. To keep someone after dropping the configuration,
+  grant them after that start:
+  `UPDATE users SET is_admin = 1 WHERE github_login = 'alice';`. The `admin_from_env`
+  column records which kind each admin is. A manual grant lasts only while neither variable
+  names anyone.
 - **Upgrading** from a version without bindings: at startup, each listed login whose
   existing user already holds the admin role is bound to that user's ID, so current admins
   are neither demoted nor left open to a first-come claim. A listed login whose user is not
@@ -615,7 +626,8 @@ server-enforced access boundaries; see the [data separation contract](AGENTS.md)
 ```sql
 users (
   id, github_id, github_login, github_name, avatar_url,
-  created_at, last_seen_at, is_admin
+  created_at, last_seen_at, is_admin,
+  admin_from_env   -- 1 when is_admin came from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS
 )
 
 admin_bindings (

@@ -142,6 +142,17 @@ describe('__Host- cookie prefix (login CSRF from a sibling subdomain)', () => {
 		assert.equal(setCookieFor(res, sessionCookieName()), undefined);
 	});
 
+	test('a planted cookie whose name only resembles the prefixed one does not complete sign-in', async () => {
+		// A browser stores these from a sibling subdomain, since the name does not start with
+		// `__Host-`; the server must not normalise them into the real name.
+		for (const name of ['\u00a0__Host-oauth-state', '\u0085__Host-oauth-state', '__host-oauth-state', '__Secure-oauth-state']) {
+			const res = await app.request('/auth/github/callback?code=stub&state=planted', {
+				headers: { Cookie: `${name}=planted` },
+			});
+			assert.equal(res.status, 400, JSON.stringify(name));
+		}
+	});
+
 	test('a planted unprefixed session cookie does not sign the visitor in', async () => {
 		const state = 'own-state';
 		await app.request(`/auth/github/callback?code=stub&state=${state}`, {

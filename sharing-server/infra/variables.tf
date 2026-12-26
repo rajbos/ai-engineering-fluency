@@ -57,7 +57,7 @@ variable "min_replicas" {
 }
 
 variable "admin_github_logins" {
-  description = "Optional: comma-separated GitHub logins to auto-grant admin access (e.g. 'alice,bob'). When set, this list is authoritative — listed users get is_admin=1, all others get is_admin=0. Leave empty to manage admin access manually via the SQLite database."
+  description = "Optional: comma-separated GitHub logins to auto-grant admin access (e.g. 'alice,bob'). When set, this list is authoritative — listed users get is_admin=1, all others get is_admin=0. Leave empty to manage admin access manually via the SQLite database; emptying it later revokes the admins it granted."
   type        = string
   default     = ""
 }

@@ -5,10 +5,13 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 ## [Unreleased]
 
 ### Upgrade notes
+- **Check your admins if `ADMIN_GITHUB_LOGINS` and `ADMIN_GITHUB_IDS` are both empty or unset.** Admins those variables granted earlier lose the role at the first start of this version; admins set by hand in SQLite keep it. To keep someone, list them again or run `UPDATE users SET is_admin = 1 WHERE github_login = '...'` after that start. Admins granted by a version older than 0.5.1 with no trace in the audit log or bindings count as set by hand, so review `SELECT github_login FROM users WHERE is_admin = 1`
+- **The Compose file now passes `ADMIN_GITHUB_LOGINS` and `ADMIN_GITHUB_IDS` to the container.** If your `.env` already lists admins, that list takes effect when you update the Compose file, and admins it does not name lose the role
 - **Behind a reverse proxy? Set `TRUSTED_PROXY_HOPS`** (usually `1`). `x-forwarded-for` is no longer trusted by default, so without it all clients behind your proxy share one address in the per-IP limits. Azure Container Apps is detected and needs no change. Also make sure clients cannot reach the server's port directly
 - **Everyone signs in to the dashboard once more.** On HTTPS the session cookie is now `__Host-sharing-session`. Downstream servers that read the cookie with `getCookie(c, COOKIE_NAME)` must use `getSessionUserFromRequest(c)` or `sessionCookieName()` instead. A `BASE_URL` of `http://localhost` (or `127.0.0.1`, `[::1]`) keeps the unprefixed names
 
 ### Security
+- Removing the last admin from `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` now revokes the role. An empty list used to be ignored, so the removed admin kept access to the admin dashboard
 - The session and OAuth state cookies carry the `__Host-` prefix, so a sibling subdomain can no longer plant one and sign a visitor in to someone else's account (login CSRF)
 - The dashboard escapes the category icon of an uploaded fluency score like every other field
 - The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly

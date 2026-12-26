@@ -619,6 +619,33 @@ function initSchema(db: DatabaseSync): void {
 			bound_at  TEXT NOT NULL DEFAULT (datetime('now'))
 		);
 	`);
+
+	// Whether is_admin came from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS (1) or was set by hand
+	// in SQLite (0), so emptying that configuration revokes exactly what it granted.
+	if (!userCols.some(c => c.name === 'admin_from_env')) {
+		db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
+		markExistingEnvAdmins(db);
+	}
+}
+
+/**
+ * Migration: recognise admins the env configuration granted before `admin_from_env` existed,
+ * by their login binding or, for pinned IDs, by the latest audited role change of their login.
+ * Admins with neither trace count as set by hand.
+ */
+function markExistingEnvAdmins(db: DatabaseSync): void {
+	db.prepare(`
+		UPDATE users SET admin_from_env = 1
+		WHERE is_admin = 1 AND (
+			github_id IN (SELECT github_id FROM admin_bindings)
+			OR (
+				SELECT action FROM audit_log
+				WHERE actor = ? AND action IN ('admin-role.grant', 'admin-role.revoke')
+				  AND detail_json = json_object('login', users.github_login)
+				ORDER BY id DESC LIMIT 1
+			) = 'admin-role.grant'
+		)
+	`).run(ADMIN_ENV_ACTOR);
 }
 
 export type SchemaExtension = (db: DatabaseSync) => void;
@@ -788,25 +815,50 @@ function bindExistingAdmins(db: DatabaseSync, logins: string[]): void {
 	}
 }
 
+interface AdminState {
+	is_admin: number;
+	admin_from_env: number;
+}
+
+/**
+ * The role a user should have under the current configuration. With at least one usable login
+ * or ID configured, the configuration decides alone (`isEntitledAdmin`). With none (unset and
+ * empty mean the same), a role the configuration granted earlier is revoked and a role set by
+ * hand in SQLite is kept.
+ */
+function desiredAdminState(
+	db: DatabaseSync, user: Pick<UserRow, 'github_id' | 'github_login'> & AdminState, logins: string[], ids: number[],
+): AdminState {
+	if (logins.length === 0 && ids.length === 0) {
+		return { is_admin: user.is_admin === 1 && user.admin_from_env !== 1 ? 1 : 0, admin_from_env: 0 };
+	}
+	const entitled = isEntitledAdmin(db, user.github_id, user.github_login, logins, ids) ? 1 : 0;
+	return { is_admin: entitled, admin_from_env: entitled };
+}
+
 /**
  * Sync admin status for all existing users from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS.
- * When either is set and non-empty it is authoritative: users entitled by `isEntitledAdmin`
- * get is_admin=1, all others get is_admin=0. When both are unset or empty, no changes are
- * made (manually granted admins keep their role).
+ * When either names someone it is authoritative: users entitled by `isEntitledAdmin` get
+ * is_admin=1, all others get is_admin=0. When both are unset or empty, the admins and login
+ * bindings the configuration created are removed, so taking out the last entry revokes
+ * access; admins set by hand in SQLite keep their role.
  */
 export function syncAdminLogins(): void {
 	const logins = getAdminLoginsFromEnv();
 	const ids = getAdminIdsFromEnv();
-	if (logins.length === 0 && ids.length === 0) return;
+	const configured = logins.length > 0 || ids.length > 0;
 	const db = getDb();
 	const before = adminLoginSet(db);
 	reconcileUnlistedBindings(db, logins);
 	bindExistingAdmins(db, logins);
-	const users = db.prepare('SELECT github_id, github_login, is_admin FROM users').all() as unknown as Pick<UserRow, 'github_id' | 'github_login' | 'is_admin'>[];
-	const setAdmin = db.prepare('UPDATE users SET is_admin = ? WHERE github_id = ?');
+	const users = db.prepare('SELECT github_id, github_login, is_admin, admin_from_env FROM users')
+		.all() as unknown as (Pick<UserRow, 'github_id' | 'github_login'> & AdminState)[];
+	const setAdmin = db.prepare('UPDATE users SET is_admin = ?, admin_from_env = ? WHERE github_id = ?');
 	for (const u of users) {
-		const want = isEntitledAdmin(db, u.github_id, u.github_login, logins, ids) ? 1 : 0;
-		if ((u.is_admin === 1 ? 1 : 0) !== want) { setAdmin.run(want, u.github_id); }
+		const want = desiredAdminState(db, u, logins, ids);
+		if (u.is_admin !== want.is_admin || u.admin_from_env !== want.admin_from_env) {
+			setAdmin.run(want.is_admin, want.admin_from_env, u.github_id);
+		}
 	}
 	const after = adminLoginSet(db);
 	for (const login of after) {
@@ -814,6 +866,15 @@ export function syncAdminLogins(): void {
 	}
 	for (const login of before) {
 		if (!after.has(login)) { logAudit(ADMIN_ENV_ACTOR, 'admin-role.revoke', { login }); }
+	}
+	if (!configured) {
+		if (before.size > 0) {
+			console.warn(
+				`[db] No admins configured (ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS): revoked ${before.size - after.size} admin(s) `
+				+ `granted by that configuration, kept ${after.size} set manually in the database`,
+			);
+		}
+		return;
 	}
 	console.log(`[db] Admin sync from ADMIN_GITHUB_LOGINS: ${logins.join(', ') || '(none)'}; ADMIN_GITHUB_IDS: ${ids.join(', ') || '(none)'}`);
 }
@@ -826,12 +887,11 @@ function adminLoginSet(db: DatabaseSync): Set<string> {
 /**
  * Sign-in: bind a listed, unbound login to the signing-in GitHub ID (trust on first use),
  * refuse and audit a listed login presented by a different ID than the bound one, then set
- * is_admin from `isEntitledAdmin`. No-op when neither env var is configured.
+ * is_admin from `desiredAdminState`.
  */
 function applyAdminRoleOnSignIn(db: DatabaseSync, githubId: number, login: string): void {
 	const logins = getAdminLoginsFromEnv();
 	const ids = getAdminIdsFromEnv();
-	if (logins.length === 0 && ids.length === 0) return;
 	const key = login.toLowerCase();
 	if (logins.includes(key)) {
 		const binding = getAdminBinding(db, key);
@@ -848,11 +908,12 @@ function applyAdminRoleOnSignIn(db: DatabaseSync, githubId: number, login: strin
 			);
 		}
 	}
-	const want = isEntitledAdmin(db, githubId, login, logins, ids) ? 1 : 0;
-	const row = db.prepare('SELECT is_admin FROM users WHERE github_id = ?').get(githubId) as unknown as { is_admin: number } | undefined;
-	if ((row?.is_admin === 1 ? 1 : 0) === want) return;
-	db.prepare('UPDATE users SET is_admin = ? WHERE github_id = ?').run(want, githubId);
-	logAudit(ADMIN_ENV_ACTOR, want === 1 ? 'admin-role.grant' : 'admin-role.revoke', { login });
+	const row = db.prepare('SELECT is_admin, admin_from_env FROM users WHERE github_id = ?').get(githubId) as unknown as AdminState;
+	const want = desiredAdminState(db, { github_id: githubId, github_login: login, ...row }, logins, ids);
+	if (row.is_admin === want.is_admin && row.admin_from_env === want.admin_from_env) return;
+	db.prepare('UPDATE users SET is_admin = ?, admin_from_env = ? WHERE github_id = ?').run(want.is_admin, want.admin_from_env, githubId);
+	if ((row.is_admin === 1) === (want.is_admin === 1)) return; // only the origin of the role changed
+	logAudit(ADMIN_ENV_ACTOR, want.is_admin === 1 ? 'admin-role.grant' : 'admin-role.revoke', { login });
 }
 
 export function upsertUser(
