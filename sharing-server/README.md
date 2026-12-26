@@ -270,7 +270,7 @@ Content-Type: application/json
     "model": "gpt-4o",
     "workspaceId": "my-project",
     "workspaceName": "My Project",
-    "machineId": "laptop-abc123",
+    "machineId": "host-3f9a1c0b7d2e4856",
     "machineName": "My Laptop",
     "editor": "Copilot App",
     "inputTokens": 15000,
@@ -301,6 +301,11 @@ that omit these fields keep working.
 Accepts up to **500 entries per request**. The server upserts by
 `(user_id, dataset_id, day, model, workspace_id, machine_id, editor)` so repeated
 uploads are safe and idempotent.
+
+Each upload **replaces** what the same `machineId` stored for the uploaded days, so send
+complete days. Other machines' rows are kept when their `machineId` starts with `host-`, the
+format current clients send: one ID per computer or container, derived from its hostname. Rows
+with any other `machineId` come from older clients and are replaced by every upload.
 
 ### Other endpoints
 

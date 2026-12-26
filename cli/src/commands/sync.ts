@@ -1,0 +1,202 @@
+/**
+ * `sync` command - upload this machine's usage to a private GitHub repository the user owns, so
+ * usage from containers, codespaces and other machines ends up in one place.
+ * Design: docs/specs/private-repo-sync.md.
+ *
+ *   sync                 upload what changed, at most every 15 minutes
+ *   sync --now           skip that wait (session end, container stop)
+ *   sync --quiet         for hooks: print nothing and always exit 0
+ *   sync --detach        do the work in a process of its own and return at once
+ */
+import { Command } from 'commander';
+import chalk from 'chalk';
+import { spawn } from 'child_process';
+import * as os from 'os';
+import * as path from 'path';
+
+import { effectiveTokens, runWithConcurrency, type SessionData } from '../analysis';
+import { loadCache } from '../cliCache';
+import { dailyRollupsFromCliData } from '../copilotProjectSessions';
+import { getCacheDir } from '../dataDir';
+import { discoverSessionFiles, getSessionRepositoryForRollups, processSessionFile } from '../helpers';
+import { releaseRefreshLock, tryAcquireRefreshLock } from './segment';
+import { modelPricing } from '../sessionProcessing';
+import {
+	detectSyncEnvironment,
+	isSyncThrottled,
+	readSyncState,
+	resolveSyncToken,
+	syncRepositoryFromEnv,
+	uploadUsage,
+	writeSyncState,
+	SYNC_REPO_ENV,
+	SYNC_TOKEN_ENV,
+	type SyncState,
+	type SyncUploadResult,
+} from '../usageSyncRun';
+import { getPricingSourceForEditor } from '../../../src/chartDataBuilder';
+import { sessionContributesToTotals } from '../../../src/sessionCounting';
+import { createSessionAttributesCache } from '../../../src/sessionRepository';
+import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../../src/tokenEstimation';
+import type { DailyRollupEntry, ModelUsage } from '../../../src/types';
+import { dedupeUsageRows, syncSessionId, type UsageSyncEnvironment, type UsageSyncModel, type UsageSyncRow } from '../../../src/usageSync';
+import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
+import { repositoryIdentity } from '../../../src/workspaceGrouping';
+
+interface SyncOptions {
+	now?: boolean;
+	quiet?: boolean;
+	detach?: boolean;
+}
+
+/** How long `--now` waits for a sync that is already running, which may have missed the last turn. */
+const LOCK_WAIT_MS = 5_000;
+const LOCK_POLL_MS = 250;
+
+function syncModels(modelUsage: ModelUsage): Record<string, UsageSyncModel> {
+	return Object.fromEntries(Object.entries(modelUsage).map(([model, usage]) => [model, {
+		inputTokens: Math.round(usage.inputTokens),
+		outputTokens: Math.round(usage.outputTokens),
+		...(usage.cachedReadTokens ? { cachedReadTokens: Math.round(usage.cachedReadTokens) } : {}),
+		...(usage.cacheCreationTokens ? { cacheCreationTokens: Math.round(usage.cacheCreationTokens) } : {}),
+	}]));
+}
+
+function dayCostUsd(rollup: DailyRollupEntry, editor: string): number {
+	const cost = rollup.copilotExactCostDollars ?? calculateEstimatedCost(rollup.modelUsage, modelPricing, getPricingSourceForEditor(editor));
+	return Math.round(cost * 1_000_000) / 1_000_000;
+}
+
+/** Whether the session has usage to upload. Copilot can also bill one that has no tokens at all. */
+function hasUsage(data: SessionData): boolean {
+	return data.copilotNanoAiu > 0
+		|| Object.values(data.dailyRollups ?? {}).some(day => (day.copilotExactCostDollars ?? 0) > 0)
+		|| sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file });
+}
+
+/** One row per day the session was used. */
+export function sessionUsageRows(data: SessionData, repository: string | undefined, homeDir: string = os.homedir()): UsageSyncRow[] {
+	const exactCost = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
+	const session = syncSessionId(data.file, homeDir);
+	// Drops local remotes and any credential in the URL.
+	const identity = repositoryIdentity(repository);
+	const useActual = effectiveTokens(data) === data.actualTokens;
+	return Object.entries(dailyRollupsFromCliData(data, exactCost))
+		.map(([day, rollup]): UsageSyncRow => ({
+			session,
+			day,
+			editor: data.editorSource,
+			...(identity ? { repository: identity } : {}),
+			// The day split counts at least one turn per day, but a sub-agent transcript has none.
+			interactions: data.interactions > 0 ? Math.round(rollup.interactions) : 0,
+			tokens: Math.round(useActual ? rollup.actualTokens : rollup.tokens),
+			costUsd: dayCostUsd(rollup, data.editorSource),
+			models: syncModels(rollup.modelUsage),
+		}))
+		// Copilot can bill a day that has no tokens and no turns.
+		.filter(row => row.tokens > 0 || row.interactions > 0 || row.costUsd > 0);
+}
+
+/** The rows of these session files. `parse` is only replaced in tests. */
+export async function collectUsageRows(files: string[], parse: (file: string) => Promise<SessionData | null> = processSessionFile): Promise<UsageSyncRow[]> {
+	const walkCache = createSessionAttributesCache();
+	const perFile = await runWithConcurrency(files, async file => {
+		const data = await parse(file);
+		if (!data || !hasUsage(data)) { return []; }
+		const repository = await getSessionRepositoryForRollups(file, walkCache).catch(() => undefined);
+		return sessionUsageRows(data, repository);
+	});
+	return dedupeUsageRows(perFile.flatMap(rows => rows ?? []));
+}
+
+async function acquireLock(lockPath: string, waitMs: number): Promise<boolean> {
+	const deadline = Date.now() + waitMs;
+	while (!tryAcquireRefreshLock(lockPath)) {
+		if (Date.now() >= deadline) { return false; }
+		await new Promise(resolve => setTimeout(resolve, LOCK_POLL_MS));
+	}
+	return true;
+}
+
+type SyncResult = SyncUploadResult | { status: 'throttled' } | { status: 'busy' };
+
+async function runSync(repository: string, environment: UsageSyncEnvironment, options: SyncOptions, useCache: boolean): Promise<SyncResult> {
+	const lockPath = path.join(getCacheDir(), 'usage-sync.lock');
+	if (!await acquireLock(lockPath, options.now ? LOCK_WAIT_MS : 0)) { return { status: 'busy' }; }
+	try {
+		// Read under the lock: a run that just finished may have changed it.
+		const previous = readSyncState(repository, environment.id);
+		if (!options.now && isSyncThrottled(previous)) { return { status: 'throttled' }; }
+		const state: SyncState = { ...previous, lastRunAt: new Date().toISOString() };
+		// Saved before the work, so a failing sync is not retried on every statusline refresh.
+		writeSyncState(state);
+		if (useCache) { loadCache(); }
+		return await uploadUsage({ repository, environment, rows: await collectUsageRows(await discoverSessionFiles()), state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
+	} finally {
+		releaseRefreshLock(lockPath);
+	}
+}
+
+/** The same sync in a process that outlives this one: hooks can have as little as 1.5 seconds. */
+function spawnDetachedSync(options: SyncOptions, globalArgs: string[]): void {
+	const child = spawn(process.execPath, [process.argv[1], ...globalArgs, 'sync', '--quiet', ...(options.now ? ['--now'] : [])], {
+		detached: true,
+		stdio: 'ignore',
+		windowsHide: true,
+		cwd: os.homedir(),
+	});
+	child.on('error', () => { /* the next sync catches up */ });
+	child.unref();
+}
+
+function describeResult(result: SyncResult, repository: string, environment: UsageSyncEnvironment): { text: string; failed?: boolean } {
+	switch (result.status) {
+		case 'synced': return { text: `Synced ${result.months.join(', ')} to ${repository} as "${environment.name}" (${environment.type}).` };
+		case 'unchanged': return { text: `Nothing new to sync to ${repository}.` };
+		case 'throttled': return { text: 'Skipped: the last attempt was less than 15 minutes ago. Use --now to sync anyway.' };
+		case 'busy': return { text: 'Another sync is running.' };
+		case 'no-credential': return { text: `No usable GitHub credential found. Sign in to github.com with git, or set ${SYNC_TOKEN_ENV} to a valid token.`, failed: true };
+	}
+}
+
+async function syncAction(options: SyncOptions, command: Command): Promise<void> {
+	const globals = command.parent?.opts() ?? {};
+	const repository = syncRepositoryFromEnv();
+	if (!repository) {
+		throw new Error(`Sync is off. Set ${SYNC_REPO_ENV}=<owner>/<repository> to a private GitHub repository you own.`);
+	}
+	const environment = detectSyncEnvironment();
+	if (options.detach) {
+		// Checked here too, so a throttled run costs no extra process.
+		if (options.now || !isSyncThrottled(readSyncState(repository, environment.id))) {
+			spawnDetachedSync(options, [...(globals.cache === false ? ['--no-cache'] : []), ...(globals.wsl === false ? ['--no-wsl'] : [])]);
+		}
+		return;
+	}
+	const { text, failed } = describeResult(await runSync(repository, environment, options, globals.cache !== false), repository, environment);
+	if (options.quiet) { return; }
+	if (failed) { throw new Error(text); }
+	process.stdout.write(`${sanitizeForDisplay(text)}\n`);
+}
+
+/** Session parsing logs skipped files; a hook must stay silent. */
+function silenceConsole(): void {
+	const silent = (): void => { /* --quiet */ };
+	Object.assign(console, { log: silent, info: silent, debug: silent, warn: silent, error: silent });
+}
+
+export const syncCommand = new Command('sync')
+	.description('Upload this machine\'s usage to a private GitHub repository you own')
+	.option('--now', 'Sync even if the last attempt was less than 15 minutes ago')
+	.option('--quiet', 'Print nothing and always exit 0, for hooks and statuslines')
+	.option('--detach', 'Sync in a background process and return at once')
+	.action(async (options: SyncOptions, command: Command) => {
+		if (options.quiet) { silenceConsole(); }
+		try {
+			await syncAction(options, command);
+		} catch (error) {
+			if (options.quiet) { return; }
+			process.stderr.write(`${chalk.red(sanitizeForDisplay((error as Error).message))}\n`);
+			process.exitCode = 1;
+		}
+	});

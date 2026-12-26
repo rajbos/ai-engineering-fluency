@@ -23,6 +23,7 @@ import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, sortedDailyStats, sessionLocFromUsageAnalysis, isEventOnlyRollup, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
+import { repositoryOrRecorded } from '../../src/workItemCollector';
 import { createSessionAttributesCache, resolveSessionAttributes, resolveSessionRepository, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
 import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionAnalysis, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
@@ -636,6 +637,15 @@ export async function getSessionFileCacheForRollups(filePath: string, mtime: num
 		dailyRollups,
 		...(failed ? {} : { usageAnalysis: analysis }),
 	};
+}
+
+/**
+ * The git remote of the repository a session worked in, for the shared team-server rollup
+ * builder. Served from the session cache once resolved; else what the session itself recorded.
+ */
+export async function getSessionRepositoryForRollups(filePath: string, walkCache: SessionAttributesCache): Promise<string | undefined> {
+	const resolved = (await processSessionFileWithRepository(filePath, false, walkCache))?.repository;
+	return repositoryOrRecorded(resolved, getEcosystems(), filePath);
 }
 
 /** What {@link importExtensionSessionCache} did. */

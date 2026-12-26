@@ -5,7 +5,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { hashMachineIdForTeam, hashWorkspaceIdForTeam } from '../../../src/teamServer/sharingProfile';
+import { hashWorkspaceIdForTeam, teamServerMachineId } from '../../../src/teamServer/sharingProfile';
 import type { DailyRollupMap } from '../../../src/teamServer/dailyRollupBuilder';
 import type { PracticeInsightSessionSource } from '../../../src/teamInsights';
 import { buildDesktopUploadEntries } from '../teamServerUpload';
@@ -49,7 +49,7 @@ test('desktop upload entries carry the aggregate-only practice rollup of the sca
 
 	// Team profile: raw workspace/machine IDs are HMAC-hashed, names stay off.
 	assert.equal(entries[0].workspaceId, hashWorkspaceIdForTeam({ datasetId: 'ds', workspaceId: 'ws-raw' }));
-	assert.equal(entries[0].machineId, hashMachineIdForTeam({ datasetId: 'ds', machineId: 'machine-1' }));
+	assert.equal(entries[0].machineId, teamServerMachineId({ datasetId: 'ds' }));
 	assert.equal(entries[0].workspaceName, undefined);
 	assert.equal(entries[0].machineName, undefined);
 	assert.equal(entries[0].clientVersion, 'desktop-0.2.2');

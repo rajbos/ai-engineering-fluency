@@ -79,3 +79,23 @@ test('concurrent sync calls are serialized', async () => {
 	// Wait for it to complete (it will return early since backend is not configured)
 	await syncPromise;
 });
+
+test('Team Server scans use the cached repository, else the one the session recorded', async () => {
+	let cached: { repository?: string } = { repository: 'https://github.com/acme/widget.git' };
+	const facade: any = new BackendFacade({
+		context: undefined,
+		log: () => undefined,
+		warn: () => undefined,
+		calculateEstimatedCost: () => 0,
+		getCopilotSessionFiles: async () => [],
+		estimateTokensFromText: () => 0,
+		getModelFromRequest: () => 'gpt-4o',
+		statSessionFile: async () => ({ mtimeMs: 1, size: 1 }) as any,
+		getSessionFileDataCached: async () => cached as any,
+		getEcosystems: () => [{ handles: () => false, getWorkSignalsForDiscoveredPath: async () => ({ repository: 'acme/recorded' }) } as any],
+	});
+	const lookUp = () => facade.syncService.deps.getSessionRepository('events.jsonl');
+	assert.equal(await lookUp(), 'https://github.com/acme/widget.git');
+	cached = { repository: '' }; // resolved, but the worktree is gone
+	assert.equal(await lookUp(), 'acme/recorded');
+});
