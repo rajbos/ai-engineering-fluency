@@ -7,7 +7,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative, sep } from 'node:path';
+import { delimiter, dirname, join, posix, relative, sep, win32 } from 'node:path';
 
 import { collectCloudAgentCredits } from './cloudAgent.js';
 import { createNpxDir, runWorkItemsJson } from './runCli.js';
@@ -23,7 +23,7 @@ function simulate(platform, checkout, PATH, files, links = {}, realpath = (file)
 		isExecutable: (file) => files.includes(file),
 		realpath,
 		readLink: (file) => links[file] ?? null,
-		listLinks: (dir) => Object.keys(links).filter((link) => link.slice(0, dir.length + 1) === `${dir}/`),
+		listLinks: (dir) => Object.keys(links).filter((link) => (platform === 'win32' ? win32 : posix).dirname(link) === dir),
 	});
 }
 
@@ -53,8 +53,8 @@ test('the child process gets the filtered PATH, under the name the runner uses',
 	const checkout = 'D:\\a\\repo\\repo';
 	const lookup = simulate('win32', checkout, `.;${checkout}\\bin;C:\\nodejs`, []);
 	assert.deepEqual(lookup.childEnv({ Path: 'x', HOME: 'h' }), { HOME: 'h', Path: 'C:\\nodejs' });
-	const posix = simulate('linux', '/w/repo', '.:/w/repo/bin:/usr/bin', []);
-	assert.deepEqual(posix.childEnv({ PATH: 'x', HOME: 'h' }), { HOME: 'h', PATH: '/usr/bin' });
+	const onPosix = simulate('linux', '/w/repo', '.:/w/repo/bin:/usr/bin', []);
+	assert.deepEqual(onPosix.childEnv({ PATH: 'x', HOME: 'h' }), { HOME: 'h', PATH: '/usr/bin' });
 });
 
 test('a folder outside the checkout is dropped from the child PATH when any name in it links into the checkout', () => {
@@ -65,7 +65,7 @@ test('a folder outside the checkout is dropped from the child PATH when any name
 		assert.deepEqual(lookup.childEnv({}), { PATH: '/usr/bin' }, name);
 		assert.equal(lookup.find('npx'), '/usr/bin/npx', name);
 	}
-	const unreadable = createLookup({ platform: 'linux', checkout, env: { PATH: '/secret' }, listLinks: () => null });
+	const unreadable = createLookup({ platform: 'linux', checkout, env: { PATH: '/secret' }, listLinks: () => { throw new Error('EACCES'); } });
 	assert.deepEqual(unreadable.childEnv({}), { PATH: '' });
 });
 
@@ -110,6 +110,53 @@ test('Windows: short names, case, device and network paths and trailing dots can
 	// Windows applies `..` to the text first, so C:\alias is never followed.
 	const lookup = simulate('win32', checkout, PATH, [], { 'C:\\alias': 'D:\\other\\sub' }, longNames);
 	assert.deepEqual(lookup.childEnv({}), { Path: 'C:\\bin' });
+});
+
+test('a link chain that is too long to follow drops its folder, and does not hide the links it runs through', () => {
+	const checkout = '/work/repo';
+	for (let length = 38; length <= 42; length++) {
+		const links = {};
+		for (let i = 0; i < length; i++) { links[`/opt/l${i}`] = `/opt/l${i + 1}`; }
+		links[`/opt/l${length}`] = '/tools/gh';
+		links['/tools/gh'] = `${checkout}/gh`;
+		const lookup = simulate('linux', checkout, '/opt:/tools:/usr/bin', ['/tools/gh', '/usr/bin/gh'], links);
+		assert.equal(lookup.find('gh'), '/usr/bin/gh', `chain of ${length}`);
+		assert.deepEqual(lookup.childEnv({}), { PATH: '/usr/bin' }, `chain of ${length}`);
+	}
+	assert.deepEqual(simulate('linux', checkout, '/opt:/usr/bin', [], { '/opt/node': '/opt/node' }).childEnv({}), { PATH: '/usr/bin' });
+});
+
+test('Windows: a link to a path that cannot be compared with the checkout drops its folder, at any hop', () => {
+	const checkout = 'D:\\work\\repository';
+	for (const target of ['\\\\localhost\\D$\\work\\repository\\gh.exe', '\\\\?\\D:\\work\\repository\\gh.exe', '\\\\.\\D:\\work\\repository\\gh.exe', '\\??\\Volume{0}\\gh.exe', 'D:gh.exe', 'D:\\work.\\repository\\gh.exe']) {
+		for (const links of [{ 'C:\\tools\\gh.exe': target }, { 'C:\\tools\\gh.exe': 'C:\\hop\\gh.exe', 'C:\\hop\\gh.exe': target }, { 'C:\\tools\\gh.exe': 'C:\\hop\\gh.exe', 'C:\\hop': target }]) {
+			const lookup = simulate('win32', checkout, 'C:\\tools;C:\\ok', ['C:\\tools\\gh.exe', 'C:\\ok\\gh.exe'], links);
+			assert.equal(lookup.find('gh'), 'C:\\ok\\gh.exe', target);
+			assert.deepEqual(lookup.childEnv({}), { Path: 'C:\\ok' }, target);
+		}
+	}
+	// A mapped network drive: not a link, but its real location is a share.
+	const mapped = simulate('win32', checkout, 'C:\\tools;C:\\ok', [], { 'C:\\tools\\gh.exe': 'Z:\\gh.exe' }, (file) => file.replace(/^Z:/, '\\\\localhost\\D$\\work\\repository'));
+	assert.deepEqual(mapped.childEnv({}), { Path: 'C:\\ok' });
+});
+
+test('a link that cannot be read drops its folder; one to a file that does not exist does not', () => {
+	const failing = (code) => (file) => {
+		if (file.startsWith('/far')) { throw Object.assign(new Error(code), { code }); }
+		return file;
+	};
+	const pathFor = (code) => simulate('linux', '/work/repo', '/opt:/usr/bin', [], { '/opt/node': '/far/node' }, failing(code)).childEnv({}).PATH;
+	assert.equal(pathFor('EACCES'), '/usr/bin');
+	assert.equal(pathFor('EIO'), '/usr/bin');
+	assert.equal(pathFor('ENOENT'), '/opt:/usr/bin');
+	// Missing now, but the pull request could add it.
+	assert.equal(simulate('linux', '/work/repo', '/opt:/usr/bin', [], { '/opt/node': '/work/repo/none' }, failing('ENOENT')).childEnv({}).PATH, '/usr/bin');
+});
+
+test('no folder is trusted when the checkout itself cannot be resolved or compared', () => {
+	assert.deepEqual(simulate('win32', '\\\\server\\share\\repo', 'C:\\ok', []).childEnv({}), { Path: '' });
+	assert.deepEqual(createLookup({ env: { PATH: bin }, checkout: join(root, 'gone') }).childEnv({}), { PATH: '' });
+	assert.deepEqual(simulate('linux', '/loop', '/usr/bin', [], { '/loop': '/loop' }).childEnv({}), { PATH: '' });
 });
 
 let root;

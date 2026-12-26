@@ -257,9 +257,9 @@ import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
 
 // src/trustedExecutable.js
-import { accessSync, constants, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
-var MAX_LINK_DEPTH = 40;
+var MAX_LINKS = 40;
 function isExecutableFile(candidate) {
   try {
     if (!statSync(candidate).isFile()) {
@@ -273,109 +273,129 @@ function isExecutableFile(candidate) {
     return false;
   }
 }
-function realPath(path) {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return null;
-  }
-}
 function linkTarget(path) {
-  try {
-    return readlinkSync(path);
-  } catch {
-    return null;
-  }
+  return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null;
 }
 function linksIn(dir) {
-  try {
-    return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).map((entry) => join(dir, entry.name));
-  } catch {
-    return null;
-  }
+  return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).map((entry) => join(dir, entry.name));
 }
 function checkoutDir(env = process.env) {
   return env.GITHUB_WORKSPACE || process.cwd();
 }
-function createTracer({ windows, path, isInside, realpath, readLink }) {
-  const cache = /* @__PURE__ */ new Map();
-  function trace(raw, depth = 0) {
-    const location = windows ? path.normalize(raw) : raw;
-    let result = cache.get(location);
-    if (!result) {
-      result = follow(location, depth);
-      cache.set(location, result);
+function createResolver({ windows, path, realpath, readLink, check = () => {
+} }) {
+  const split = (location) => {
+    if (windows ? !/^[a-z]:[\\/]/i.test(location) : !location.startsWith("/")) {
+      throw new Error("not a plain absolute path");
     }
-    return result;
-  }
-  function follow(location, depth) {
-    if (location === path.parse(location).root) {
-      return { real: location, viaCheckout: false };
+    const text = windows ? path.normalize(location) : location;
+    const { root } = path.parse(text);
+    return { root, names: text.slice(root.length).split(path.sep) };
+  };
+  const step = (folder, name) => {
+    if (windows && /[. ]$|:/.test(name)) {
+      throw new Error("ambiguous Windows name");
     }
-    const parent = trace(path.dirname(location), depth);
-    const name = path.basename(location);
-    if (parent.real === null || name === "" || name === ".") {
-      return parent;
-    }
-    if (name === "..") {
-      return { ...parent, real: path.dirname(parent.real) };
-    }
-    const here = path.join(parent.real, name);
-    const viaCheckout = parent.viaCheckout || isInside(here);
+    const here = path.join(folder, name);
+    check(here);
     const target = readLink(here);
     if (target === null) {
-      const real = realpath(here);
-      return { real, viaCheckout: viaCheckout || real !== null && isInside(real) };
+      return { real: realpath(here) };
     }
-    if (depth >= MAX_LINK_DEPTH) {
-      return { real: null, viaCheckout };
+    return { target: path.isAbsolute(target) ? target : `${folder}${path.sep}${target}` };
+  };
+  return (location) => {
+    let { root: current, names } = split(location);
+    let links = 0;
+    while (names.length > 0) {
+      const name = names.shift();
+      if (name === "" || name === ".") {
+        continue;
+      }
+      if (name === "..") {
+        current = path.dirname(current);
+        continue;
+      }
+      let next;
+      try {
+        next = step(current, name);
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+          return null;
+        }
+        throw error;
+      }
+      if (next.target === void 0) {
+        split(next.real);
+        check(next.real);
+        current = next.real;
+        continue;
+      }
+      links += 1;
+      if (links > MAX_LINKS) {
+        throw new Error("too many links");
+      }
+      const followed = split(next.target);
+      current = followed.root;
+      names = [...followed.names, ...names];
     }
-    const next = windows ? path.resolve(parent.real, target) : path.isAbsolute(target) ? target : `${parent.real}/${target}`;
-    const end = trace(next, depth + 1);
-    return { real: end.real, viaCheckout: viaCheckout || end.viaCheckout };
-  }
-  return trace;
+    return current;
+  };
 }
 function createLookup({
   env = process.env,
   checkout = checkoutDir(env),
   platform = process.platform,
   isExecutable = isExecutableFile,
-  realpath = realPath,
+  realpath = realpathSync.native,
   readLink = linkTarget,
   listLinks = linksIn
 } = {}) {
   const windows = platform === "win32";
   const path = windows ? win32 : posix;
-  const checkoutRoot = createTracer({ windows, path, isInside: () => false, realpath, readLink })(checkout).real ?? checkout;
-  const isInside = (location) => {
+  const orUntrusted = (what, location, action) => {
+    try {
+      return action();
+    } catch (error) {
+      console.warn(`[pr-ai-cost] ignoring ${what}: ${toLogLine(`${location} (${error.message})`)}`);
+      return null;
+    }
+  };
+  const checkoutRoot = orUntrusted("all of PATH, the checkout cannot be resolved", checkout, () => {
+    const root = createResolver({ windows, path, realpath, readLink })(checkout);
+    if (root === null) {
+      throw new Error("it does not exist");
+    }
+    return root;
+  });
+  const check = (location) => {
     const relative = path.relative(checkoutRoot, location);
-    return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+    if (relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+      throw new Error("leads into the checkout");
+    }
   };
-  const trace = createTracer({ windows, path, isInside, realpath, readLink });
-  const leadsIntoCheckout = ({ real, viaCheckout }) => viaCheckout || real !== null && path.relative(checkoutRoot, real) === "";
-  const isPlainAbsolute = (location) => windows ? /^[a-z]:[\\/]/i.test(location) : location.startsWith("/");
-  const resolveOutside = (dir) => {
-    if (!dir || !isPlainAbsolute(dir)) {
-      return null;
+  const follow = createResolver({ windows, path, realpath, readLink, check });
+  const resolveTrusted = (location) => {
+    const real = follow(location);
+    if (real !== null && path.relative(checkoutRoot, real) === "") {
+      throw new Error("leads into the checkout");
     }
-    const traced = trace(dir);
-    if (traced.real === null || leadsIntoCheckout(traced) || !isPlainAbsolute(traced.real)) {
-      return null;
-    }
-    return windows && /[. ](?:\\|$)/.test(traced.real) ? null : traced.real;
+    return real;
   };
-  const isTrustedDir = (dir) => {
-    if (dir === null || dir.includes(path.delimiter)) {
-      return false;
+  const resolveOutside = (dir) => dir && checkoutRoot !== null ? orUntrusted("a folder", dir, () => resolveTrusted(dir)) : null;
+  const isTrustedDir = (dir) => dir !== null && orUntrusted("a PATH folder", dir, () => {
+    if (dir.includes(path.delimiter)) {
+      throw new Error("a child process would split this path");
     }
-    const links = listLinks(dir);
-    const planted = links?.find((link) => leadsIntoCheckout(trace(link)));
-    if (planted) {
-      console.warn(`[pr-ai-cost] ignoring a PATH folder with a link into the checkout: ${toLogLine(planted)}`);
+    for (const link of listLinks(dir)) {
+      try {
+        resolveTrusted(link);
+      } catch (error) {
+        throw new Error(`link ${path.basename(link)}: ${error.message}`);
+      }
     }
-    return links !== null && !planted;
-  };
+    return true;
+  }) === true;
   const isPathKey = (key) => windows ? key.toUpperCase() === "PATH" : key === "PATH";
   const pathKey = Object.keys(env).find(isPathKey);
   const entries = (env[pathKey] ?? (windows ? "" : "/usr/bin:/bin")).split(path.delimiter).map((entry) => resolveOutside(windows ? entry.replace(/"/g, "") : entry));
@@ -392,7 +412,7 @@ function createLookup({
           }
         }
       }
-      throw new Error(`${name} was not found on PATH (the checkout and folders that link into it are not searched)`);
+      throw new Error(`${name} was not found on PATH (the checkout and folders that are not trusted are not searched)`);
     },
     /** A copy of `source` whose PATH holds only the trusted folders. */
     childEnv(source) {

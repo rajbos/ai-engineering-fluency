@@ -133,10 +133,13 @@ not byte-match a fresh build from `src/`.
 
 The checkout is untrusted, because a pull request controls its content. `npx` and `gh` are
 looked up only in absolute `PATH` folders outside the checkout (`src/trustedExecutable.js`), and
-`npx` runs outside it. Both get that same reduced `PATH`. A folder that contains a link into the
-checkout (for example after `npm link` in an earlier step) is left out as a whole, with a warning.
-Windows network folders (`\\server\share`) are left out too. If `npx` or `gh` is installed only there, the run continues without its data. To install the CLI from a registry mirror, configure npm in an earlier
-step through user-level config or `NPM_CONFIG_*` variables; a `.npmrc` in the repository is ignored.
+`npx` runs outside it. Both get that same reduced `PATH`. A folder is used only when it, and every
+link in it, can be fully followed and stays outside the checkout. Otherwise the whole folder is left
+out, with a warning. Examples are a link into the checkout (for example after `npm link` in an
+earlier step), a link loop, a link that cannot be read, and anything on a Windows network path
+(`\\server\share`), including a checkout there. If `npx` or `gh` is then not found, the run continues
+without its data. To install the CLI from a registry mirror, configure npm in an earlier step
+through user-level config or `NPM_CONFIG_*` variables; a `.npmrc` in the repository is ignored.
 
 The scrubbing is safe for the default flow: the action only ever runs `work-items --json`,
 which is **local-only** (the CLI's sole network call is `memory-files --server`, which this
