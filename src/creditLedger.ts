@@ -111,7 +111,8 @@ export function parseCreditLedger(text: string): CreditLedger | null {
 	if (!Array.isArray(parsed.snapshots) || !isRecord(parsed.days) || !isRecord(parsed.aiScans)) { return null; }
 	const snapshotsOk = parsed.snapshots.every(s => isRecord(s) && typeof s.takenAt === 'string' && typeof s.day === 'string' && DAY_KEY.test(s.day)
 		&& typeof s.usedCredits === 'number' && Number.isFinite(s.usedCredits) && typeof s.entitlementCredits === 'number');
-	const daysOk = Object.entries(parsed.days).every(([day, value]) => DAY_KEY.test(day) && isRecord(value) && isRecord(value.repos));
+	const daysOk = Object.entries(parsed.days).every(([day, value]) => DAY_KEY.test(day) && isRecord(value) && isRecord(value.repos)
+		&& Object.values(value.repos).every(isRecord));
 	if (!snapshotsOk || !daysOk) { return null; }
 	const ledger = parsed as unknown as CreditLedger;
 	for (const day of Object.values(ledger.days)) {

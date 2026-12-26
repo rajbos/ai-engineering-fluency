@@ -124,3 +124,39 @@ test('stored readings: the newest of the extension\'s reading and the credit led
 	fs.writeFileSync(creditLedgerPath(dir), 'not json');
 	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), null, 'an unreadable ledger adds nothing');
 });
+
+test('stored readings: a malformed ledger does not hide the extension\'s reading', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	await storeCopilotQuotaReading(dir, reading('2026-12-15T09:00:00Z', 1_000));
+	fs.writeFileSync(creditLedgerPath(dir), JSON.stringify({ ...emptyCreditLedger(), days: { '2026-12-15': { repos: { 'owner/repo': null } } } }));
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 10);
+});
+
+test('storeCopilotQuotaReading: an older reading never replaces a newer one, also when windows write at once', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const at = (hour: number) => reading(`2026-12-14T${String(hour).padStart(2, '0')}:00:00Z`, hour * 100);
+	await Promise.all([3, 9, 1, 7, 5].map(hour => storeCopilotQuotaReading(dir, at(hour))));
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 9);
+	await storeCopilotQuotaReading(dir, at(2));
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 9);
+	assert.deepEqual(fs.readdirSync(dir), [COPILOT_QUOTA_FILE], 'no lock or temporary file stays behind');
+
+	await storeCopilotQuotaReading(dir, null);
+	await storeCopilotQuotaReading(dir, at(2));
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 2, 'after a sign-out any reading is stored again');
+});
+
+test('storeCopilotQuotaReading: a held lock blocks a write but not a sign-out', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, COPILOT_QUOTA_FILE);
+	await storeCopilotQuotaReading(dir, reading('2026-12-14T09:00:00Z', 900));
+	fs.writeFileSync(`${file}.lock`, JSON.stringify({ sessionId: 'other-window', pid: process.pid, timestamp: Date.now() }));
+	await assert.rejects(storeCopilotQuotaReading(dir, reading('2026-12-15T09:00:00Z', 1_000)), /could not lock/);
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 9);
+	await storeCopilotQuotaReading(dir, null);
+	assert.equal(fs.existsSync(file), false);
+	assert.equal(fs.existsSync(`${file}.lock`), true, 'another window\'s lock is left alone');
+});

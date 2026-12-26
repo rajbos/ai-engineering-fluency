@@ -9,10 +9,12 @@
  * CLI and the desktop app (and through the CLI the Visual Studio, JetBrains and Copilot app views)
  * read it, next to the readings in the credit ledger. Those hosts make no network call for it.
  */
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { DAY_KEY, parseCreditLedger, type CreditSnapshot } from './creditLedger';
 import { creditLedgerPath, writePrivateJsonFile } from './creditLedgerCollect';
+import { releaseFileLock, tryAcquireFileLock, type LockOwner } from './fileLock';
 import type { PeriodStats } from './types';
 
 /** The latest quota reading the VS Code extension took, inside the per-user data folder. */
@@ -90,10 +92,42 @@ export function parseCopilotQuotaReading(text: string): CreditSnapshot | null {
 	return { takenAt, day, usedCredits, entitlementCredits, ...(typeof resetDate === 'string' ? { resetDate } : {}) };
 }
 
-/** Stores the latest reading for the hosts without a GitHub sign-in; null removes the stored one. */
+/** How long to wait for another window's write, which takes milliseconds. */
+const LOCK_ATTEMPTS = 40;
+const LOCK_RETRY_MS = 50;
+
+async function lockQuotaFile(lockPath: string, owner: LockOwner): Promise<boolean> {
+	for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
+		if (attempt > 0) { await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS)); }
+		const result = await tryAcquireFileLock(lockPath, owner);
+		if (result !== 'held') { return result === 'acquired'; }
+	}
+	return false;
+}
+
+/**
+ * Stores the latest reading for the hosts without a GitHub sign-in; null removes the stored one.
+ * Every VS Code window writes this file, so under a lock a reading older than the stored one is
+ * dropped. A removal (sign-out) always goes through, even when the lock cannot be taken.
+ */
 export async function storeCopilotQuotaReading(dataDir: string, reading: CreditSnapshot | null): Promise<void> {
 	const filePath = path.join(dataDir, COPILOT_QUOTA_FILE);
-	if (reading) { await writePrivateJsonFile(filePath, reading); } else { await fs.promises.rm(filePath, { force: true }); }
+	const lockPath = `${filePath}.lock`;
+	const owner: LockOwner = { id: randomUUID(), pid: process.pid };
+	await fs.promises.mkdir(dataDir, { recursive: true, mode: 0o700 });
+	const locked = await lockQuotaFile(lockPath, owner);
+	try {
+		if (!reading) {
+			await fs.promises.rm(filePath, { force: true });
+			return;
+		}
+		if (!locked) { throw new Error(`could not lock ${COPILOT_QUOTA_FILE}`); }
+		const stored = parseCopilotQuotaReading(await fs.promises.readFile(filePath, 'utf8').catch(() => ''));
+		if (stored && Date.parse(stored.takenAt) > Date.parse(reading.takenAt)) { return; }
+		await writePrivateJsonFile(filePath, reading);
+	} finally {
+		if (locked) { await releaseFileLock(lockPath, owner); }
+	}
 }
 
 /** {@link copilotQuotaUsedUsd} over the stored readings: the extension's latest and the credit ledger's. */
