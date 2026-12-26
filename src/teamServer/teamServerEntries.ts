@@ -31,7 +31,9 @@ export function canonicalTeamServerUrl(url: string): string {
 /**
  * The workspace/machine IDs to upload for a rollup key under a sharing policy: HMAC-hashed per
  * dataset for team profiles, raw for soloFull. Every upload target (Azure rows, backfill, Team
- * Server entries) must go through this so no profile leaks raw IDs to one target but not another.
+ * Server entries) must take its workspace ID from here, so no profile leaks raw IDs to one target
+ * but not another. The machine ID is for Azure only: the Team Server deliberately uses
+ * teamServerMachineId() instead, see buildTeamServerEntries().
  */
 export function applyIdStrategies(
 	key: { workspaceId: string; machineId: string },
@@ -83,9 +85,13 @@ export function practiceGetForRollup(
 /**
  * Build the Team Server upload payload for a set of daily rollups.
  *
- * Must stay in lockstep with the Azure entity builder so no sharing profile leaks raw
- * workspace/machine IDs to one target while hashing them for the other. The machine ID is always
- * the hashed, host-based one (see teamServerMachineId()), whatever the profile.
+ * Workspace IDs and names must follow the same sharing policy as the Azure entity builder, so no
+ * profile leaks to one target what it hides from the other.
+ *
+ * The machine ID intentionally differs from Azure's: it is always the hashed, hostname-based
+ * teamServerMachineId(), whatever the profile. Do not align the two. The server replaces a
+ * machine's days by this ID, so using the host's own ID again would let a laptop and its
+ * containers overwrite each other.
  */
 export function buildTeamServerEntries(rollups: DailyRollupMap, options: TeamServerEntryOptions): SharingServerEntry[] {
 	const includeNames = options.sharingPolicy.includeNames;
