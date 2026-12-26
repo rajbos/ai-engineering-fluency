@@ -194,6 +194,15 @@ test('no day gets more cached tokens than input, so splitting a session does not
 		// Every row rounds its cost to a millionth of a dollar.
 		assert.ok(Math.abs(cost(rows) - cost(split({ '2026-12-01': 1 }, usage))) <= 2e-6, JSON.stringify(usage));
 	}
+	// Here the rounded days already add up to the session, but the first has 2 cached tokens and 1 input.
+	const days = sessionUsageRows({
+		file: path.join(home, 'x.jsonl'), copilotNanoAiu: 0, tokens: 4, actualTokens: 4, thinkingTokens: 0, interactions: 3, editorSource: 'Claude Code',
+		modelUsage: { m: { inputTokens: 4, outputTokens: 0, cachedReadTokens: 2, cacheCreationTokens: 2, sessions: 1 } }, lastModified: new Date(0),
+		dailyFractions: { '2026-12-01': 0.3, '2026-12-02': 0.3, '2026-12-03': 0.2, '2026-12-04': 0.2 },
+	}, undefined, home).map(row => row.models.m);
+	assert.ok(days.every(day => (day.cachedReadTokens ?? 0) + (day.cacheCreationTokens ?? 0) <= day.inputTokens), JSON.stringify(days));
+	assert.equal(days.reduce((sum, day) => sum + day.inputTokens, 0), 4);
+
 	const inconsistent = split({ '2026-12-01': 1 / 3, '2026-12-02': 1 / 3, '2026-12-03': 1 / 3 }, { cachedReadTokens: 5 });
 	assert.deepEqual(inconsistent.map(row => row.models['claude-sonnet-4.5'].inputTokens), [1, 1, 1], 'more cache than input is left alone');
 });

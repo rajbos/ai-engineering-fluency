@@ -82,6 +82,9 @@ const TWO_FORM_SESSIONS: ReadonlyArray<[tool: string, pattern: RegExp]> = [
 	['opencode', /(?:\/storage\/session\/(?:[^/]+\/)*|\/opencode\.db#)(ses_[a-z0-9]+)(?:\.json)?$/i],
 ];
 
+/** The home folder of a WSL distro as Windows sees it, so its logs get the ID they have inside WSL. */
+const WSL_HOME = /^\/\/wsl(?:\$|\.localhost)\/[^/]+\/(?:home\/[^/]+|root)\//i;
+
 function sessionIdentity(sessionFile: string, homeDir: string): string {
 	// First, as path functions only split on backslashes on Windows, and the ID must not depend on that.
 	const slashed = sessionFile.replace(/\\/g, '/');
@@ -93,8 +96,9 @@ function sessionIdentity(sessionFile: string, homeDir: string): string {
 		if (id) { return `${tool}:${tool === 'opencode' ? id : id.toLowerCase()}`; }
 	}
 	const home = `${homeDir.replace(/\\/g, '/').replace(/\/+$/, '')}/`;
-	const relative = home.length > 1 && slashed.toLowerCase().startsWith(home.toLowerCase()) ? slashed.slice(home.length) : slashed;
-	const uuid = UUID.exec(relative);
+	const relative = home.length > 1 && slashed.toLowerCase().startsWith(home.toLowerCase()) ? slashed.slice(home.length) : slashed.replace(WSL_HOME, '');
+	// The last one: a folder above the log can have a UUID in its name too, and differs per machine.
+	const uuid = [...relative.matchAll(new RegExp(UUID.source, 'gi'))].pop();
 	// VS Code rewrote its chat sessions from <uuid>.json to <uuid>.jsonl, so the extension is left out.
 	return uuid ? relative.slice(uuid.index).toLowerCase().replace(/^([^/]+)\.jsonl?$/, '$1') : relative;
 }

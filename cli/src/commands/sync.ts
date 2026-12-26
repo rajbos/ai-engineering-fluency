@@ -63,10 +63,15 @@ function tokenParts(usage: ModelUsage[string]): number[] {
 	return [Math.max(0, usage.inputTokens - read - written), read, written - written1h, written1h, usage.outputTokens];
 }
 
-/** Whether the days miss the session's counts by no more than rounding each day can cause. */
+/** Whether the parts are the whole usage. They are not when there are more cached tokens than input. */
+function partsAddUp(usage: ModelUsage[string]): boolean {
+	return tokenParts(usage).reduce((a, b) => a + b, 0) === usage.inputTokens + usage.outputTokens;
+}
+
+/** Whether rounding each day left the days off: from the session's counts, or with more cached tokens than input. */
 function isRoundingGap(total: ModelUsage[string], days: ReadonlyArray<ModelUsage[string]>): boolean {
 	const gaps = MODEL_COUNTS.map(count => Math.abs((total[count] ?? 0) - days.reduce((sum, day) => sum + (day[count] ?? 0), 0)));
-	return gaps.some(gap => gap > 0) && gaps.every(gap => gap <= days.length);
+	return (gaps.some(gap => gap > 0) || !days.every(partsAddUp)) && gaps.every(gap => gap <= days.length);
 }
 
 /**
@@ -79,12 +84,10 @@ function dayModels(days: readonly DailyRollupEntry[], session: ModelUsage, fract
 	for (const [model, total] of Object.entries(session)) {
 		const usedDays = [...result.keys()].filter(i => Object.hasOwn(result[i], model));
 		const used = usedDays.map(i => result[i][model]);
-		const parts = tokenParts(total);
-		// A source that reports more cached tokens than input can't be split this way.
-		const addsUp = parts.reduce((a, b) => a + b, 0) === total.inputTokens + total.outputTokens;
-		if (!addsUp || !isRoundingGap(total, used)) { continue; }
+		// A source that itself reports more cached tokens than input can't be split this way.
+		if (!partsAddUp(total) || !isRoundingGap(total, used)) { continue; }
 		const dayParts = used.map(tokenParts);
-		const split = parts.map((part, p) => apportion(part, dayParts.map(day => day[p]), usedDays.map(i => fractions[i])));
+		const split = tokenParts(total).map((part, p) => apportion(part, dayParts.map(day => day[p]), usedDays.map(i => fractions[i])));
 		used.forEach((usage, i) => {
 			const [uncached, read, written5m, written1h, output] = split.map(days => days[i]);
 			Object.assign(usage, {

@@ -27,6 +27,17 @@ test('a session has one ID wherever its log is mounted, and the ID holds no path
 	assert.match(host, /^[0-9a-f]{24}$/);
 });
 
+test('a log keeps its ID in a folder with a UUID in its name, and when WSL is read from Windows', () => {
+	const other = '9c1f3a77-2b5d-4c8e-8f60-6a7b8c9d0e1f';
+	assert.equal(syncSessionId(`/home/a/.claude/projects/-tmp-${other}/${UUID}.jsonl`, '/home/a'), syncSessionId(`/home/a/.claude/projects/p/${UUID}.jsonl`, '/home/a'));
+
+	const log = '.vibe/logs/session/session_20261201_100000_0b9e7a52/meta.json';
+	const inside = syncSessionId(`/home/a/${log}`, '/home/a');
+	for (const distro of ['\\\\wsl$\\Ubuntu\\home\\a\\', '\\\\wsl.localhost\\Debian\\root\\']) {
+		assert.equal(syncSessionId(distro + log.replace(/\//g, '\\'), 'C:\\Users\\a'), inside, distro);
+	}
+});
+
 test('a sub-agent log has another ID than its parent session', () => {
 	const base = `/home/a/.claude/projects/p/${UUID}`;
 	assert.notEqual(syncSessionId(`${base}.jsonl`, '/home/a'), syncSessionId(`${base}/subagents/agent-1.jsonl`, '/home/a'));
