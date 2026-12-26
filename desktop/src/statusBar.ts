@@ -41,12 +41,18 @@ export function buildStatusBarHtml(text: string): string {
     return `<footer id="desktop-status-bar"><button type="button" title="Open Details">${escapeHtml(text)}</button></footer>`;
 }
 
-/** Runs in the page: `showDetails` is the message the views' own Details buttons post. */
+/**
+ * Runs in the page, before the view's bundle: `showDetails` is the message the views' own Details
+ * buttons post. The bar's own message is stopped here, because some views (Work Items, Repository
+ * Heatmap) re-render on any message, which would drop keyboard focus on every stats change.
+ */
 export const STATUS_BAR_SCRIPT = `(function(){
 var button=document.querySelector('#desktop-status-bar button');
 button.addEventListener('click',function(){acquireVsCodeApi().postMessage({command:'showDetails'});});
 window.addEventListener('message',function(event){
 var message=event.data;
-if(message&&message.command==='${STATUS_BAR_COMMAND}'&&typeof message.text==='string'){button.textContent=message.text;}
+if(!message||message.command!=='${STATUS_BAR_COMMAND}'){return;}
+event.stopImmediatePropagation();
+if(typeof message.text==='string'){button.textContent=message.text;}
 });
 })();`;

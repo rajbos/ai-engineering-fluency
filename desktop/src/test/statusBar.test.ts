@@ -6,13 +6,22 @@ import { buildStatusBarHtml, STATUS_BAR_SCRIPT, statusBarMessage } from '../stat
 function runStatusBar() {
     const button = { textContent: 'initial', click: () => { /* set below */ }, addEventListener(_type: string, fn: () => void) { this.click = fn; } };
     const posted: unknown[] = [];
-    let onMessage: (event: { data: unknown }) => void = () => { /* set by the script */ };
+    let onMessage: (event: { data: unknown; stopImmediatePropagation: () => void }) => void = () => { /* set by the script */ };
     runInNewContext(STATUS_BAR_SCRIPT, {
         document: { querySelector: () => button },
         window: { addEventListener: (_type: string, fn: typeof onMessage) => { onMessage = fn; } },
         acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posted.push(message) }),
     });
-    return { button, posted, send: (data: unknown) => onMessage({ data }) };
+    return {
+        button,
+        posted,
+        /** Delivers a message; true when the view's own listeners would still get it. */
+        send: (data: unknown) => {
+            let reachesView = true;
+            onMessage({ data, stopImmediatePropagation: () => { reachesView = false; } });
+            return reachesView;
+        },
+    };
 }
 
 test('the status bar shows the usage line, escaped', () => {
@@ -26,12 +35,12 @@ test('a click opens Details', () => {
     assert.equal(JSON.stringify(posted), JSON.stringify([{ command: 'showDetails' }]));
 });
 
-test('only its own message changes the text', () => {
+test('only its own message changes the text, and it never reaches the view', () => {
     const { button, send } = runStatusBar();
-    send({ command: 'updateStats', text: 'other' });
-    send(null);
-    send({ command: 'desktopStatusBar', text: 5 });
+    assert.equal(send({ command: 'updateStats', text: 'other' }), true);
+    assert.equal(send(null), true);
+    assert.equal(send({ command: 'desktopStatusBar', text: 5 }), false);
     assert.equal(button.textContent, 'initial');
-    send(statusBarMessage('Tokens: 2M today'));
+    assert.equal(send(statusBarMessage('Tokens: 2M today')), false, 'the view must not re-render for it');
     assert.equal(button.textContent, 'Tokens: 2M today');
 });
