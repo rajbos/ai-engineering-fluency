@@ -39,6 +39,7 @@ Requires **Node.js 22.14 or later**. The first run parses every session file it 
 | [`segment`](#segment--prompt-segment) | Compact, cached one-liner for shell prompts | `--ttl`, `--refresh`, `--hide-zero`, `--json` |
 | [`budget`](#budget--monthly-budget--alerts) | Monthly token/cost budget and burn-rate alerts | `--json`; subcommands `set`, `clear` |
 | [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) | Daily gap between the AI Credits the Copilot quota reports and what local logs account for, beside per-repo PRs and AI runs on GitHub | `--days`, `--repo`, `--workflow`, `--show`, `--no-local`, `--csv`, `--json` |
+| [`sync`](#sync--sync-to-a-private-repository) | Upload this machine's usage to a private GitHub repository you own | `--now`, `--quiet`, `--detach` |
 | [`chart`](#integration-commands-chart-usage-analysis-all) | Daily usage payload (integration) | `--json`, `-v, --verbose` |
 | [`usage-analysis`](#integration-commands-chart-usage-analysis-all) | Usage-analysis payload (integration) | `--json`, `--repeated-tasks`, `--workspace` |
 | [`all`](#integration-commands-chart-usage-analysis-all) | Every payload in one call (integration) | `--json` (required), `--workspace` |
@@ -449,6 +450,34 @@ ai-engineering-fluency budget clear                    # Clear the whole budget 
 
 ---
 
+### `sync` — Sync to a Private Repository
+
+Uploads this machine's usage to a **private GitHub repository you own**, so usage from containers, codespaces and other machines is kept in one place, also after the container is gone. It only uploads: there is no combined view yet.
+
+```bash
+export AI_ENGINEERING_FLUENCY_SYNC_REPO=<owner>/<repository>
+ai-engineering-fluency sync                 # Upload what changed, at most every 15 minutes
+ai-engineering-fluency sync --now           # Skip that wait, e.g. when a session or container ends
+ai-engineering-fluency sync --quiet         # For hooks and statuslines: print nothing, always exit 0
+ai-engineering-fluency sync --detach        # Upload in a background process and return at once
+```
+
+| Variable | Purpose |
+|---|---|
+| `AI_ENGINEERING_FLUENCY_SYNC_REPO` | The repository, as `<owner>/<repository>`. Sync is off without it. Create it yourself first; it may be empty. |
+| `AI_ENGINEERING_FLUENCY_SYNC_TOKEN` | Optional. A fine-grained token for only that repository, with *Contents: Read and write*. Without it, the credential git has for github.com is used. |
+| `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT` | Optional name for this environment. Defaults to the codespace name or the hostname. Set it in containers: their hostname usually changes with every rebuild. |
+
+- **What is uploaded:** one row per session and day, with tokens, interactions, cost, editor, models, the repository (from its git remote) and a hashed session ID, plus the environment's name and type. Never prompts, responses, file names or local paths.
+- **Where:** `usage/v1/<environment>/<yyyy-mm>.json`, one commit per changed month. The first run uploads your whole history.
+- **Refused:** any repository GitHub does not report as private, checked on every run that uploads.
+- **Tokens:** read on every run and never saved. `GH_TOKEN` and `GITHUB_TOKEN` are not used.
+- **Nothing is removed:** sessions deleted from this machine stay in the repository.
+
+To upload everything again, for example after you recreated the repository, delete `~/.ai-engineering-fluency/usage-sync.json`. Hook examples for Claude Code and Copilot CLI, and which credential fits which kind of container, are in the [design document](../specs/private-repo-sync.md#when-to-sync).
+
+---
+
 ### `credit-ledger` — AI Credit Gap Ledger
 
 The Copilot quota API reports one number: the AI Credits used so far this billing month. Much of that is spent off your machine, by Copilot code review, the code-scanning AI agents, AI security scans, the cloud agent, and workflows that run the Copilot CLI with your token. No GitHub API breaks that number down per product, repository or day. For a seat licensed through an organization, the user billing endpoints don't exist at all.
@@ -739,6 +768,8 @@ The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before t
 | `search-index.json` | The `query` command's inverted index over session message text (session file, editor, repo, timestamp, role, text, model per message). Re-indexed incrementally: only new or changed session files are re-parsed. Keeps at most the 5,000 most recently active sessions (recency cap), so the file stays bounded on machines with years of history. | Until the file changes. Rebuilt automatically when the index format version changes; `--reindex` forces a rebuild. |
 | `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
 | `credit-ledger.json` | The [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) history: Copilot quota readings, per-day local AI Credits, per-repository PR and AI-run counts with the credits GitHub reported for agent sessions, and AI security scan usage. Cannot be rebuilt: older quota readings and run history are not available again. | Until you delete it. |
+| `usage-sync.json` | What [`sync`](#sync--sync-to-a-private-repository) last uploaded: the repository, the time and a hash per month. Never a token. | Until you delete it; the next `sync` then compares every month again. |
+| `usage-sync.lock` | ID of the process that is syncing, so two syncs don't run at once. | Removed when that sync ends; taken over if its process has exited. |
 | `copilot-quota.json` | The latest Copilot quota reading the VS Code extension took. With the readings in `credit-ledger.json` it puts the usage GitHub counted outside this machine in this month's Copilot cost (`month.untrackedCopilotCostUsd`). The CLI only reads it. | Until the extension's next reading. Ignored once the month is over; removed when you sign out of GitHub in the extension. |
 | `copilot-quota-removed.json` | When that reading was last removed (sign-out or account switch), so a VS Code window that was still writing an older one cannot bring it back. The CLI only reads it. | Until the next removal. |
 | `omp-segment-cache.json` | Last `segment` output, including the `budget` state. Once older than `--ttl`, it is still printed while one background process refreshes it. | `--ttl` minutes (default 5). |
@@ -857,9 +888,10 @@ Every session file is parsed once; later runs only re-parse files that changed.
 
 ## Privacy
 
-- Everything runs locally. The CLI reads session files from your disk and writes only its [cache files](#cache-files).
+- Everything runs locally unless you turn on [`sync`](#sync--sync-to-a-private-repository). The CLI reads session files from your disk and writes only its [cache files](#cache-files).
 - `query` searches a 100% local index (`search-index.json`): queries never leave your machine and the index is never added to any upload or sharing payload.
-- Nothing is uploaded. The only network call is `memory-files --server` (and `--repo` / `--promote`), which takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
+- `sync` is the only command that uploads usage. It does nothing until you set `AI_ENGINEERING_FLUENCY_SYNC_REPO`, and then uploads per-session numbers, never prompts or paths, to that private repository.
+- `memory-files --server` (and `--repo` / `--promote`) takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
 - `credit-ledger` also calls GitHub, read-only, with your github.com token (`GH_TOKEN` / `GITHUB_TOKEN`, else `gh auth token`). It reads your Copilot quota, the pull requests you opened, workflow runs and workflow files, and AI security scan logs from `api.github.com`, and your agent sessions on those repositories' pull requests and their tasks' usage from `api.githubcopilot.com`, and saves the counts and credit totals locally.
 - [`serve`](#serve--local-http-api) exposes the same local data over a localhost HTTP API: loopback-only by default, a bearer token required on every request, no CORS headers, and read-only — its only mutating endpoint (`POST /refresh`) re-parses local files. It never uploads anything either.
 - `memory-files` reads local memory files' metadata only, never their content.

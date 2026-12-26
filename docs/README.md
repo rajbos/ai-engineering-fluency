@@ -55,7 +55,7 @@ Per-component guides and READMEs.
 | [specs/optimization-backlog-ui.md](specs/optimization-backlog-ui.md) | Optimization backlog extension UI follow-up spec (#2806): Apply + diff-preview section in the Usage Analysis view |
 | [specs/budgets-alerts.md](specs/budgets-alerts.md) | Budgets, quotas and burn-rate alerts spec (#2804): local budgets, team budget and weekly webhook digest implemented (advisory team side); local digest sender pending |
 | [specs/pr-ai-cost-action.md](specs/pr-ai-cost-action.md) | Spec: per-PR AI cost attribution via a reusable top-level `github-action/` |
-| [specs/private-repo-sync.md](specs/private-repo-sync.md) | Spec (proposed): collect usage from containers in a private GitHub repository: hooks, container shutdown and sign-in |
+| [specs/private-repo-sync.md](specs/private-repo-sync.md) | Spec (`sync` built, setup and combined view planned): collect usage from containers in a private GitHub repository: hooks, container shutdown and sign-in |
 | [specs/team-practice-insights.md](specs/team-practice-insights.md) | Spec: team-level practice insights (#2799) |
 
 ## Log File Schemas

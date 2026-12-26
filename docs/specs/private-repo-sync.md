@@ -2,8 +2,8 @@
 title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
 lastUpdated: 2026-12-26
-status: proposed
-version: 0.1
+status: in progress
+version: 0.2
 ---
 
 # Private-repository usage sync
@@ -12,9 +12,9 @@ People who run Claude Code or GitHub Copilot CLI in containers have their usage 
 machines that may not exist tomorrow. This design collects it in **a private GitHub repository
 the user owns**: no server to run, no cost, and nobody else's infrastructure.
 
-> **Status: proposed.** The CLI has no `sync` command yet. Commands marked _(planned)_ do not
-> work today. What works today is the [team server](../sharing-server/README.md), which keeps
-> each container's usage apart and links CLI sessions to their repository.
+> **Status: step 1 of the [build order](#build-order) is done.** The CLI has a
+> [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) that uploads usage.
+> There is no combined view yet, and parts marked _(planned)_ do not work today.
 
 ## How it works
 
@@ -26,7 +26,7 @@ laptop      ─┘                                                      │
 ```
 
 - **One writer per file:** `usage/v1/<environment-id>/<yyyy-mm>.json`. Environments never edit
-  each other's files, so there is nothing to merge.
+  each other's files. The CLI itself never deletes one.
 - **GitHub's contents API, not a git clone.** One small HTTPS request fits in a shutdown window
   and needs no git in the container.
 - **Upload only when something changed**, at most every 15 minutes from the statusline. Session
@@ -35,23 +35,24 @@ laptop      ─┘                                                      │
 
 ### What is stored
 
-One row per session, day and model: tokens, interactions, estimated cost, plus
+One row per session and day: tokens, interactions, cost (exact Copilot billing when the session
+recorded it, else an estimate), the editor or CLI, tokens per model, plus
 
 | Field | Why |
 |---|---|
 | Repository (normalized git remote) | `/workspaces/foo` and `C:\code\foo` count as one repository |
-| Environment name and type (`local`, `devcontainer`, `codespace`, …) | Split usage by where it ran |
-| Session ID | Removes duplicates, see below |
+| Environment name and type (`local`, `wsl`, `container`, `devcontainer`, `codespace`, `ci`) | Split usage by where it ran. Stored once per file |
+| Session ID, hashed | Removes duplicates, see below |
 
 Prompts, responses, file names and local paths are never stored.
 
 ### Rules that prevent wrong totals
 
-1. **Deduplicate on (session ID, day, model) when reading**, keeping the highest count. A
+1. **Deduplicate on (session ID, day) when reading**, keeping the highest count. A
    container that mounts the host's `~/.claude`, or keeps it in a volume across rebuilds,
    reports the same sessions under a second environment.
 2. **Never drop a stored session because it is gone locally.** Transcripts get cleaned up, and
-   a rebuilt container starts empty.
+   a rebuilt container starts empty. A session that is still there replaces all its stored rows.
 
 ## When to sync
 
@@ -69,7 +70,7 @@ No single trigger is enough, because a container can be killed without warning. 
 
 ### Claude Code
 
-In `~/.claude/settings.json` _(planned command)_:
+In `~/.claude/settings.json`:
 
 ```json
 {
@@ -94,7 +95,7 @@ In `~/.claude/settings.json` _(planned command)_:
 
 ### GitHub Copilot CLI
 
-In `~/.copilot/hooks/fluency-sync.json` (or `$COPILOT_HOME/hooks/`) _(planned command)_:
+In `~/.copilot/hooks/fluency-sync.json` (or `$COPILOT_HOME/hooks/`):
 
 ```json
 {
@@ -200,21 +201,28 @@ Do not use these:
 
 Order in which `sync` looks for a credential, read again on every run and **never saved by us**:
 `AI_ENGINEERING_FLUENCY_SYNC_TOKEN`, then `git credential fill` with prompts disabled. If neither
-gives one, it skips silently and the statusline shows that sync is off.
+gives one, `sync --quiet` skips silently; without `--quiet` it says so. Showing in the statusline
+that sync is off is _(planned)_.
 
-## Setup, as the user sees it _(planned)_
+## Setup, as the user sees it
 
-1. On the host: `ai-engineering-fluency sync setup` creates the private repository with the
-   user's own `gh` login and prints the snippet for their kind of container.
+1. On the host: `ai-engineering-fluency sync setup` _(planned)_ creates the private repository with
+   the user's own `gh` login and prints the snippet for their kind of container. Until then, create
+   an empty private repository on GitHub.
 2. In the container: set `AI_ENGINEERING_FLUENCY_SYNC_REPO=<owner>/<repo>` and, only where the
    table above says so, the token.
-3. `ai-engineering-fluency sync install-hooks` adds the hooks and statusline. A dev container
-   Feature can do this together with installing the CLI.
+   `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT` gives the environment a fixed name. Without it, a
+   container is named after its hostname, so every rebuilt container becomes a new environment.
+3. `ai-engineering-fluency sync install-hooks` _(planned)_ adds the hooks and statusline. A dev
+   container Feature can do this together with installing the CLI. Until then, add the hooks above
+   by hand.
 
 ## Safety rules
 
-- Refuse to upload unless GitHub reports the repository as **private**, checked before every
-  first upload of a run.
+- Refuse to upload unless GitHub reports the repository as **private**, checked before the
+  first upload of every run. `internal` repositories are refused too: a whole enterprise can read
+  them.
+- Uploads only go to `api.github.com`. The host cannot be configured.
 - The destination comes from the user's own config or environment, never from a file in the
   repository being worked on.
 - `sync` never fails or delays the CLI that called it: no prompts, short timeouts, exit code 0
@@ -223,14 +231,17 @@ gives one, it skips silently and the statusline shows that sync is off.
 
 ## Build order
 
-1. `sync` with the file format, merge rules and credential lookup, plus tests.
+1. **Done:** `sync` with the file format, merge rules and credential lookup, plus tests.
 2. Combined view by repository and environment.
 3. `sync setup` and `sync install-hooks`.
 4. Dev container Feature with the entrypoint wrapper, tested against `docker stop`.
 
+## Decisions
+
+- **Per-session rows are fine in the user's own repository.** They make deduplication reliable.
+  The team server stays daily-only.
+
 ## Open questions
 
-- Is per-session detail fine in the user's own repository? It is what makes deduplication
-  reliable. The team server stays daily-only either way.
 - Can `postStartCommand` and hooks reach VS Code's shared git credentials after VS Code
   disconnects? Needs a test.
