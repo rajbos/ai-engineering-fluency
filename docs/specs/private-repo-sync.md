@@ -54,7 +54,8 @@ Prompts, responses, file names and local paths are never stored.
    container that mounts the host's `~/.claude`, or keeps it in a volume across rebuilds,
    reports the same sessions under a second environment.
 2. **Never drop a stored session because it is gone locally.** Transcripts get cleaned up, and
-   a rebuilt container starts empty. A session that is still there replaces all its stored rows.
+   a rebuilt container starts empty. A session that is still there replaces all its stored rows,
+   in every month: without local state, each month that has a file is checked once.
 
 ## When to sync
 

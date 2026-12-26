@@ -80,6 +80,20 @@ export async function assertPrivateRepository(deps: UsageSyncGithubDeps, reposit
 	if (info.permissions?.push === false) { throw new Error(`the credential cannot write to ${repository}`); }
 }
 
+/** The names of the files in a folder; none when the folder does not exist. */
+export async function listRepositoryFiles(deps: UsageSyncGithubDeps, repository: string, folder: string): Promise<string[]> {
+	let entry: { entries?: unknown } | null;
+	try {
+		entry = await call(deps, 'GET', `/repos/${repository}/contents/${folder}`) as typeof entry;
+	} catch (error) {
+		if (error instanceof HttpError && error.status === 404) { return []; }
+		throw error;
+	}
+	if (!Array.isArray(entry?.entries)) { throw new Error(`${folder} is not a folder in ${repository}`); }
+	return (entry.entries as Array<{ name?: unknown; type?: unknown } | null>)
+		.flatMap(item => (item?.type === 'file' && typeof item.name === 'string' ? [item.name] : []));
+}
+
 interface StoredFile { text: string; sha: string }
 
 async function readFile(deps: UsageSyncGithubDeps, repository: string, filePath: string): Promise<StoredFile | undefined> {

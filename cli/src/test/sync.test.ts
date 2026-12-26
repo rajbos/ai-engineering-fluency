@@ -142,8 +142,25 @@ test('a session that was billed without any tokens is collected, an empty one is
 		file, copilotNanoAiu, tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, editorSource: 'Copilot CLI',
 		modelUsage: {}, lastModified: new Date(0), dailyFractions: { '2026-12-01': 1 },
 	});
-	const rows = await collectUsageRows([path.join(root, 'billed.jsonl'), path.join(root, 'empty.jsonl')], async file => ({ data: session(file, file.includes('billed') ? 5e11 : 0) }));
+	const { rows } = await collectUsageRows([path.join(root, 'billed.jsonl'), path.join(root, 'empty.jsonl')], async file => ({ data: session(file, file.includes('billed') ? 5e11 : 0) }));
 	assert.deepEqual(rows.map(row => [row.day, row.tokens, row.interactions, row.costUsd]), [['2026-12-01', 0, 0, 5]]);
+});
+
+test('days add up to the tokens and models of the session', () => {
+	const third = 1 / 3;
+	const rows = sessionUsageRows({
+		file: path.join(home, 'x.jsonl'), copilotNanoAiu: 0, tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 3, editorSource: 'Copilot CLI',
+		modelUsage: { m: { inputTokens: 80, outputTokens: 20, sessions: 1 } }, lastModified: new Date(0),
+		dailyFractions: { '2026-12-01': third, '2026-12-02': third, '2026-12-03': third },
+	}, undefined, home);
+	const sum = (pick: (row: UsageSyncRow) => number): number => rows.reduce((total, row) => total + pick(row), 0);
+	assert.deepEqual([sum(row => row.tokens), sum(row => row.models.m.inputTokens), sum(row => row.models.m.outputTokens)], [100, 80, 20]);
+});
+
+test('files that cannot be read are counted; empty and deleted ones are not', async () => {
+	const file = (name: string, text: string): string => { const target = path.join(root, name); fs.writeFileSync(target, text); return target; };
+	const files = [file('damaged.jsonl', 'x'), file('throws.jsonl', 'x'), file('blank.jsonl', ''), path.join(root, 'deleted.jsonl')];
+	assert.deepEqual(await collectUsageRows(files, async name => { if (name.includes('throws')) { throw new Error('unreadable'); } return null; }), { rows: [], unreadable: 2 });
 });
 
 /** An in-memory repository that answers like the contents API. */
@@ -161,6 +178,8 @@ function fakeGithub(options: { visibility?: string; failPutFor?: string } = {}) 
 		}
 		const current = files.get(file);
 		if (init.method === 'GET') {
+			const folder = [...files.keys()].filter(name => name.startsWith(`${file}/`));
+			if (folder.length > 0) { return json({ type: 'dir', entries: [...folder.map(name => ({ type: 'file', name: name.slice(file.length + 1) })), { type: 'file', name: 'notes.md' }] }); }
 			return current ? json({ type: 'file', sha: current.sha, encoding: 'base64', content: Buffer.from(current.text).toString('base64') }) : json({}, 404);
 		}
 		if (options.failPutFor && file.includes(options.failPutFor)) { return json({}, 500); }
@@ -212,6 +231,20 @@ test('losing the local state adds no commit when the repository is up to date', 
 	github.log.length = 0;
 	assert.deepEqual(await sync.run(rows), { status: 'unchanged' });
 	assert.equal(github.log.some(line => line.startsWith('PUT')), false);
+});
+
+test('losing the local state still removes a session from the month it was moved out of', async () => {
+	const github = fakeGithub();
+	const sync = uploader(github);
+	const text = (month: string): string => github.files.get(`usage/v1/e/${month}.json`)?.text ?? '';
+	await sync.run([usageRow('a', '2026-11-30', 5), usageRow('gone', '2026-11-02', 1)]);
+	sync.reset();
+	await sync.run([usageRow('a', '2026-12-01', 5)]);
+	assert.deepEqual(parseUsageSyncFile(text('2026-11')).rows.map(row => row.session), ['gone']);
+	assert.deepEqual(parseUsageSyncFile(text('2026-12')).rows.map(row => row.session), ['a']);
+	github.log.length = 0;
+	assert.deepEqual(await sync.run([usageRow('a', '2026-12-01', 5)]), { status: 'unchanged' });
+	assert.deepEqual(github.log, [], 'the folder is only listed without state');
 });
 
 test('sessions that are gone locally stay in the repository', async () => {

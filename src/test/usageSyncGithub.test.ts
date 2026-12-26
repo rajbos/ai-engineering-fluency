@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { assertPrivateRepository, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../usageSyncGithub';
+import { assertPrivateRepository, listRepositoryFiles, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../usageSyncGithub';
 
 // Built at runtime so no token-shaped literal sits in the source.
 const TOKEN = ['sync', 'SENTINEL', 'x'.repeat(20)].join('_');
@@ -66,6 +66,15 @@ test('a new file is created without a sha, an existing one with the sha that was
 	await updateRepositoryFile(updated.deps, 'o/r', 'f.json', 'msg', text => `${text}+`);
 	assert.equal(updated.calls[1].body?.sha, SHA);
 	assert.equal(Buffer.from(updated.calls[1].body?.content ?? '', 'base64').toString(), 'old é+');
+});
+
+test('the files of a folder are listed; a missing folder is empty and a failure is not', async () => {
+	const { deps, calls } = fake(() => ({ type: 'dir', entries: [{ type: 'file', name: '2026-12.json' }, { type: 'dir', name: 'old' }, null] }));
+	assert.deepEqual(await listRepositoryFiles(deps, 'o/r', 'usage/v1/e'), ['2026-12.json']);
+	assert.match(calls[0].url, /\/contents\/usage\/v1\/e$/);
+	assert.deepEqual(await listRepositoryFiles(fake(() => 404).deps, 'o/r', 'x'), []);
+	await assert.rejects(listRepositoryFiles(fake(() => 500).deps, 'o/r', 'x'), /HTTP 500/);
+	await assert.rejects(listRepositoryFiles(fake(() => ({ type: 'file' })).deps, 'o/r', 'x'), /not a folder/);
 });
 
 test('nothing is written when the update leaves the file alone', async () => {

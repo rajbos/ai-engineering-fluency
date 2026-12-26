@@ -109,6 +109,11 @@ export function usageSyncPath(environmentId: string, month: string): string {
 	return `usage/v${USAGE_SYNC_VERSION}/${environmentId}/${month}.json`;
 }
 
+/** The months that have a file, from the file names in an environment's folder. */
+export function usageSyncMonths(fileNames: readonly string[]): string[] {
+	return fileNames.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length)).filter(month => MONTH.test(month));
+}
+
 export function monthOf(day: string): string {
 	return day.slice(0, 7);
 }

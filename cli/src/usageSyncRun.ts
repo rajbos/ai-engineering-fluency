@@ -15,12 +15,13 @@ import {
 	serializeUsageSyncFile,
 	sha256Hex,
 	syncEnvironmentId,
+	usageSyncMonths,
 	usageSyncPath,
 	USAGE_SYNC_VERSION,
 	type UsageSyncEnvironment,
 	type UsageSyncRow,
 } from '../../src/usageSync';
-import { assertPrivateRepository, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../../src/usageSyncGithub';
+import { assertPrivateRepository, listRepositoryFiles, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../../src/usageSyncGithub';
 import { trustedExecutable } from '../../src/utils/trustedExecutable';
 import { writeFileAtomic } from './cliCache';
 import { getCacheDir } from './dataDir';
@@ -168,20 +169,31 @@ function changedMonths(rows: readonly UsageSyncRow[], localSessions: ReadonlySet
 		.sort(([a], [b]) => b.localeCompare(a));
 }
 
+/**
+ * Without local state (a rebuilt container that kept its transcripts), a stored month can hold a
+ * session that is now dated in another one, and no local row points at it. So every month that
+ * has a file is looked at once.
+ */
+async function withStoredMonths(deps: UsageSyncGithubDeps, repository: string, state: SyncState): Promise<SyncState> {
+	if (Object.keys(state.uploaded).length > 0) { return state; }
+	const folder = path.posix.dirname(usageSyncPath(state.environmentId, '0000-00'));
+	const months = usageSyncMonths(await listRepositoryFiles(deps, repository, folder));
+	return { ...state, uploaded: Object.fromEntries(months.map(month => [month, ''])) };
+}
+
 /** Upload the months that changed. The repository is checked to be private before the first write. */
 export async function uploadUsage(options: SyncUploadOptions): Promise<SyncUploadResult> {
 	const { repository, environment, rows } = options;
 	const localSessions = new Set(rows.map(row => row.session));
-	const pending = changedMonths(rows, localSessions, options.state);
-	if (pending.length === 0) { return { status: 'unchanged' }; }
+	if (changedMonths(rows, localSessions, options.state).length === 0) { return { status: 'unchanged' }; }
 	const token = options.getToken();
 	if (!token) { return { status: 'no-credential' }; }
 	const deps: UsageSyncGithubDeps = { ...options.github, token };
 	await assertPrivateRepository(deps, repository);
 
 	const months: string[] = [];
-	let state = options.state;
-	for (const [month, hash] of pending) {
+	let state = await withStoredMonths(deps, repository, options.state);
+	for (const [month, hash] of changedMonths(rows, localSessions, state)) {
 		let keptSessions: string[] = [];
 		const written = await updateRepositoryFile(deps, repository, usageSyncPath(environment.id, month), `usage: ${environment.id} ${month}`, storedText => {
 			const stored = storedText === undefined ? undefined : parseUsageSyncFile(storedText);

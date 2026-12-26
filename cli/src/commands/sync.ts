@@ -20,7 +20,7 @@ import { dailyRollupsFromCliData } from '../copilotProjectSessions';
 import { getCacheDir } from '../dataDir';
 import { discoverSessionFiles, processSessionFileAndRepository } from '../helpers';
 import { releaseRefreshLock, tryAcquireRefreshLock } from './segment';
-import { modelPricing } from '../sessionProcessing';
+import { modelPricing, statSessionFile } from '../sessionProcessing';
 import {
 	detectSyncEnvironment,
 	isSyncThrottled,
@@ -53,6 +53,26 @@ interface SyncOptions {
 const LOCK_WAIT_MS = 5_000;
 const LOCK_POLL_MS = 250;
 
+const MODEL_COUNTS = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cacheCreationTokens'] as const;
+
+/**
+ * Each day's models, adding up to the session's. The day split rounds every day on its own, which
+ * can leave the days a few tokens off; a larger difference is not rounding and is left alone.
+ */
+function dayModels(days: readonly DailyRollupEntry[], session: ModelUsage): ModelUsage[] {
+	const result: ModelUsage[] = days.map(day => Object.fromEntries(Object.entries(day.modelUsage).map(([model, usage]) => [model, { ...usage }])));
+	for (const [model, total] of Object.entries(session)) {
+		const used = result.filter(day => Object.hasOwn(day, model)).map(day => day[model]);
+		for (const count of MODEL_COUNTS) {
+			const weights = used.map(usage => usage[count] ?? 0);
+			const missing = (total[count] ?? 0) - weights.reduce((a, b) => a + b, 0);
+			if (missing === 0 || Math.abs(missing) > used.length) { continue; }
+			apportion(total[count] ?? 0, weights).forEach((part, i) => { used[i][count] = part; });
+		}
+	}
+	return result;
+}
+
 function syncModels(modelUsage: ModelUsage): Record<string, UsageSyncModel> {
 	return Object.fromEntries(Object.entries(modelUsage).map(([model, usage]) => [model, {
 		inputTokens: Math.round(usage.inputTokens),
@@ -80,9 +100,12 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 	const session = syncSessionId(data.file, homeDir);
 	// Drops local remotes and any credential in the URL.
 	const identity = repositoryIdentity(repository);
-	const useActual = effectiveTokens(data) === data.actualTokens;
+	const total = effectiveTokens(data);
+	const useActual = total === data.actualTokens;
 	const days = Object.entries(dailyRollupsFromCliData(data, exactCost));
 	const turns = apportion(Math.max(0, data.interactions), days.map(([, rollup]) => rollup.interactions));
+	const tokens = apportion(total, days.map(([, rollup]) => (useActual ? rollup.actualTokens : rollup.tokens)));
+	const models = dayModels(days.map(([, rollup]) => rollup), data.modelUsage);
 	return days
 		.map(([day, rollup], i): UsageSyncRow => ({
 			session,
@@ -90,22 +113,32 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 			editor: data.editorSource,
 			...(identity ? { repository: identity } : {}),
 			interactions: turns[i],
-			tokens: Math.round(useActual ? rollup.actualTokens : rollup.tokens),
+			tokens: tokens[i],
 			costUsd: dayCostUsd(rollup, data.editorSource),
-			models: syncModels(rollup.modelUsage),
+			models: syncModels(models[i]),
 		}))
 		// Copilot can bill a day that has no tokens and no turns.
 		.filter(row => row.tokens > 0 || row.interactions > 0 || row.costUsd > 0);
 }
 
-/** The rows of these session files. `parse` is only replaced in tests. */
-export async function collectUsageRows(files: string[], parse: typeof processSessionFileAndRepository = processSessionFileAndRepository): Promise<UsageSyncRow[]> {
+/** Whether a file without a parse holds something: an empty or deleted one has nothing to miss. */
+async function isUnreadable(file: string): Promise<boolean> {
+	return statSessionFile(file).then(stats => stats.size > 0, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT');
+}
+
+/** The rows of these session files, and how many could not be read. `parse` is only replaced in tests. */
+export async function collectUsageRows(files: string[], parse: typeof processSessionFileAndRepository = processSessionFileAndRepository): Promise<{ rows: UsageSyncRow[]; unreadable: number }> {
 	const walkCache = createSessionAttributesCache();
+	let unreadable = 0;
 	const perFile = await runWithConcurrency(files, async file => {
-		const session = await parse(file, walkCache);
-		return session && hasUsage(session.data) ? sessionUsageRows(session.data, session.repository) : [];
+		const session = await parse(file, walkCache).catch(() => null);
+		if (!session) {
+			if (await isUnreadable(file)) { unreadable++; }
+			return [];
+		}
+		return hasUsage(session.data) ? sessionUsageRows(session.data, session.repository) : [];
 	});
-	return dedupeUsageRows(perFile.flatMap(rows => rows ?? []));
+	return { rows: dedupeUsageRows(perFile.flatMap(rows => rows ?? [])), unreadable };
 }
 
 async function acquireLock(lockPath: string, waitMs: number): Promise<boolean> {
@@ -117,7 +150,7 @@ async function acquireLock(lockPath: string, waitMs: number): Promise<boolean> {
 	return true;
 }
 
-type SyncResult = SyncUploadResult | { status: 'throttled' } | { status: 'busy' };
+type SyncResult = (SyncUploadResult | { status: 'throttled' } | { status: 'busy' }) & { unreadable?: number };
 
 async function runSync(repository: string, environment: UsageSyncEnvironment, options: SyncOptions, useCache: boolean): Promise<SyncResult> {
 	const lockPath = path.join(getCacheDir(), 'usage-sync.lock');
@@ -130,7 +163,9 @@ async function runSync(repository: string, environment: UsageSyncEnvironment, op
 		// Saved before the work, so a failing sync is not retried on every statusline refresh.
 		writeSyncState(state);
 		if (useCache) { loadCache(); }
-		return await uploadUsage({ repository, environment, rows: await collectUsageRows(await discoverSessionFiles()), state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
+		const { rows, unreadable } = await collectUsageRows(await discoverSessionFiles());
+		const result = await uploadUsage({ repository, environment, rows, state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
+		return { ...result, unreadable };
 	} finally {
 		releaseRefreshLock(lockPath);
 	}
@@ -172,10 +207,14 @@ async function syncAction(options: SyncOptions, command: Command): Promise<void>
 		}
 		return;
 	}
-	const { text, failed } = describeResult(await runSync(repository, environment, options, globals.cache !== false), repository, environment);
+	const result = await runSync(repository, environment, options, globals.cache !== false);
+	const { text, failed } = describeResult(result, repository, environment);
 	if (options.quiet) { return; }
 	if (failed) { throw new Error(text); }
 	process.stdout.write(`${sanitizeForDisplay(text)}\n`);
+	if (result.unreadable) {
+		process.stderr.write(`${chalk.yellow(`${result.unreadable} session file(s) could not be read, so their latest usage is not included. The next sync tries them again.`)}\n`);
+	}
 }
 
 /** Session parsing logs skipped files; a hook must stay silent. */
