@@ -65,7 +65,8 @@ Copilot usage:
   claude-opus-5.5:high: 812345 input, 4321 output, 790000 cache-read, 22000 cache-write, 12.345678 AI credits
 ```
 
-Runs whose jobs and steps prove that no step with the Copilot token or CLI ran are recorded as `no-model-call`.
+Runs whose log has no cost, and whose jobs, steps and scripts show no use of Copilot, are recorded as `no-model-call`.
+A script that names Copilot or cannot be read leaves the cost unknown.
 That works when the token is set on named steps, not on the whole job.
 
 One line per `<model>:<effort>` follows the total.

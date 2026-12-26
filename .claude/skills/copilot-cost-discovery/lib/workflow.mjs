@@ -12,16 +12,32 @@ export const spendsCopilotCredits = source => /\bCOPILOT_GITHUB_TOKEN\b|@github\
  */
 const NAMES_COPILOT = /(?<![\w.-])copilot(?:\.(?:exe|cmd|ps1))?(?![\w/-]|\.\w)/;
 /** The Copilot SDK, and actions that call a model or whose code is in this repository. */
-const MODEL_PACKAGE = /@github\/copilot-|\buses:\s*['"]?(?:\.\.?\/|[^\s'"]*(?:copilot|ai-inference))/i;
-const MAY_CALL_MODEL = block => spendsCopilotCredits(block) || NAMES_COPILOT.test(block) || MODEL_PACKAGE.test(block);
+const MODEL_PACKAGE = /@github\/copilot-|\bgithubcopilot\.com\b|\buses:\s*['"]?(?:\.\.?\/|[^\s'"]*(?:copilot|ai-inference))/i;
+export const mayCallModel = block => spendsCopilotCredits(block) || NAMES_COPILOT.test(block) || MODEL_PACKAGE.test(block);
+/** Without lines that are only a comment, in shell, Python and JavaScript. */
+export const withoutComments = code => code.split(/\r?\n/).filter(line => !/^\s*(?:#|\/\/|\/?\*(?:[\s*/]|$))/.test(line)).join('\n');
+
+/** A command line of the CLI: its name with a flag, or at the end of a pipe. Not a reviewer or assignee of that name. */
+const RUNS_COPILOT = /(?<![\w.@-])(?<!--(?:add-|remove-)?(?:reviewer|assignee)[ =]["']?)copilot(?:\.(?:exe|cmd|ps1))?(?:@[\w.-]+)?["']?[ \t]+(?:-{1,2}[a-z]|\\[ \t]*$)|\|[ \t]+copilot[ \t]*(?:$|[>|])/m;
+const MODEL_ACTION = /@github\/copilot-sdk\b|\buses:\s*['"]?[\w-]+\/[^\s'"@]*(?:copilot|ai-inference)/i;
+/**
+ * Whether a workflow file looks like it calls a model, to find workflows that nobody configured. Stricter than
+ * `mayCallModel`: a workflow that only mentions Copilot would be listed as one that hides its cost.
+ */
+export function looksLikeAiWorkflow(source) {
+	const code = withoutComments(source);
+	return spendsCopilotCredits(source) || RUNS_COPILOT.test(code) || MODEL_ACTION.test(code);
+}
 const indentOf = line => line.length - line.trimStart().length;
 
 /**
- * Names of the steps in a workflow file that cannot call a model; null when the file does not tell.
+ * The steps in a workflow file that cannot call a model themselves, with their text by name; null when the
+ * file does not tell.
  * Reads only the usual block layout: a step it does not recognize is missing from the result, so a
- * run that executed it is never reported as free. It cannot look inside scripts that a step starts.
+ * run that executed it is never reported as free. Scripts that a step
+ * starts are up to scripts.mjs.
  */
-export function stepsWithoutModel(source) {
+export function safeSteps(source) {
 	const outside = [];
 	const steps = [];
 	let list = null; // indentation of the `steps:` key we are in
@@ -42,15 +58,31 @@ export function stepsWithoutModel(source) {
 	}
 	// A token for the whole job, or a job in another file, reaches steps we cannot judge.
 	if (steps.length === 0 || spendsCopilotCredits(outside.join('\n')) || outside.some(l => /^\s+uses:/.test(l))) return null;
-	const safe = new Set();
+	const safe = new Map();
 	const unsafe = new Set();
 	for (const block of steps) {
 		const keys = Math.min(...block.map(indentOf));
 		const name = block.filter(l => indentOf(l) === keys).map(l => /^\s*name:\s*(.+?)\s*$/.exec(l)?.[1]).find(Boolean)
 			?.replace(/^(['"])(.*)\1$/, '$2');
-		if (name) (MAY_CALL_MODEL(block.join('\n')) ? unsafe : safe).add(name);
+		if (!name) continue;
+		const text = block.join('\n');
+		if (mayCallModel(text)) unsafe.add(name);
+		else safe.set(name, `${safe.has(name) ? `${safe.get(name)}\n` : ''}${text}`);
 	}
-	return new Set([...safe].filter(name => !unsafe.has(name)));
+	return new Map([...safe].filter(([name]) => !unsafe.has(name)));
+}
+
+/** Only the names of `safeSteps`. */
+export function stepsWithoutModel(source) {
+	const steps = safeSteps(source);
+	return steps && new Set(steps.keys());
+}
+
+/** The text of the steps from `safeSteps` that a run executed. */
+export function executedSteps(jobs, steps) {
+	const names = new Set(jobs.filter(job => job.conclusion !== 'skipped')
+		.flatMap(job => job.steps ?? []).filter(step => step.conclusion !== 'skipped').map(step => step.name));
+	return [...steps ?? []].filter(([name]) => names.has(name)).map(([, text]) => text);
 }
 
 /** Cancelled before a runner picked the job up. Any other job without steps is incomplete data. */
@@ -58,7 +90,7 @@ export const neverStarted = job => !job.steps?.length && job.conclusion === 'can
 
 /**
  * True when no executed step can have called a model. `jobs` must hold all attempts of the run.
- * @param safeSteps result of stepsWithoutModel
+ * @param safeSteps result of safeSteps or stepsWithoutModel
  */
 export function calledNoModel(jobs, safeSteps) {
 	return jobs.every(job => {

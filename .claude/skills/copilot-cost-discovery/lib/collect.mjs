@@ -1,8 +1,9 @@
 /** Discovers the AI spend of one repository as a flat list of records. */
 import { COPILOT, mapLimited } from './github.mjs';
 import { reviewChoice } from './review.mjs';
+import { scriptCheck } from './scripts.mjs';
 import { mergeModels, parseModel, parseUsageArtifact, parseUsageLog, round, sessionCredits, unzip } from './usage.mjs';
-import { calledNoModel, neverStarted, spendsCopilotCredits, stepsWithoutModel } from './workflow.mjs';
+import { calledNoModel, executedSteps, looksLikeAiWorkflow, neverStarted, safeSteps } from './workflow.mjs';
 
 const CONCURRENCY = 6;
 /** Runs sampled to see whether an auto-detected workflow reports its cost at all. */
@@ -258,8 +259,11 @@ async function usageFromLogs(rest, repo, jobs) {
 /** The jobs of an agentic workflow that call a model, also in a matrix (`agent (linux)`) or a called workflow (`x / agent`). */
 const MODEL_JOB = /(?:^|\/ )(?:agent|detection)(?: \(.*\))?$/;
 
-/** AI Credits, models, where they were read and, when missing, why. */
-async function runUsage(rest, repo, kind, run, jobs) {
+/**
+ * AI Credits, models, where they were read and, when missing, why. `isFree` judges a run by its steps; a cost in
+ * the log is better evidence than that, so the log goes first.
+ */
+async function runUsage(rest, repo, kind, run, jobs, isFree = async () => false) {
 	let expired = false;
 	if (kind === 'agentic-workflow') {
 		const modelJobs = jobs.filter(j => MODEL_JOB.test(j.name));
@@ -276,6 +280,7 @@ async function runUsage(rest, repo, kind, run, jobs) {
 	}
 	const logs = await usageFromLogs(rest, repo, jobs);
 	// Without the log of every job the sum may be too low, and that is not a known cost.
+	if (!logs.usage?.aic && await isFree()) return NO_MODEL_CALL;
 	if (logs.usage && !logs.expired) return { ...logs.usage, costSource: 'usage-log', reason: null };
 	return { aic: null, models: [], costSource: 'none', reason: expired || logs.expired ? 'expired' : 'no-usage-reported' };
 }
@@ -289,29 +294,34 @@ const sourceOf = (rest, repo, path, ref) => rest.text(
  * Judges whether a run of `workflow` called no model, by the workflow file from the time of the run: a step
  * that is harmless today may have called a model back then. GitHub does not say which version ran. It is
  * the one of the run's commit or, for events such as `pull_request_target`, of the default branch, so both
- * have to agree. Today's file goes first, because that takes no calls for runs that did call a model.
+ * have to agree, and so do the scripts that its steps started. Today's file goes first, because that takes no
+ * calls for runs that did call a model.
  */
-function freeRunCheck(rest, repo, workflow) {
-	const today = workflow.source ? stepsWithoutModel(workflow.source) : null;
+function freeRunCheck(rest, repo, workflow, scriptsMayCallModel) {
+	const today = workflow.source ? safeSteps(workflow.source) : null;
 	const versions = new Map();
 	const stepsAt = sha => {
 		if (!versions.has(sha)) {
-			versions.set(sha, sourceOf(rest, repo, workflow.path, sha).then(stepsWithoutModel, error => {
+			versions.set(sha, sourceOf(rest, repo, workflow.path, sha).then(safeSteps, error => {
 				if (error.status === 404) return null;
 				throw error;
 			}));
 		}
 		return versions.get(sha);
 	};
+	const freeAt = async (jobs, sha) => {
+		const steps = await stepsAt(sha);
+		return calledNoModel(jobs, steps) && !await scriptsMayCallModel(sha, executedSteps(jobs, steps));
+	};
 	let commits;
 	return async (run, jobs) => {
 		if (calledNoModel(jobs, null)) return true;
 		if (!today || !calledNoModel(jobs, today)) return false;
-		if (!calledNoModel(jobs, await stepsAt(run.head_sha))) return false;
+		if (!await freeAt(jobs, run.head_sha)) return false;
 		commits ??= rest.all(`/repos/${repo}/commits?path=${encodeURIComponent(workflow.path)}`, undefined, 3);
 		// Newest first. None means that the file was not on the default branch yet.
 		const onDefault = (await commits).find(c => Date.parse(c.commit.committer.date) <= Date.parse(run.created_at));
-		return !onDefault || calledNoModel(jobs, await stepsAt(onDefault.sha));
+		return !onDefault || freeAt(jobs, onDefault.sha);
 	};
 }
 
@@ -335,7 +345,7 @@ async function findWorkflows(rest, repo, configured, onlyConfigured, warn) {
 		if (!own || w.state !== 'active') continue;
 		try {
 			const source = await sourceOf(rest, repo, w.path);
-			if (spendsCopilotCredits(source)) targets.push({ ...w, kind: 'custom-workflow', detected: true, source });
+			if (looksLikeAiWorkflow(source)) targets.push({ ...w, kind: 'custom-workflow', detected: true, source });
 		} catch { /* removed or renamed: nothing to count */ }
 	}
 	for (const file of wanted) warn(`Configured workflow ${file} was not found.`);
@@ -349,6 +359,7 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 	}
 	const records = [];
 	const blindSpots = [];
+	const scriptsMayCallModel = scriptCheck(rest, repo);
 	let failed = 0;
 
 	/** Reads one run; returns its record, or null when a session record covers it. */
@@ -364,8 +375,7 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 		if (settled && !unchecked) return session ? null : cached;
 
 		const jobs = await rest.all(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=all`, 'jobs', 3);
-		const free = own && await isFree(run, jobs);
-		if (unchecked) return { ...cached, ...(free ? NO_MODEL_CALL : {}), modelCallChecked: true };
+		if (unchecked) return { ...cached, ...(await isFree(run, jobs) ? NO_MODEL_CALL : {}), modelCallChecked: true };
 		const shared = { workflow: workflow.name, event: run.event, attempt, ...jobMinutes(jobs), url: run.html_url };
 		if (session) {
 			// Runs behind a session never print a usage block, so their logs are not worth a download.
@@ -375,7 +385,7 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 		// Reviews and agents report their cost through sessions, which need a user token, not in their logs.
 		const usage = !hasUserToken && ['code-review', 'cloud-agent', 'other-agent'].includes(workflow.kind)
 			? { aic: null, models: [], costSource: 'none', reason: 'no-user-token' }
-			: free ? NO_MODEL_CALL : await runUsage(rest, repo, workflow.kind, run, jobs);
+			: await runUsage(rest, repo, workflow.kind, run, jobs, own ? () => isFree(run, jobs) : undefined);
 		const pr = attributePullRequest(run, pulls);
 		return {
 			id,
@@ -394,7 +404,7 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 	}
 
 	async function readRuns(workflow, runs) {
-		const isFree = freeRunCheck(rest, repo, workflow);
+		const isFree = freeRunCheck(rest, repo, workflow, scriptsMayCallModel);
 		const out = await mapLimited(runs, CONCURRENCY, async run => {
 			try {
 				return await readRun(workflow, run, isFree);

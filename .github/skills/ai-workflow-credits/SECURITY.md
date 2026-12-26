@@ -7,7 +7,7 @@ folder that holds a file it did not install. Review it when an update changes wh
 
 ## What the scripts do and talk to
 
-- `discover.mjs` sends GET requests to `api.github.com` (repositories, commits, pull requests,
+- `discover.mjs` sends GET requests to `api.github.com` (repositories, commits, files, pull requests,
   workflows, runs, job logs, artifacts) and `api.githubcopilot.com` (agent sessions and tasks). With a GitHub
   App configured it also sends a POST to `api.github.com` to create an installation token.
 - `report.mjs` builds an HTML page and JSON files from that data. It makes no requests.
@@ -22,7 +22,8 @@ GitHub App key from a file or `COPILOT_COST_APP_PRIVATE_KEY`. The `gh` token can
 
 ## Untrusted inputs parsed
 
-Job logs, workflow files, artifacts (ZIP), and pull request titles from the scanned repositories,
+Job logs, workflow files, the scripts and `package.json` files those start (read as text, never run),
+artifacts (ZIP), and pull request titles from the scanned repositories,
 the JSON file of an earlier run, and the published report that `publish-reviews.mjs` downloads.
 
 ## What it writes and where
