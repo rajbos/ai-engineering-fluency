@@ -16,15 +16,25 @@ interface AccountInternals {
 
 const planInfo = (remaining: number) => ({ copilot_plan: 'business', quota_snapshots: { premium_interactions: { entitlement: 10_000, quota_remaining: remaining } } });
 
-function makeAccount(sampleData = false) {
-	const stored: Array<CreditSnapshot | null> = [];
+/** What the windows of one VS Code installation share: the extension's global state and the stored readings, in order. */
+function sharedState() {
+	return { globalState: new Map<string, unknown>(), stored: [] as Array<CreditSnapshot | null> };
+}
+
+function makeAccount(sampleData = false, shared = sharedState()) {
+	const { globalState, stored } = shared;
 	const painted: PeriodStats[] = [];
 	let detailsRefreshes = 0;
 	const month = { estimatedCost: 14, estimatedCostCopilot: 10, billingGroupCosts: { 'GitHub Copilot': 10, Anthropic: 4 } } as unknown as PeriodStats;
 	const detailed = { month } as DetailedStats;
 	const host = {
 		log: () => undefined, warn: () => undefined, error: () => undefined,
-		githubActivity: { githubActivityScope: () => undefined },
+		context: { globalState: {
+			get: (key: string, fallback?: unknown) => globalState.get(key) ?? fallback,
+			update: async (key: string, value: unknown) => { globalState.set(key, value); },
+		} },
+		githubActivity: { githubActivityScope: () => undefined, _purgeGitHubActivityScope: async () => undefined },
+		serverMemories: { invalidateServerMemoriesCache: () => undefined },
 		panels: {},
 		usageAnalysisPanel: { _buildCopilotApiBalance: () => null, analysisMessageReplay: { publish: async () => undefined } },
 		stats: { detailed },
@@ -72,7 +82,29 @@ test('signing out removes a reading an earlier session stored, even without a lo
 	const { service, internals, stored } = makeAccount();
 	await service.signOutFromGitHub();
 	await internals._quotaStoreQueue;
-	assert.deepEqual(stored, [null]);
+	assert.ok(stored.length > 0);
+	assert.ok(stored.every(reading => reading === null));
+});
+
+test('after a sign-out in one window, another window stores no reading until the next sign-in', async () => {
+	const shared = sharedState();
+	const [first, second] = [makeAccount(false, shared), makeAccount(false, shared)];
+	const lookUp = async () => {
+		second.internals.logCopilotPlanResult({ planInfo: planInfo(7_500) });
+		await second.internals._quotaStoreQueue;
+	};
+	await lookUp();
+	assert.ok(shared.stored.at(-1), 'signed in: stored');
+
+	await first.service.signOutFromGitHub();
+	await first.internals._quotaStoreQueue;
+	assert.equal(shared.stored.at(-1), null);
+	await lookUp();
+	assert.equal(shared.stored.at(-1), null, 'the second window is still signed in to VS Code, but stores nothing');
+
+	shared.globalState.set('github.signedOutByUser', false);
+	await lookUp();
+	assert.ok(shared.stored.at(-1), 'signed in again: stored');
 });
 
 test('sample data does not get the real account\'s usage', () => {

@@ -159,7 +159,7 @@ test('storeCopilotQuotaReading: a reading from before a sign-out cannot come bac
 	await storeCopilotQuotaReading(dir, null, new Date('2026-12-14T10:00:00Z'));
 
 	await storeCopilotQuotaReading(dir, old, NOW);
-	assert.equal(fs.existsSync(file), false, 'a write queued in another window is dropped');
+	assert.deepEqual(fs.readdirSync(dir), [COPILOT_QUOTA_REMOVED_FILE], 'a write queued in another window is dropped');
 
 	// A writer paused before its final rename puts the file back after the sign-out.
 	fs.writeFileSync(file, JSON.stringify(old));

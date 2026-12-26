@@ -331,6 +331,8 @@ export class GitHubAccountService {
 			await this.host.context.globalState.update('github.authenticated', false);
 			await this.host.context.globalState.update('github.username', undefined);
 			await this.host.context.globalState.update('github.signedOutByUser', true);
+			// Again now that other windows can see the flag: one may have stored a reading just before.
+			this.removeStoredQuotaReading();
 			// Clear the repository-memory cache with the other GitHub-derived snapshots below.
 			// Explicit sign-out revokes nothing at the provider — the VS Code session survives —
 			// so without this an already-fetched analysis stays renderable, and the next refresh
@@ -604,21 +606,29 @@ export class GitHubAccountService {
 			this._preferredPlanAccountId = undefined;
 			// The account is gone (signed out, session removed, switched), so its stored reading goes too:
 			// an earlier window may have stored one even when this one's lookup never succeeded.
-			this._quotaStored = true;
-			this.setCopilotQuotaReading(undefined);
+			this.removeStoredQuotaReading();
 		}
 		this._copilotPlanResolved = undefined;
 		this._copilotQuotaEntitlements = {};
 	}
 
+	/** Drops this window's reading and the stored one, whichever window stored it. */
+	private removeStoredQuotaReading(): void {
+		this._quotaStored = true;
+		this.setCopilotQuotaReading(undefined);
+	}
+
 	/**
 	 * Keeps the reading for this window's cost figures and stores it for the CLI and the desktop app,
-	 * which have no sign-in to read it with. Only github.com readings are stored, like the credit ledger's.
+	 * which have no sign-in to read it with. Only github.com readings are stored, like the credit ledger's,
+	 * and none after a sign-out in any window: that leaves the VS Code session, and so this window's
+	 * lookups, alive. The flag is read from the shared state, not from this window's own copy.
 	 */
 	private setCopilotQuotaReading(reading: CreditSnapshot | undefined): void {
 		this.copilotQuotaReading = reading;
 		const isGitHubCom = getGitHubAuthProviderId() === PUBLIC_GITHUB_AUTH_PROVIDER_ID;
 		const stored = isGitHubCom ? reading : undefined;
+		if (stored && this.host.context.globalState.get<boolean>('github.signedOutByUser', false)) { return; }
 		if (!stored && !(this._quotaStored && isGitHubCom)) { return; }
 		this._quotaStored = stored !== undefined;
 		this._quotaStoreQueue = this._quotaStoreQueue
