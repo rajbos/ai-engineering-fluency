@@ -28,7 +28,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import type { ModelUsage } from './types';
-import { decodeMsgpackBounded, MsgpackBudgetError, type MsgpackBudget } from './utils/msgpackBudget';
+import { decodeMsgpackBounded, MsgpackBudgetError, type MsgpackBudget, type MsgpackTally } from './utils/msgpackBudget';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { readBinaryFileWithSizeGuard, readBinaryFileWithSizeGuardSync } from './utils/safeFileRead';
 import { normalizePathForComparison } from './workspaceHelpers';
@@ -49,10 +49,16 @@ const SCAN_SKIP_DIRS = new Set([
  * tool calls); long text and attached files are single string or binary values, so they count once
  * however large they are. 50,000 turns, or 2 million values (for example 5,000 turns of 400 values),
  * is far more than a real chat reaches, while decoding that many stays in the hundreds of MB at worst.
+ *
+ * The values are counted per file, not per payload: the MessagePack nested in attached context draws
+ * on what the file's own messages left (see {@link VisualStudioDataAccess.startContextTally}).
  */
 export const VS_SESSION_DECODE_BUDGET: Readonly<MsgpackBudget> = { maxValues: 2_000_000, maxObjects: 100_000 };
 
 export class VisualStudioDataAccess {
+
+/** Values each decoded session took from its file's budget. */
+private readonly sessionValues = new WeakMap<unknown[], number>();
 
 /**
  * Returns true if the path looks like a VS Copilot session file.
@@ -361,7 +367,10 @@ return this._decodeSessionBuffer(filePath, readBinaryFileWithSizeGuardSync(fileP
 private _decodeSessionBuffer(filePath: string, buf: Buffer | undefined): any[] {
 if (!buf || buf.length < 2) { return []; }
 try {
-return decodeMsgpackBounded(buf.subarray(1), VS_SESSION_DECODE_BUDGET);
+const tally = { values: 0 };
+const objects = decodeMsgpackBounded(buf.subarray(1), VS_SESSION_DECODE_BUDGET, tally);
+this.sessionValues.set(objects, tally.values);
+return objects;
 } catch (err) {
 if (err instanceof MsgpackBudgetError) { console.debug(`[visualstudio] Skipping session file over the decode limits (${err.message}): ${filePath}`); }
 return [];
@@ -420,15 +429,15 @@ return parts.join('\n');
 }
 
  
-private _decodeVcRaw(vcRaw: any, parts: string[]): void {
+private _decodeVcRaw(vcRaw: any, parts: string[], tally: MsgpackTally): void {
 // Binary values are used as they are: listing their indexes as keys costs a string per byte.
-if (vcRaw instanceof Uint8Array) { this._decodeVcBytes(vcRaw, parts); return; }
+if (vcRaw instanceof Uint8Array) { this._decodeVcBytes(vcRaw, parts, tally); return; }
 const keys = Object.keys(vcRaw);
 if (keys.length === 0) { return; }
 if (!isNaN(Number(keys[0]))) {
 try {
 const numKeys = keys.map(Number).sort((a, b) => a - b);
-this._decodeVcBytes(Buffer.from(numKeys.map(k => (vcRaw as Record<number, number>)[k])), parts);
+this._decodeVcBytes(Buffer.from(numKeys.map(k => (vcRaw as Record<number, number>)[k])), parts, tally);
 } catch { /* ignore malformed context */ }
 } else if (vcRaw.Content && typeof vcRaw.Content === 'string') {
 parts.push(vcRaw.Content);
@@ -436,21 +445,31 @@ parts.push(vcRaw.Content);
 }
 
 /** The Content of a nested MessagePack value; the bytes hold exactly one object. */
-private _decodeVcBytes(bytes: Uint8Array, parts: string[]): void {
+private _decodeVcBytes(bytes: Uint8Array, parts: string[], tally: MsgpackTally): void {
 try {
-const [inner] = decodeMsgpackBounded(bytes, { ...VS_SESSION_DECODE_BUDGET, maxObjects: 1 });
+const [inner] = decodeMsgpackBounded(bytes, { ...VS_SESSION_DECODE_BUDGET, maxObjects: 1 }, tally);
 const innerData = (Array.isArray(inner) ? inner[1] : inner) as { Content?: unknown } | null | undefined;
 if (innerData?.Content && typeof innerData.Content === 'string') { parts.push(innerData.Content); }
 } catch { /* ignore malformed or over-limit context */ }
 }
 
 /**
+ * The tally for one pass over a decoded session's contexts. It starts at what the session itself
+ * used, so the file's messages and all its nested contexts together stay within one budget.
+ */
+startContextTally(objects: unknown[]): MsgpackTally {
+return { values: this.sessionValues.get(objects) ?? 0 };
+}
+
+/**
  * Extract text from the Context array attached to a VS request message.
  * Each context item carries a ValueContainer whose second element is a
  * nested MessagePack-encoded byte array; decoded inner object has a Content field.
+ *
+ * `tally` comes from {@link startContextTally} and is shared by all messages of the session. A
+ * context that no longer fits the file's budget is left out; the session and smaller contexts still count.
  */
- 
-extractContextText(contextArr: any): string {
+extractContextText(contextArr: any, tally: MsgpackTally): string {
 if (!Array.isArray(contextArr)) { return ''; }
 const parts: string[] = [];
 for (const item of contextArr) {
@@ -458,7 +477,7 @@ const vc = item?.ValueContainer;
 if (!Array.isArray(vc) || vc.length < 2) { continue; }
 const vcRaw = vc[1];
 if (!vcRaw || typeof vcRaw !== 'object') { continue; }
-this._decodeVcRaw(vcRaw, parts);
+this._decodeVcRaw(vcRaw, parts, tally);
 }
 return parts.join('\n');
 }
@@ -489,13 +508,14 @@ estimator: (text: string, model?: string) => number
 ): Promise<{ tokens: number; thinkingTokens: number }> {
 const objects = await this.decodeSessionFile(filePath);
 let total = 0;
+const tally = this.startContextTally(objects);
 for (let i = 1; i < objects.length; i++) {
 const objData = objects[i]?.[1];
 if (!objData?.Content) { continue; }
 const text = this.extractTextFromContent(objData.Content);
 const isRequest = i % 2 === 1;
 // For requests, also count context (injected file/document content)
-const contextText = isRequest ? this.extractContextText(objData.Context) : '';
+const contextText = isRequest ? this.extractContextText(objData.Context, tally) : '';
 if (!text && !contextText) { continue; }
 const model = this.getModelId(objData, isRequest) || undefined;
 total += estimator(text + contextText, model);
@@ -515,13 +535,14 @@ const modelUsage: ModelUsage = {};
 const objects = await this.decodeSessionFile(filePath);
 
 const modelTexts: { [model: string]: { input: string; output: string } } = {};
+const tally = this.startContextTally(objects);
 
 for (let i = 1; i < objects.length; i++) {
 const obj2Data = objects[i]?.[1];
 if (!obj2Data?.Content) { continue; }
 const text = this.extractTextFromContent(obj2Data.Content);
 const isRequest = i % 2 === 1;
-const contextText = isRequest ? this.extractContextText(obj2Data.Context) : '';
+const contextText = isRequest ? this.extractContextText(obj2Data.Context, tally) : '';
 const model = this.getModelId(obj2Data, isRequest) || 'unknown';
 // Untrusted `model` string from the decoded session file — see protoGuard.ts.
 if ((!text && !contextText) || isUnsafeObjectKey(model)) { continue; }

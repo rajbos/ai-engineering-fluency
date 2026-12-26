@@ -107,11 +107,40 @@ test('attached context is decoded under the same limits, and never listed byte b
 	// The Content comes first, so only the limit can keep it out.
 	const bomb = { ValueContainer: [2, Buffer.concat([Buffer.from([0x93, 1]), encode({ Content: 'dropped' }), arrayHeader(count), Buffer.alloc(count, 0x80)])] };
 	const indexed = { ValueContainer: [2, { ...encode({ Content: 'indexed' }) }] };
-	assert.equal(access.extractContextText([bomb, good, indexed]), 'kept\nindexed');
+	assert.equal(access.extractContextText([bomb, good, indexed], { values: 0 }), 'kept\nindexed');
 
 	const { keys } = Object;
 	Object.keys = (o: object) => { assert.ok(!(o instanceof Uint8Array), 'binary context listed as keys'); return keys(o); };
-	try { assert.equal(access.extractContextText([good]), 'kept'); } finally { Object.keys = keys; }
+	try { assert.equal(access.extractContextText([good], { values: 0 }), 'kept'); } finally { Object.keys = keys; }
+});
+
+test('all contexts of a file share one budget with its messages, on every path that decodes them', async t => {
+	const { maxValues } = VS_SESSION_DECODE_BUDGET;
+	// Each context fits a budget of its own; two of them together do not.
+	const large = (text: string) => encode([1, { Content: text }, new Array(Math.floor(maxValues * 0.6)).fill(0)]);
+	const small = encode([1, { Content: 'small' }]);
+	const request = (...contexts: Uint8Array[]) => encode([0, { Content: [[0, { Content: 'q' }]], Model: { ModelId: 'm1' }, Context: contexts.map(c => ({ ValueContainer: [2, c] })) }]);
+	const response = encode([0, { Content: [[0, { Content: 'a' }]], Model: [0, { Id: 'm1' }] }]);
+	const file = writeSession('many-contexts', encode({ Name: null }), request(large('first'), large('second')), response, request(large('third'), small), response);
+
+	// The first large context and the small one are kept; each pass starts from the same budget.
+	const input = 'q'.length + 'first'.length + 'q'.length + 'small'.length;
+	for (let pass = 0; pass < 2; pass++) {
+		assert.equal((await adapter.getTokens(file)).tokens, input + 2);
+		assert.deepEqual(await adapter.getModelUsage(file), { m1: { inputTokens: input, outputTokens: 2, sessions: 0 } });
+		assert.deepEqual((await adapter.buildTurns(file)).turns.map(turn => turn.inputTokensEstimate), ['qfirst'.length, 'qsmall'.length]);
+	}
+
+	// The messages count too: here they leave less than the context needs.
+	const header = encode({ Padding: new Array(Math.floor(maxValues * 0.6)).fill(0) });
+	const padded = writeSession('padded', header, request(large('dropped'), small), response);
+	assert.equal((await adapter.buildTurns(padded)).turns[0].inputTokensEstimate, 'qsmall'.length);
+
+	// Neither the raw viewer nor MessagePack inside a context's own content is decoded any further.
+	const extract = t.mock.method(access, 'extractContextText');
+	adapter.getRawFileContent(file);
+	assert.equal(extract.mock.callCount(), 0);
+	assert.equal(access.extractContextText([{ ValueContainer: [2, encode([1, { Content: small }])] }], { values: 0 }), '');
 });
 
 test('the budget is charged for claimed lengths, before the elements are read', () => {
@@ -121,6 +150,12 @@ test('the budget is charged for claimed lengths, before the elements are read', 
 	assert.equal(checkMsgpackBudget(Buffer.concat([arrayHeader(1000), Buffer.alloc(1000)]), BUDGET), 'over-budget');
 	assert.equal(checkMsgpackBudget(Buffer.alloc(100), BUDGET), 'ok');
 	assert.equal(checkMsgpackBudget(Buffer.alloc(101), BUDGET), 'over-budget');
+	const tally = { values: 995 };
+	assert.equal(checkMsgpackBudget(Buffer.alloc(6), BUDGET, tally), 'over-budget');
+	assert.equal(checkMsgpackBudget(arrayHeader(2), BUDGET, tally), 'malformed');
+	assert.equal(tally.values, 995, 'only what is going to be decoded is charged');
+	assert.equal(checkMsgpackBudget(Buffer.alloc(5), BUDGET, tally), 'ok');
+	assert.equal(tally.values, 1000);
 	assert.throws(() => decodeMsgpackBounded(Buffer.alloc(101), BUDGET), MsgpackBudgetError);
 	assert.deepEqual(decodeMsgpackBounded(Buffer.alloc(0), BUDGET), []);
 });

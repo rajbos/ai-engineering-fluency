@@ -16,6 +16,9 @@ export interface MsgpackBudget {
 	maxObjects: number;
 }
 
+/** Values decoded so far, for payloads that share one budget (a stream and the MessagePack nested in it). */
+export interface MsgpackTally { values: number }
+
 /** `malformed`: truncated, or not MessagePack; the decoder would throw on it. */
 export type MsgpackCheck = 'ok' | 'over-budget' | 'malformed';
 
@@ -65,11 +68,14 @@ function readHeader(view: DataView, pos: number): Header | undefined {
 		: { next: body + length + (sized.extra ?? 0), children: 0 };
 }
 
-/** Checks a stream of concatenated MessagePack objects against `budget` without decoding it. */
-export function checkMsgpackBudget(bytes: Uint8Array, budget: MsgpackBudget): MsgpackCheck {
+/**
+ * Checks a stream of concatenated MessagePack objects against `budget` without decoding it. The
+ * values already in `tally` count towards the budget; those of a stream that passes are added to it.
+ */
+export function checkMsgpackBudget(bytes: Uint8Array, budget: MsgpackBudget, tally: MsgpackTally = { values: 0 }): MsgpackCheck {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	let pos = 0;
-	let values = 0;
+	let values = tally.values;
 	let objects = 0;
 	/** Values the open containers still have to deliver. */
 	let pending = 0;
@@ -90,15 +96,17 @@ export function checkMsgpackBudget(bytes: Uint8Array, budget: MsgpackBudget): Ms
 		// Every value takes at least one byte.
 		if (pending > bytes.length - pos) { return 'malformed'; }
 	}
-	return pos === bytes.length && pending === 0 ? 'ok' : 'malformed';
+	if (pos !== bytes.length || pending > 0) { return 'malformed'; }
+	tally.values = values;
+	return 'ok';
 }
 
 /**
  * Decodes a stream of concatenated MessagePack objects, or throws before materializing anything
- * when it is over `budget` or malformed.
+ * when it is over `budget` or malformed. Pass one `tally` for all payloads that share the budget.
  */
-export function decodeMsgpackBounded(bytes: Uint8Array, budget: MsgpackBudget): unknown[] {
-	const check = checkMsgpackBudget(bytes, budget);
+export function decodeMsgpackBounded(bytes: Uint8Array, budget: MsgpackBudget, tally?: MsgpackTally): unknown[] {
+	const check = checkMsgpackBudget(bytes, budget, tally);
 	if (check === 'over-budget') {
 		throw new MsgpackBudgetError(`MessagePack data exceeds the limit of ${budget.maxObjects} objects or ${budget.maxValues} values`);
 	}
