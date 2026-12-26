@@ -134,15 +134,27 @@ In `~/.copilot/hooks/fluency-sync.json` (or `$COPILOT_HOME/hooks/`) _(planned co
 ```sh
 #!/bin/sh
 # fluency-entrypoint: run the given command, then sync once when it ends or the container stops.
-final_sync() { timeout 8 ai-engineering-fluency sync --now --quiet; }
+final_sync() { timeout 6 ai-engineering-fluency sync --now --quiet; }
+on_stop() {
+  trap '' TERM INT
+  kill -TERM "$child" 2>/dev/null
+  ( sleep 3; kill -KILL "$child" 2>/dev/null ) &   # do not let a stuck command use up the time
+  wait "$child"
+  final_sync
+  exit 143
+}
 "$@" &
 child=$!
-trap 'final_sync; kill -TERM "$child" 2>/dev/null; wait "$child"; exit 143' TERM INT
+trap on_stop TERM INT
 wait "$child"
 status=$?
 final_sync
 exit "$status"
 ```
+
+The order matters: the command stops **first**, so usage it writes while shutting down is part of
+the final upload. It gets 3 seconds and the upload 6, which fits Docker's default 10. With a longer
+`--stop-timeout`, raise the 3 seconds first.
 
 The signal handling was tested in a plain shell with a stand-in for `sync`, not yet in a container.
 
