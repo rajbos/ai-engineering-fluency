@@ -7,7 +7,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { delimiter, dirname, join, relative, sep } from 'node:path';
 
 import { collectCloudAgentCredits } from './cloudAgent.js';
 import { createNpxDir, runWorkItemsJson } from './runCli.js';
@@ -16,12 +16,13 @@ import { createLookup } from './trustedExecutable.js';
 const windowsRunner = process.platform === 'win32';
 
 /** A lookup on a simulated runner where only `files` exist. */
-function simulate(platform, checkout, PATH, files, links = {}) {
+function simulate(platform, checkout, PATH, files, links = {}, realpath = (file) => file) {
 	return createLookup({
 		platform, checkout,
 		env: platform === 'win32' ? { Path: PATH } : { PATH },
 		isExecutable: (file) => files.includes(file),
-		realpath: (file) => links[file] ?? file,
+		realpath,
+		readLink: (file) => links[file] ?? null,
 		listLinks: (dir) => Object.keys(links).filter((link) => link.slice(0, dir.length + 1) === `${dir}/`),
 	});
 }
@@ -66,6 +67,49 @@ test('a folder outside the checkout is dropped from the child PATH when any name
 	}
 	const unreadable = createLookup({ platform: 'linux', checkout, env: { PATH: '/secret' }, listLinks: () => null });
 	assert.deepEqual(unreadable.childEnv({}), { PATH: '' });
+});
+
+test('POSIX: `..` after a link is applied to the link target, and only that folder is searched and passed on', () => {
+	const checkout = '/work/repo';
+	const links = { '/tools/alias': '/safe/sub', '/tools/bin/gh': `${checkout}/gh` };
+	const lookup = simulate('linux', checkout, '/tools/alias/../bin', ['/tools/bin/gh', '/safe/bin/gh'], links);
+	assert.equal(lookup.find('gh'), '/safe/bin/gh');
+	assert.deepEqual(lookup.childEnv({}), { PATH: '/safe/bin' });
+	// The other way round: the text says /safe, the OS goes to the checkout's neighbour.
+	const relative = simulate('linux', checkout, '/a/up/bin', ['/a/bin/gh', '/x/bin/gh'], { '/a/up': 'link/..', '/a/link': '/x/y' });
+	assert.equal(relative.find('gh'), '/x/bin/gh');
+});
+
+test('a link that passes through the checkout is refused, even when it ends outside it', () => {
+	const checkout = '/work/repo';
+	const links = { '/opt/tools/node': `${checkout}/hop`, [`${checkout}/hop`]: '/bin/sh', '/opt/dir': `${checkout}/dirhop`, [`${checkout}/dirhop`]: '/srv/bin' };
+	const lookup = simulate('linux', checkout, `/opt/tools:/opt/dir:${checkout}/dirhop:${checkout}/dirhop/../lib:/usr/bin`, [], links);
+	assert.deepEqual(lookup.childEnv({}), { PATH: '/usr/bin' });
+	// `..` from the checkout folder itself never touches its content.
+	assert.deepEqual(simulate('linux', checkout, `${checkout}/../tools`, []).childEnv({}), { PATH: '/work/tools' });
+});
+
+test('the checkout is recognized when its own path is a link, and link loops end', () => {
+	const links = { '/w': '/data/w', '/alias': '/data/w/repo/bin', '/loop': '/loop' };
+	const lookup = simulate('linux', '/w/repo', '/alias:/data/w/repo:/w/repo/bin:/loop:/usr/bin', [], links);
+	assert.deepEqual(lookup.childEnv({}), { PATH: '/usr/bin' });
+});
+
+test('a folder whose resolved path contains the PATH separator is dropped', () => {
+	assert.deepEqual(simulate('linux', '/w/repo', '/alias:/usr/bin', [], { '/alias': '/srv/x:bin' }).childEnv({}), { PATH: '/usr/bin' });
+	assert.deepEqual(simulate('win32', 'D:\\w', 'C:\\alias;C:\\ok', [], { 'C:\\alias': 'C:\\x;bin' }).childEnv({}), { Path: 'C:\\ok' });
+});
+
+test('Windows: short names, case, device and network paths and trailing dots cannot hide the checkout', () => {
+	const checkout = 'D:\\work\\repository';
+	const longNames = (file) => file.replace(/REPOSI~1/i, 'repository');
+	const PATH = [
+		'D:\\work\\REPOSI~1\\bin', 'd:/WORK/Repository/bin', '\\\\?\\D:\\work\\repository\\bin', '\\\\.\\D:\\work\\repository\\bin',
+		'\\\\localhost\\d$\\work\\repository\\bin', 'C:\\tools.\\bin', 'C:\\tools ', 'C:\\alias\\..\\bin',
+	].join(';');
+	// Windows applies `..` to the text first, so C:\alias is never followed.
+	const lookup = simulate('win32', checkout, PATH, [], { 'C:\\alias': 'D:\\other\\sub' }, longNames);
+	assert.deepEqual(lookup.childEnv({}), { Path: 'C:\\bin' });
 });
 
 let root;
@@ -160,6 +204,21 @@ test('real links and junctions into the checkout are detected on this OS', () =>
 	assert.equal(createLookup({ env: { PATH }, checkout }).childEnv({}).PATH, PATH);
 	symlinkSync(target, join(tools, 'node'), 'junction');
 	assert.equal(createLookup({ env: { PATH }, checkout }).childEnv({}).PATH, bin);
+});
+
+test('a real PATH folder is searched and passed on at its resolved location', () => {
+	const real = join(root, 'real');
+	mkdirSync(join(real, 'sub'), { recursive: true });
+	mkdirSync(join(real, 'bin'));
+	mkdirSync(join(root, 'text', 'bin'), { recursive: true });
+	symlinkSync(join(real, 'sub'), join(root, 'text', 'alias'), 'junction');
+	// Built by hand: join() would drop `alias/..`.
+	const PATH = [root, 'text', 'alias', '..', 'bin'].join(sep);
+	const expected = windowsRunner ? join(root, 'text', 'bin') : join(real, 'bin');
+	assert.equal(createLookup({ env: { PATH }, checkout }).childEnv({}).PATH, expected);
+	const linked = join(root, 'text', 'alias');
+	assert.equal(createLookup({ env: { PATH: linked }, checkout }).childEnv({}).PATH, join(real, 'sub'));
+	assert.equal(dirname(createNpxDir(createLookup({ env: { PATH }, checkout }), [linked])), join(real, 'sub'));
 });
 
 test('the npx folder is never created inside the checkout, even through a link', () => {

@@ -257,8 +257,9 @@ import { tmpdir } from "node:os";
 import { join as join2 } from "node:path";
 
 // src/trustedExecutable.js
-import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
+var MAX_LINK_DEPTH = 40;
 function isExecutableFile(candidate) {
   try {
     if (!statSync(candidate).isFile()) {
@@ -276,7 +277,14 @@ function realPath(path) {
   try {
     return realpathSync.native(path);
   } catch {
-    return path;
+    return null;
+  }
+}
+function linkTarget(path) {
+  try {
+    return readlinkSync(path);
+  } catch {
+    return null;
   }
 }
 function linksIn(dir) {
@@ -289,20 +297,80 @@ function linksIn(dir) {
 function checkoutDir(env = process.env) {
   return env.GITHUB_WORKSPACE || process.cwd();
 }
-function createLookup({ env = process.env, checkout = checkoutDir(env), platform = process.platform, isExecutable = isExecutableFile, realpath = realPath, listLinks = linksIn } = {}) {
+function createTracer({ windows, path, isInside, realpath, readLink }) {
+  const cache = /* @__PURE__ */ new Map();
+  function trace(raw, depth = 0) {
+    const location = windows ? path.normalize(raw) : raw;
+    let result = cache.get(location);
+    if (!result) {
+      result = follow(location, depth);
+      cache.set(location, result);
+    }
+    return result;
+  }
+  function follow(location, depth) {
+    if (location === path.parse(location).root) {
+      return { real: location, viaCheckout: false };
+    }
+    const parent = trace(path.dirname(location), depth);
+    const name = path.basename(location);
+    if (parent.real === null || name === "" || name === ".") {
+      return parent;
+    }
+    if (name === "..") {
+      return { ...parent, real: path.dirname(parent.real) };
+    }
+    const here = path.join(parent.real, name);
+    const viaCheckout = parent.viaCheckout || isInside(here);
+    const target = readLink(here);
+    if (target === null) {
+      const real = realpath(here);
+      return { real, viaCheckout: viaCheckout || real !== null && isInside(real) };
+    }
+    if (depth >= MAX_LINK_DEPTH) {
+      return { real: null, viaCheckout };
+    }
+    const next = windows ? path.resolve(parent.real, target) : path.isAbsolute(target) ? target : `${parent.real}/${target}`;
+    const end = trace(next, depth + 1);
+    return { real: end.real, viaCheckout: viaCheckout || end.viaCheckout };
+  }
+  return trace;
+}
+function createLookup({
+  env = process.env,
+  checkout = checkoutDir(env),
+  platform = process.platform,
+  isExecutable = isExecutableFile,
+  realpath = realPath,
+  readLink = linkTarget,
+  listLinks = linksIn
+} = {}) {
   const windows = platform === "win32";
   const path = windows ? win32 : posix;
-  const roots = [checkout, realpath(checkout)];
-  const inCheckout = (candidate) => [candidate, realpath(candidate)].some((p) => roots.some((root) => {
-    const relative = path.relative(root, p);
-    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-  }));
+  const checkoutRoot = createTracer({ windows, path, isInside: () => false, realpath, readLink })(checkout).real ?? checkout;
+  const isInside = (location) => {
+    const relative = path.relative(checkoutRoot, location);
+    return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  const trace = createTracer({ windows, path, isInside, realpath, readLink });
+  const leadsIntoCheckout = ({ real, viaCheckout }) => viaCheckout || real !== null && path.relative(checkoutRoot, real) === "";
+  const isPlainAbsolute = (location) => windows ? /^[a-z]:[\\/]/i.test(location) : location.startsWith("/");
+  const resolveOutside = (dir) => {
+    if (!dir || !isPlainAbsolute(dir)) {
+      return null;
+    }
+    const traced = trace(dir);
+    if (traced.real === null || leadsIntoCheckout(traced) || !isPlainAbsolute(traced.real)) {
+      return null;
+    }
+    return windows && /[. ](?:\\|$)/.test(traced.real) ? null : traced.real;
+  };
   const isTrustedDir = (dir) => {
-    if (inCheckout(dir)) {
+    if (dir === null || dir.includes(path.delimiter)) {
       return false;
     }
     const links = listLinks(dir);
-    const planted = links?.find(inCheckout);
+    const planted = links?.find((link) => leadsIntoCheckout(trace(link)));
     if (planted) {
       console.warn(`[pr-ai-cost] ignoring a PATH folder with a link into the checkout: ${toLogLine(planted)}`);
     }
@@ -310,9 +378,10 @@ function createLookup({ env = process.env, checkout = checkoutDir(env), platform
   };
   const isPathKey = (key) => windows ? key.toUpperCase() === "PATH" : key === "PATH";
   const pathKey = Object.keys(env).find(isPathKey);
-  const pathDirs = (env[pathKey] ?? (windows ? "" : "/usr/bin:/bin")).split(path.delimiter).map((entry) => windows ? entry.replace(/"/g, "") : entry).filter((entry) => windows ? /^(?:[a-z]:[\\/]|\\\\)/i.test(entry) : entry.startsWith("/")).filter(isTrustedDir);
+  const entries = (env[pathKey] ?? (windows ? "" : "/usr/bin:/bin")).split(path.delimiter).map((entry) => resolveOutside(windows ? entry.replace(/"/g, "") : entry));
+  const pathDirs = [...new Set(entries)].filter(isTrustedDir);
   return {
-    inCheckout,
+    resolveOutside,
     /** The absolute path of an installed tool; throws when it is not on the trusted PATH. */
     find(name) {
       const names = windows && !path.extname(name) ? [`${name}.com`, `${name}.exe`] : [name];
@@ -347,7 +416,7 @@ function buildCliEnv(env) {
   return clean;
 }
 function createNpxDir(lookup, bases = [process.env.RUNNER_TEMP, tmpdir()]) {
-  const base = bases.find((dir2) => dir2 && !lookup.inCheckout(dir2));
+  const base = bases.map(lookup.resolveOutside).find(Boolean);
   if (!base) {
     throw new Error("no temporary folder outside the checkout");
   }

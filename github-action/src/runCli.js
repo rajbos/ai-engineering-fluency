@@ -44,7 +44,7 @@ export function buildCliEnv(env) {
  * still apply. `work-items` reads session logs from the home folder, not from its cwd.
  */
 export function createNpxDir(lookup, bases = [process.env.RUNNER_TEMP, tmpdir()]) {
-	const base = bases.find((dir) => dir && !lookup.inCheckout(dir));
+	const base = bases.map(lookup.resolveOutside).find(Boolean);
 	if (!base) { throw new Error('no temporary folder outside the checkout'); }
 	const dir = mkdtempSync(join(base, 'pr-ai-cost-npx-'));
 	writeFileSync(join(dir, 'package.json'), '{"private":true}\n');
