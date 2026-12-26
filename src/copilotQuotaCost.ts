@@ -98,61 +98,84 @@ export function parseCopilotQuotaReading(text: string): CreditSnapshot | null {
 const LOCK_ATTEMPTS = 40;
 const LOCK_RETRY_MS = 50;
 
-async function lockQuotaFile(lockPath: string, owner: LockOwner): Promise<boolean> {
-	for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
-		if (attempt > 0) { await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS)); }
-		const result = await tryAcquireFileLock(lockPath, owner);
-		if (result !== 'held') { return result === 'acquired'; }
+/** Runs `fn` holding `<filePath>.lock`; `fn` is told when a live holder kept it past the wait, or it cannot be created. */
+async function withFileLock(filePath: string, fn: (locked: boolean) => Promise<void>): Promise<void> {
+	const lockPath = `${filePath}.lock`;
+	const owner: LockOwner = { id: randomUUID(), pid: process.pid };
+	await fs.promises.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+	let result = await tryAcquireFileLock(lockPath, owner);
+	for (let attempt = 1; result === 'held' && attempt < LOCK_ATTEMPTS; attempt++) {
+		await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS));
+		result = await tryAcquireFileLock(lockPath, owner);
 	}
-	return false;
+	const locked = result === 'acquired';
+	try { await fn(locked); } finally { if (locked) { await releaseFileLock(lockPath, owner); } }
 }
 
 /** A removal dated further ahead than this comes from a clock that was wrong; it must not block readings until then. */
 const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000;
 
+/** When the stored reading was last removed, in ms; -Infinity when it never was. */
+async function lastRemovalMs(dataDir: string, now: Date): Promise<number> {
+	try {
+		const removedAt = Date.parse(JSON.parse(await fs.promises.readFile(path.join(dataDir, COPILOT_QUOTA_REMOVED_FILE), 'utf8')).removedAt);
+		return removedAt <= now.getTime() + MAX_CLOCK_AHEAD_MS ? removedAt : -Infinity;
+	} catch {
+		return -Infinity;
+	}
+}
+
 /** Whether `reading` was taken before the last removal. */
 async function isRemovedReading(dataDir: string, reading: CreditSnapshot, now: Date): Promise<boolean> {
-	let removedAt = NaN;
-	try {
-		removedAt = Date.parse(JSON.parse(await fs.promises.readFile(path.join(dataDir, COPILOT_QUOTA_REMOVED_FILE), 'utf8')).removedAt);
-	} catch { /* never removed, or unreadable */ }
-	return removedAt <= now.getTime() + MAX_CLOCK_AHEAD_MS && Date.parse(reading.takenAt) <= removedAt;
+	return Date.parse(reading.takenAt) <= await lastRemovalMs(dataDir, now);
+}
+
+async function readQuotaFile(dataDir: string): Promise<CreditSnapshot | null> {
+	return parseCopilotQuotaReading(await fs.promises.readFile(path.join(dataDir, COPILOT_QUOTA_FILE), 'utf8').catch(() => ''));
 }
 
 /**
- * Removes the stored reading (sign-out) without waiting for a writer. The marker goes first: a
- * window still writing an older reading sees it afterwards, and readers ignore such a reading.
+ * Removes the readings taken up to `removedAt` (sign-out). The marker goes first: a window still
+ * writing an older reading sees it afterwards, and readers ignore such a reading. It has a lock of
+ * its own, so it does not wait for a writer, and it only moves forward, whichever window's removal
+ * finishes last. A removal goes through without the locks too.
  */
-async function removeCopilotQuotaReading(dataDir: string, now: Date): Promise<void> {
+async function removeCopilotQuotaReading(dataDir: string, removedAt: Date): Promise<void> {
+	const markerPath = path.join(dataDir, COPILOT_QUOTA_REMOVED_FILE);
+	const filePath = path.join(dataDir, COPILOT_QUOTA_FILE);
 	try {
-		await writePrivateJsonFile(path.join(dataDir, COPILOT_QUOTA_REMOVED_FILE), { removedAt: now.toISOString() });
+		await withFileLock(markerPath, async () => {
+			if (await lastRemovalMs(dataDir, removedAt) >= removedAt.getTime()) { return; }
+			await writePrivateJsonFile(markerPath, { removedAt: removedAt.toISOString() });
+		});
 	} finally {
-		await fs.promises.rm(path.join(dataDir, COPILOT_QUOTA_FILE), { force: true });
+		await withFileLock(filePath, async () => {
+			const stored = await readQuotaFile(dataDir);
+			// A reading from after the removal belongs to the next sign-in.
+			if (stored && Date.parse(stored.takenAt) > removedAt.getTime()) { return; }
+			await fs.promises.rm(filePath, { force: true });
+		});
 	}
 }
 
 /**
  * Stores the latest reading for the hosts without a GitHub sign-in; null removes the stored one.
  * Every VS Code window writes this file, so under a lock a reading older than the stored one, or
- * than the last removal, is dropped.
+ * than the last removal, is dropped. `at` is when this was asked for: a removal that had to wait
+ * must not take a reading from after it along.
  */
-export async function storeCopilotQuotaReading(dataDir: string, reading: CreditSnapshot | null, now: Date = new Date()): Promise<void> {
-	if (!reading) { return removeCopilotQuotaReading(dataDir, now); }
+export async function storeCopilotQuotaReading(dataDir: string, reading: CreditSnapshot | null, at: Date = new Date()): Promise<void> {
+	if (!reading) { return removeCopilotQuotaReading(dataDir, at); }
 	const filePath = path.join(dataDir, COPILOT_QUOTA_FILE);
-	const lockPath = `${filePath}.lock`;
-	const owner: LockOwner = { id: randomUUID(), pid: process.pid };
-	await fs.promises.mkdir(dataDir, { recursive: true, mode: 0o700 });
-	if (!(await lockQuotaFile(lockPath, owner))) { throw new Error(`could not lock ${COPILOT_QUOTA_FILE}`); }
-	try {
-		if (await isRemovedReading(dataDir, reading, now)) { return; }
-		const stored = parseCopilotQuotaReading(await fs.promises.readFile(filePath, 'utf8').catch(() => ''));
+	await withFileLock(filePath, async locked => {
+		if (!locked) { throw new Error(`could not lock ${COPILOT_QUOTA_FILE}`); }
+		if (await isRemovedReading(dataDir, reading, at)) { return; }
+		const stored = await readQuotaFile(dataDir);
 		if (stored && Date.parse(stored.takenAt) > Date.parse(reading.takenAt)) { return; }
 		await writePrivateJsonFile(filePath, reading);
 		// Removed while this was being written: take it back out.
-		if (await isRemovedReading(dataDir, reading, now)) { await fs.promises.rm(filePath, { force: true }); }
-	} finally {
-		await releaseFileLock(lockPath, owner);
-	}
+		if (await isRemovedReading(dataDir, reading, at)) { await fs.promises.rm(filePath, { force: true }); }
+	});
 }
 
 /** {@link copilotQuotaUsedUsd} over the stored readings: the extension's latest and the credit ledger's. */

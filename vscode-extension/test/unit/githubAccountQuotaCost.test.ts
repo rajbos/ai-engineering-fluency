@@ -113,3 +113,23 @@ test('sample data does not get the real account\'s usage', () => {
 	internals.refreshBudgetDependentUi();
 	assert.equal(detailed.month.estimatedCostCopilot, 10);
 });
+
+test('a sign-out that has to wait for a pending write keeps the time it was asked for', async () => {
+	const { service, internals } = makeAccount();
+	const calls: Array<{ reading: CreditSnapshot | null; at: Date }> = [];
+	let release: () => void = () => undefined;
+	const pending = new Promise<void>(resolve => { release = resolve; });
+	Object.assign(service, { storeQuotaReading: async (reading: CreditSnapshot | null, at: Date) => {
+		calls.push({ reading, at });
+		if (calls.length === 1) { await pending; }
+	} });
+	internals.logCopilotPlanResult({ planInfo: planInfo(7_500) });
+	internals.clearPreferredAccountBudgetState();
+	const signedOutBy = Date.now();
+	await new Promise(resolve => setTimeout(resolve, 20));
+	release();
+	await internals._quotaStoreQueue;
+	assert.equal(calls.length, 2);
+	assert.equal(calls[1].reading, null);
+	assert.ok(calls[1].at.getTime() <= signedOutBy, 'not the time the queue got to it');
+});

@@ -201,3 +201,22 @@ test('storeCopilotQuotaReading: a held lock blocks a write but not a sign-out', 
 	assert.equal(fs.existsSync(file), false);
 	assert.equal(fs.existsSync(`${file}.lock`), true, 'another window\'s lock is left alone');
 });
+
+test('storeCopilotQuotaReading: the removal time only moves forward, whichever sign-out finishes last', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const removals = [10, 14, 11, 13, 12].map(hour => new Date(`2026-12-14T${hour}:00:00Z`));
+	await Promise.all(removals.map(at => storeCopilotQuotaReading(dir, null, at)));
+	await storeCopilotQuotaReading(dir, null, removals[0]);
+	await storeCopilotQuotaReading(dir, reading('2026-12-14T13:30:00Z', 900), NOW);
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), null, 'taken between two sign-outs');
+	assert.deepEqual(fs.readdirSync(dir), [COPILOT_QUOTA_REMOVED_FILE], 'no lock or temporary file stays behind');
+});
+
+test('storeCopilotQuotaReading: a delayed sign-out leaves the next sign-in\'s reading alone', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	await storeCopilotQuotaReading(dir, reading('2026-12-14T11:00:00Z', 200), NOW);
+	await storeCopilotQuotaReading(dir, null, new Date('2026-12-14T10:00:00Z'));
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 2);
+});

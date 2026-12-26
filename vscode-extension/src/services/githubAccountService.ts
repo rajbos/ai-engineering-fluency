@@ -105,7 +105,7 @@ export class GitHubAccountService {
 
 	constructor(
 		private readonly host: GitHubAccountServiceHost,
-		private readonly storeQuotaReading: (reading: CreditSnapshot | null) => Promise<void> = reading => storeCopilotQuotaReading(getDataDirPath(os.homedir()), reading),
+		private readonly storeQuotaReading: (reading: CreditSnapshot | null, at: Date) => Promise<void> = (reading, at) => storeCopilotQuotaReading(getDataDirPath(os.homedir()), reading, at),
 	) {}
 
 	/**
@@ -631,8 +631,10 @@ export class GitHubAccountService {
 		if (stored && this.host.context.globalState.get<boolean>('github.signedOutByUser', false)) { return; }
 		if (!stored && !(this._quotaStored && isGitHubCom)) { return; }
 		this._quotaStored = stored !== undefined;
+		// Taken now, not when the queue gets to it: a removal must not reject a reading from after it.
+		const at = new Date();
 		this._quotaStoreQueue = this._quotaStoreQueue
-			.then(() => this.storeQuotaReading(stored ?? null))
+			.then(() => this.storeQuotaReading(stored ?? null, at))
 			.catch((error) => this.host.warn(`Could not store the Copilot quota reading: ${error}`));
 	}
 
