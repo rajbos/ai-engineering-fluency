@@ -124,7 +124,8 @@ function spyOnShareAccess(): { hits: string[]; restore: () => void } {
 	const wrap = (obj: Record<string, unknown>, key: string) => {
 		const original = obj[key] as (...args: unknown[]) => unknown;
 		patched.push({ obj, key, original });
-		obj[key] = function (this: unknown, ...args: unknown[]) {
+		// Keeps what hangs off the original, such as `realpathSync.native`.
+		obj[key] = Object.assign(function (this: unknown, ...args: unknown[]) {
 			if (isShare(args[0])) {
 				hits.push(`${key}(${String(args[0])})`);
 				const error = Object.assign(new Error('ENOENT (spy)'), { code: 'ENOENT' });
@@ -133,7 +134,7 @@ function spyOnShareAccess(): { hits: string[]; restore: () => void } {
 				throw error;
 			}
 			return original.apply(this, args);
-		};
+		}, original);
 	};
 	const promises = rawFs.promises as unknown as Record<string, unknown>;
 	for (const key of ['stat', 'lstat', 'access', 'readFile', 'readdir', 'readlink', 'realpath']) { wrap(promises, key); }
@@ -240,6 +241,42 @@ test('parseCodeWorkspaceFolders leaves out share and device folders untouched an
 	});
 });
 
+test('a workspace folder that is a local link to a share is never followed', async () => {
+	await withTempDir(async (dir) => {
+		const link = path.join(dir, 'link');
+		const viaLink = path.join(dir, 'via-link');
+		const local = path.join(dir, 'local');
+		const localLink = path.join(dir, 'local-link');
+		fs.mkdirSync(local);
+		// A junction needs no privileges on Windows; elsewhere the type is ignored.
+		fs.symlinkSync(local, localLink, 'junction');
+		const file = path.join(dir, 'team.code-workspace');
+		fs.writeFileSync(file, JSON.stringify({ folders: [{ path: 'link' }, { path: 'via-link' }, { path: 'local' }, { path: 'local-link' }] }));
+		const session = writeWorkspaceStorage(dir, 'linked', link);
+		const realLocal = fs.realpathSync.native(local);
+
+		// A real link to an unreachable host cannot be made everywhere, so the two links are simulated.
+		const raw = require('fs') as unknown as Record<string, (...args: unknown[]) => unknown>;
+		const native = raw.realpathSync as unknown as { native: (p: string) => string };
+		const original = { lstatSync: raw.lstatSync, readlinkSync: raw.readlinkSync, native: native.native };
+		const links: Record<string, string> = { [link]: `${SHARE}\\repo`, [viaLink]: link };
+		const followed: string[] = [];
+		raw.lstatSync = (p, ...rest) => String(p) in links ? { isSymbolicLink: () => true } : original.lstatSync(p, ...rest);
+		raw.readlinkSync = (p, ...rest) => links[String(p)] ?? original.readlinkSync(p, ...rest);
+		native.native = (p) => { if (p in links) { followed.push(p); } return original.native(p); };
+		try {
+			assertShareUntouched(() => {
+				assert.deepEqual(parseCodeWorkspaceFolders(file), [realLocal, realLocal]);
+				assert.equal(resolveWorkspaceFolderFromSessionPath(session, new Map()), link, 'the link stays the label');
+			});
+		} finally {
+			Object.assign(raw, { lstatSync: original.lstatSync, readlinkSync: original.readlinkSync });
+			native.native = original.native;
+		}
+		assert.deepEqual(followed, []);
+	});
+});
+
 test('resolveWorkspaceFolderFromSessionPath keeps a share or device folder as a label without touching it', async () => {
 	await withTempDir(async (dir) => {
 		const device = '\\\\?\\UNC\\pa02-share.invalid\\share';
@@ -302,7 +339,7 @@ test('wiring: each log-derived probe module goes through localProbePath', () => 
 	const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 	const expectations: Array<[string, RegExp[]]> = [
 		['src/workspaceGroupingProbes.ts', [/if \(!isLocalProbePath\(folderPath\)\)/, /resolveLocalGitdirPointer\(folderPath,/, /async function pathExistsAsync[^}]*isLocalProbeTarget/]],
-		['src/workspaceHelpers.ts', [/function buildPotentialGitRoots[^}]*isLocalProbePath\(filePath\)/, /resolveLocalGitdirPointer\(toPlatformPath\(potentialRoot\)/]],
+		['src/workspaceHelpers.ts', [/function canonicalizeLocalFolder[^}]*isLocalProbeTargetSync/, /function buildPotentialGitRoots[^}]*isLocalProbePath\(filePath\)/, /resolveLocalGitdirPointer\(toPlatformPath\(potentialRoot\)/]],
 		['src/repoHeatmapCollector.ts', [/function findGitRoot[\s\S]*?isLocalProbePath\(dir\)[\s\S]*?isLocalProbeTarget\(dotGit\)/]],
 		['src/darkFactorySignals.ts', [/function probePath[^}]*isLocalProbePath\(target\)/, /function readPointerFile[^}]*isLocalProbePath\(target\)/, /function listDirEntries[\s\S]{0,200}isLocalProbePath\(dir\)/, /function canonicalPath[^}]*isLocalProbePath\(target\)/]],
 		['src/codeNavTools.ts', [/async function exists[^}]*isLocalProbeTarget/]],

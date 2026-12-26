@@ -78,6 +78,25 @@ export async function isLocalProbeTarget(candidate: unknown, platform: NodeJS.Pl
 }
 
 /**
+ * {@link isLocalProbeTarget} for the few callers that cannot wait: two blocking calls per link hop,
+ * so only for a path the caller resolves synchronously right after, never per session.
+ */
+export function isLocalProbeTargetSync(candidate: unknown, platform: NodeJS.Platform = process.platform): boolean {
+	if (!isLocalProbePath(candidate, platform)) { return false; }
+	let current: string | undefined = candidate;
+	for (let hop = 0; hop < MAX_LINK_HOPS; hop++) {
+		// eslint-disable-next-line no-restricted-properties -- one local link entry; the caller's own blocking lookup of the path follows
+		try { if (!fs.lstatSync(current).isSymbolicLink()) { return true; } } catch { return true; }
+		let target: string | undefined;
+		// eslint-disable-next-line no-restricted-properties -- as above
+		try { target = fs.readlinkSync(current); } catch { /* unreadable link: not local */ }
+		current = nextLocalHop(current, target, platform);
+		if (current === undefined) { return false; }
+	}
+	return false;
+}
+
+/**
  * The folder a `.git` file's `gitdir: <path>` line names, resolved against `repoRoot`, or
  * `undefined` when there is no such line or the target is not a local path.
  */

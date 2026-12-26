@@ -28,7 +28,7 @@ import { isGuidMcpTool, lookupMcpServerName, lookupMcpServerNameFromTool } from 
 import { getCopilotWorkspaceClientName, isCopilotAppClientName, isJetBrainsCopilotClientName } from './copilotCliStore';
 import { readSmallMetadataFile, readSmallMetadataFileSync } from './utils/safeFileRead';
 import { isCustomAgentFile } from './agentUsage';
-import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer } from './localProbePath';
+import { isLocalProbePath, isLocalProbeTarget, isLocalProbeTargetSync, resolveLocalGitdirPointer } from './localProbePath';
 
 export {
 	dedupeByNormalizedKeyKeepGreatest,
@@ -870,13 +870,14 @@ export async function extractRepositoryFromContentReferences(contentReferences: 
 }
 
 /**
- * `folderPath` with the casing the filesystem reports, or `undefined`, without any disk access, when
- * it is a network share, a device path or not absolute (PA-02). A folder that does not exist is
- * returned as given; one on a mapped drive, whose real path is the share behind it, keeps its drive path.
+ * `folderPath` with the casing the filesystem reports, or `undefined`, without contacting it, when it
+ * is a network share, a device path, a link to one of those or not absolute (PA-02). A folder that does
+ * not exist is returned as given; one on a mapped drive, whose real path is the share behind it, keeps
+ * its drive path.
  */
 function canonicalizeLocalFolder(folderPath: string): string | undefined {
 	const normalized = path.normalize(folderPath);
-	if (!isLocalProbePath(normalized)) { return undefined; }
+	if (!isLocalProbeTargetSync(normalized)) { return undefined; }
 	try {
 		const realPath = fs.realpathSync.native(normalized);
 		return isLocalProbePath(realPath) ? realPath : normalized;

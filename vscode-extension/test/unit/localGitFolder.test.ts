@@ -14,6 +14,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
+import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 import { scanCustomizationFilesForWorkspace } from '../../src/analysis/workspaceCustomizationScan';
 import { discoverGitHubRepos } from '../../src/githubPrService';
 import { isLocalGitFolder } from '../../src/localGitFolder';
@@ -59,6 +60,8 @@ function spyOnShareAccess(links: string[] = []): { hits: string[]; restore: Rest
 		obj[key] = Object.assign(function (this: unknown, ...args: unknown[]) {
 			const target = args[0];
 			if (typeof target !== 'string') { return original.apply(this, args); }
+			if (links.includes(target) && key === 'lstatSync') { return { isSymbolicLink: () => true }; }
+			if (links.includes(target) && key === 'readlinkSync') { return NETWORK_PATHS[0]; }
 			if (links.includes(target) && key === 'lstat') { return Promise.resolve({ isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false }); }
 			if (links.includes(target) && key === 'readlink') { return Promise.resolve(NETWORK_PATHS[0]); }
 			if (!target.includes(HOST) && !links.some(link => target === link || target.startsWith(link + path.sep))) { return original.apply(this, args); }
@@ -72,7 +75,10 @@ function spyOnShareAccess(links: string[] = []): { hits: string[]; restore: Rest
 	for (const key of ['stat', 'lstat', 'access', 'open', 'readFile', 'readdir', 'readlink', 'realpath']) {
 		wrap(rawFs.promises as unknown as Record<string, unknown>, key, true);
 	}
-	for (const key of ['statSync', 'lstatSync', 'existsSync', 'readFileSync', 'readdirSync', 'realpathSync']) {
+	// The real module's own `realpathSync.native`: the wrapper above only carries a copy of it.
+	const realpathSync = rawFs.realpathSync as unknown as Record<string, unknown>;
+	wrap(realpathSync, 'native', false);
+	for (const key of ['statSync', 'lstatSync', 'readlinkSync', 'existsSync', 'readFileSync', 'readdirSync', 'realpathSync']) {
 		wrap(rawFs as unknown as Record<string, unknown>, key, false);
 	}
 	return { hits, restore: () => undo.reverse().forEach(run => run()) };
@@ -285,6 +291,70 @@ test('a .git that turns into a pointer after an earlier look at it is still judg
 		} finally {
 			restorePlatform();
 			promises.stat = original;
+		}
+	});
+});
+
+/** A folder `name` with a `.git` directory that git accepts, minus whatever `breakIt` does to it. */
+function makeRepo(parent: string, name: string, breakIt: (gitDir: string) => void = () => undefined): string {
+	const dir = path.join(parent, name);
+	const gitDir = path.join(dir, '.git');
+	for (const sub of ['objects', 'refs']) { fs.mkdirSync(path.join(gitDir, sub), { recursive: true }); }
+	fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/main\n');
+	breakIt(gitDir);
+	return dir;
+}
+
+/** Repositories git settles on, so nothing above them matters. */
+function makeUsableRepos(outer: string): string[] {
+	const pointed = makeRepo(outer, 'pointed-main');
+	return [
+		makeRepo(outer, 'valid'),
+		makeFolder(makeRepo(outer, 'valid-deep'), 'src/deep'),
+		makeRepo(outer, 'detached', g => fs.writeFileSync(path.join(g, 'HEAD'), `${'a1'.repeat(20)}\n`)),
+		makeFolder(outer, 'worktree', path.join(pointed, '.git')),
+		path.join(makeRepo(outer, 'bare-like'), '.git'),
+	];
+}
+
+/** `.git` directories git skips, so that its search goes on to the parent. */
+function makeUnusableRepos(outer: string): string[] {
+	return [
+		makeFolder(outer, 'no-git'),
+		makeRepo(outer, 'no-head', g => fs.rmSync(path.join(g, 'HEAD'))),
+		makeRepo(outer, 'junk-head', g => fs.writeFileSync(path.join(g, 'HEAD'), 'junk\n')),
+		makeRepo(outer, 'no-objects', g => fs.rmdirSync(path.join(g, 'objects'))),
+		makeRepo(outer, 'no-refs', g => fs.rmdirSync(path.join(g, 'refs'))),
+		makeRepo(outer, 'commondir', g => fs.writeFileSync(path.join(g, 'commondir'), '../nowhere\n')),
+	];
+}
+
+test('a repository inside a folder whose .git points to a share is allowed, unless git would search past it', async () => {
+	await withTempDir(async (dir) => {
+		const outer = makeFolder(dir, 'outer', NETWORK_PATHS[0]);
+		await withShareLinks([], async () => {
+			for (const folder of makeUsableRepos(outer)) { assert.equal(await isLocalGitFolder(folder), true, folder); }
+			for (const folder of makeUnusableRepos(outer)) { assert.equal(await isLocalGitFolder(folder), false, folder); }
+			// The nearest .git is still judged itself.
+			assert.equal(await isLocalGitFolder(makeFolder(makeRepo(dir, 'clean-outer'), 'inner', NETWORK_PATHS[0])), false);
+		});
+	});
+});
+
+test('the installed git stops, or searches on, exactly where the check above assumes', () => {
+	return withTempDir(async (dir) => {
+		const outer = makeRepo(dir, 'outer');
+		const env = { ...process.env, GIT_CEILING_DIRECTORIES: dir };
+		for (const key of Object.keys(env)) { if (/^GIT_(DIR|WORK_TREE|COMMON_DIR|OBJECT_DIRECTORY)$/i.test(key)) { delete (env as Record<string, unknown>)[key]; } }
+		const found = (cwd: string) => fs.realpathSync.native(execFileSync(trustedExecutable('git'), ['rev-parse', '--absolute-git-dir'], { cwd, env, encoding: 'utf8' }).trim());
+		const outerGit = fs.realpathSync.native(path.join(outer, '.git'));
+		for (const folder of makeUsableRepos(outer)) { assert.notEqual(found(folder), outerGit, folder); }
+		for (const folder of makeUnusableRepos(outer)) { assert.equal(found(folder), outerGit, folder); }
+		// A .git file ends the search even when it is useless: git fails instead of using the parent.
+		for (const text of ['junk\n', 'gitdir: ../nowhere\n']) {
+			const folder = makeFolder(outer, 'bad-file');
+			fs.writeFileSync(path.join(folder, '.git'), text);
+			assert.throws(() => found(folder), /not a git repository|invalid gitfile/, text);
 		}
 	});
 });
