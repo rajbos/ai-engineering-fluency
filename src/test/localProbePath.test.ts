@@ -11,7 +11,10 @@ import * as path from 'path';
 
 import { isLocalProbePath, isLocalProbeTarget, resolveLocalGitdirPointer, type LocalProbeFs } from '../localProbePath';
 import { readWorkspaceGitInfo, prefetchWorkspaceGroupingProbes } from '../workspaceGroupingProbes';
-import { extractRepositoryFromContentReferences, findRepositoryRemoteForFolder } from '../workspaceHelpers';
+import {
+	extractRepositoryFromContentReferences, findRepositoryRemoteForFolder, parseCodeWorkspaceFolders,
+	resolveExactWorkspacePath, resolveWorkspaceFolderFromSessionPath, scanWorkspaceCustomizationFiles,
+} from '../workspaceHelpers';
 import { resolveWorkspaceRoot } from '../repoHeatmapCollector';
 import { isGitRepoRoot, readGitOriginUrl, resolveRepoIdentity } from '../darkFactorySignals';
 import { detectCodeNavTools } from '../codeNavTools';
@@ -193,6 +196,102 @@ test('a .git symlinked into a share is not followed by the asynchronous probes',
 			spy.restore();
 		}
 		assert.deepEqual(spy.hits, []);
+	});
+});
+
+// ── Folders named by a workspace file (runs on every OS) ───────────────────────────────────
+
+const SHARE_URI = 'file:////pa02-share.invalid/share/repo';
+
+/** Runs `run` with `process.platform` reporting Windows, where a UNC path means a network share. */
+function asWindows<T>(run: () => T): T {
+	const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+	Object.defineProperty(process, 'platform', { ...original, value: 'win32' });
+	try { return run(); } finally { Object.defineProperty(process, 'platform', original); }
+}
+
+/** Runs `run` as on Windows and asserts that no fs call named the share. */
+function assertShareUntouched(run: () => void): void {
+	const spy = spyOnShareAccess();
+	try { asWindows(run); } finally { spy.restore(); }
+	assert.deepEqual(spy.hits, []);
+}
+
+function writeWorkspaceStorage(dir: string, id: string, folder: string): string {
+	const storage = path.join(dir, 'workspaceStorage', id);
+	fs.mkdirSync(storage, { recursive: true });
+	fs.writeFileSync(path.join(storage, 'workspace.json'), JSON.stringify({ folder }));
+	return path.join(storage, 'chatSessions', 'session.json');
+}
+
+test('parseCodeWorkspaceFolders leaves out share and device folders untouched and keeps local ones', async () => {
+	await withTempDir(async (dir) => {
+		const local = path.join(dir, 'local');
+		fs.mkdirSync(local);
+		const file = path.join(dir, 'team.code-workspace');
+		const folders: object[] = [{ uri: SHARE_URI }, { path: 'local' }, { path: local }];
+		// Only Windows' own `path` module reads these as absolute.
+		if (onWindows) { folders.push({ path: `${SHARE}\\repo` }, { path: '//pa02-share.invalid/share/repo' }, { path: '\\\\?\\UNC\\pa02-share.invalid\\share' }); }
+		fs.writeFileSync(file, JSON.stringify({ folders }));
+		assertShareUntouched(() => {
+			assert.deepEqual(parseCodeWorkspaceFolders(file), [local, local]);
+			assert.deepEqual(parseCodeWorkspaceFolders(`${SHARE}\\team.code-workspace`), []);
+		});
+	});
+});
+
+test('resolveWorkspaceFolderFromSessionPath keeps a share or device folder as a label without touching it', async () => {
+	await withTempDir(async (dir) => {
+		const device = '\\\\?\\UNC\\pa02-share.invalid\\share';
+		const uriSession = writeWorkspaceStorage(dir, 'uri', SHARE_URI);
+		const plainSession = writeWorkspaceStorage(dir, 'plain', `${SHARE}\\repo`);
+		const deviceSession = writeWorkspaceStorage(dir, 'device', device);
+		assertShareUntouched(() => {
+			const cache = new Map<string, string | undefined>();
+			assert.equal(resolveWorkspaceFolderFromSessionPath(uriSession, cache), `${SHARE}\\repo`);
+			assert.equal(resolveWorkspaceFolderFromSessionPath(plainSession, cache), `${SHARE}\\repo`);
+			assert.equal(resolveWorkspaceFolderFromSessionPath(deviceSession, cache), device);
+			assert.equal(cache.get('uri'), `${SHARE}\\repo`);
+		});
+	});
+});
+
+test('the customization scan and the workspace file lookup never probe a share', () => {
+	assertShareUntouched(() => {
+		assert.deepEqual(scanWorkspaceCustomizationFiles(`${SHARE}\\repo`), []);
+		assert.equal(resolveExactWorkspacePath(`${SHARE}\\repo`, 'AGENTS.md', false), undefined);
+		assert.equal(resolveExactWorkspacePath(`${SHARE}\\repo`, 'AGENTS.md', true), undefined);
+	});
+});
+
+test('local, mapped-drive and WSL workspace folders still resolve', async () => {
+	await withTempDir(async (dir) => {
+		const local = path.join(dir, 'local');
+		fs.mkdirSync(local);
+		const real = fs.realpathSync.native(local);
+		assert.equal(resolveWorkspaceFolderFromSessionPath(writeWorkspaceStorage(dir, 'local', local), new Map()), real);
+		const file = path.join(dir, 'team.code-workspace');
+		fs.writeFileSync(file, JSON.stringify({ folders: [{ path: 'local' }] }));
+		assert.deepEqual(parseCodeWorkspaceFolders(file), [real]);
+
+		// The real path of a mapped drive is the share behind it: the drive path the user opened is kept.
+		const wsl = '\\\\wsl.localhost\\Ubuntu\\home\\u\\repo';
+		const wslSession = writeWorkspaceStorage(dir, 'wsl', 'file:////wsl.localhost/Ubuntu/home/u/repo');
+		const mappedSession = writeWorkspaceStorage(dir, 'mapped', local);
+		const realpathSync = (require('fs') as typeof fs).realpathSync as unknown as { native: (p: string) => string };
+		const original = realpathSync.native;
+		const resolved: string[] = [];
+		realpathSync.native = (p) => { resolved.push(p); return p === wsl ? wsl : `${SHARE}\\repo`; };
+		try {
+			asWindows(() => {
+				assert.equal(resolveWorkspaceFolderFromSessionPath(mappedSession, new Map()), local);
+				assert.deepEqual(parseCodeWorkspaceFolders(file), [local]);
+				assert.equal(resolveWorkspaceFolderFromSessionPath(wslSession, new Map()), wsl);
+			});
+		} finally {
+			realpathSync.native = original;
+		}
+		assert.ok(resolved.includes(wsl), 'the WSL folder is still canonicalized');
 	});
 });
 

@@ -20,9 +20,14 @@ launch and every six hours, downloads it in the background, and offers
 **Check for updates** in the same menu checks on demand.
 
 **Help → About AI Engineering Fluency…** opens the About window with the app logo,
-project link and current version. It starts a check as soon as it opens and shows
-checking, download progress, a ready-to-install action, or a retryable error using
-the same updater state as the tray.
+project link and current version. The window opens at once and then starts a check,
+showing checking, download progress, a ready-to-install action, or a retryable error
+using the same updater state as the tray. While it is on screen, update results appear
+only there and not as a Windows notification as well.
+
+The **status bar** at the bottom of every view shows the tokens used today and in the
+last 30 days, like the extension's status bar item in VS Code. Click it to open Details.
+The tray icon's tooltip and the first line of its menu show the same values.
 
 ### Display settings
 

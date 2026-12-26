@@ -276,8 +276,8 @@ async function runAction() {
 $('action').addEventListener('click', () => { void runAction(); });
 api.onStateChange((next) => { render(next); });
 render(snapshot);
-// The main process starts the check when the window opens. Load once more so a
-// state change between HTML creation and preload startup is not missed.
+// Asking for the state is also what starts the update check, so opening this
+// window never waits for it.
 void api.load().then((next) => { if (next) { render(next); } }).catch(() => {});
 </script></body></html>`;
 }

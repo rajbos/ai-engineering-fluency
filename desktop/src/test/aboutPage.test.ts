@@ -154,7 +154,6 @@ test('the Help menu opens About and updater changes refresh both menus and About
     assert.match(source, /click: \(\) => showAboutWindow\(\)/);
     assert.match(source, /registerAboutIpc\(\(\) => aboutWindow\)/);
     assert.match(source, /pushAboutUpdateState\(aboutWindow\)/);
-    assert.match(source, /void checkForUpdates\(true\)/);
 });
 
 test('the build includes the sandboxed About preload and packaged logo', () => {

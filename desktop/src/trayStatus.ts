@@ -2,7 +2,8 @@
  * The desktop app's counterpart of the VS Code extension's status bar item: the same token (and
  * cost) values, shown where a tray app can show them. A Windows tray icon cannot carry text, so
  * the values go into the icon's hover tooltip and into a line at the top of the tray menu that
- * opens Details when clicked, as a click on the status bar item does in VS Code.
+ * opens Details when clicked, as a click on the status bar item does in VS Code. The app window's
+ * own status bar (statusBar.ts) shows the same line.
  *
  * Kept free of `electron` imports so it can be unit-tested under plain Node.
  */

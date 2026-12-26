@@ -211,6 +211,8 @@ function resolvePathSegment(current: string, segment: string, isLast: boolean): 
 }
 
 export function resolveExactWorkspacePath(workspaceFolderPath: string, relativePattern: string, caseInsensitive: boolean): string | undefined {
+	// The folder comes from a session log or workspace file: never probe a network share or device path (PA-02).
+	if (!isLocalProbePath(workspaceFolderPath)) { return undefined; }
 	const directPath = path.join(workspaceFolderPath, relativePattern);
 	if (!caseInsensitive) {
 		return fs.existsSync(directPath) ? directPath : undefined;
@@ -357,7 +359,8 @@ function _runPatternScan(ctx: PatternScanContext, excludeDirs: string[], recursi
  * Scan a workspace folder for customization files according to `customizationPatterns.json`.
  */
 export function scanWorkspaceCustomizationFiles(workspaceFolderPath: string): CustomizationFileEntry[] {
-	if (!workspaceFolderPath || !fs.existsSync(workspaceFolderPath)) { return []; }
+	// Never walk a network share or device path named by a session log or workspace file (PA-02).
+	if (!isLocalProbePath(workspaceFolderPath) || !fs.existsSync(workspaceFolderPath)) { return []; }
 	try { if (!fs.statSync(workspaceFolderPath).isDirectory()) { return []; } } catch { return []; }
 
 	const cfg = customizationPatternsData as CustomizationPatternsConfig;
@@ -866,6 +869,22 @@ export async function extractRepositoryFromContentReferences(contentReferences: 
 	return undefined;
 }
 
+/**
+ * `folderPath` with the casing the filesystem reports, or `undefined`, without any disk access, when
+ * it is a network share, a device path or not absolute (PA-02). A folder that does not exist is
+ * returned as given; one on a mapped drive, whose real path is the share behind it, keeps its drive path.
+ */
+function canonicalizeLocalFolder(folderPath: string): string | undefined {
+	const normalized = path.normalize(folderPath);
+	if (!isLocalProbePath(normalized)) { return undefined; }
+	try {
+		const realPath = fs.realpathSync.native(normalized);
+		return isLocalProbePath(realPath) ? realPath : normalized;
+	} catch {
+		return folderPath;
+	}
+}
+
 function _resolveCodeWorkspaceEntry(entry: unknown, workspaceFileDir: string): string | undefined {
 	if (typeof entry !== 'object' || entry === null) { return undefined; }
 	const e = entry as { path?: unknown; uri?: unknown };
@@ -873,17 +892,17 @@ function _resolveCodeWorkspaceEntry(entry: unknown, workspaceFileDir: string): s
 	// A relative `path` is relative to the .code-workspace file, not to this process's working directory.
 	if (typeof e.path === 'string') { folderPath = path.isAbsolute(e.path) ? e.path : path.resolve(workspaceFileDir, e.path); }
 	else if (typeof e.uri === 'string' && e.uri.startsWith('file://')) { folderPath = resolveFileUri(e.uri); }
-	if (!folderPath) { return undefined; }
-	try { return fs.realpathSync.native(folderPath); } catch { return folderPath; }
+	return folderPath ? canonicalizeLocalFolder(folderPath) : undefined;
 }
 
 /**
  * Parse a `.code-workspace` multi-root workspace file and return the resolved folder paths.
  * Returns an empty array if the file cannot be read, is invalid JSON, or has no folders.
+ * A file or folder on a network share or device path is left out without being touched.
  */
 export function parseCodeWorkspaceFolders(codeWorkspacePath: string): string[] {
 	try {
-		if (!codeWorkspacePath || !codeWorkspacePath.endsWith('.code-workspace') || !fs.existsSync(codeWorkspacePath)) {
+		if (!isLocalProbePath(codeWorkspacePath) || !codeWorkspacePath.endsWith('.code-workspace') || !fs.existsSync(codeWorkspacePath)) {
 			return [];
 		}
 		const raw = fs.readFileSync(codeWorkspacePath, 'utf8');
@@ -953,11 +972,8 @@ export function resolveWorkspaceFolderFromSessionPath(sessionFilePath: string, w
 		// different drive-letter or path casing in their workspace.json (e.g. "C:\Users\" vs "c:\users\").
 		// realpathSync.native returns the true OS-level casing, so the same physical folder always
 		// produces the same Map key and is deduplicated correctly.
-		try {
-			folderFsPath = fs.realpathSync.native(folderFsPath);
-		} catch {
-			// Path may not exist on disk (deleted/moved repo); keep the parsed path as-is.
-		}
+		// A network or device path is kept as parsed, to label the session, but never touched here.
+		folderFsPath = canonicalizeLocalFolder(folderFsPath) ?? folderFsPath;
 
 		workspaceIdToFolderCache.set(workspaceId, folderFsPath);
 		return folderFsPath;

@@ -22,6 +22,7 @@ import { getAboutSnapshot, pushAboutUpdateState, registerAboutIpc } from './abou
 import { DesktopTeamServerSync, isGitHubSignInConfigured, type TeamServerStatus } from './teamServer';
 import { buildTeamServerPageHtml } from './teamServerPage';
 import { DISPLAY_SETTING_KEYS, readDisplaySettings, writeDisplaySettings, type DisplaySettings } from './displaySettings';
+import { statusBarMessage } from './statusBar';
 import { buildTrayStatus } from './trayStatus';
 import {
     discoverSessionFiles,
@@ -922,7 +923,7 @@ function buildPanelHtml(panel: PanelId): Promise<string> {
 }
 
 function currentPanelHost(): PanelHost {
-    return { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, ...getDisplaySettings() };
+    return { locale: app.getLocale(), isDark: nativeTheme.shouldUseDarkColors, statusBarText: currentTrayStatus().menuLabel, ...getDisplaySettings() };
 }
 
 function panelDataSource(): PanelDataSource {
@@ -1128,6 +1129,8 @@ function createWindow(): BrowserWindow {
     win.webContents.on('did-finish-load', () => {
         usagePageReady = !win.webContents.isLoading() && win.webContents.getURL() === panelPageUrl('usage');
         flushPendingUsageNavigation();
+        // The stats may have changed between building this page and its listener being there.
+        pushStatusBarText();
     });
 
     // Prevent navigating away from the app (e.g. if a link is clicked). Only http/https
@@ -1162,14 +1165,16 @@ function createWindow(): BrowserWindow {
 
 /**
  * Open the About window once and reuse it afterwards. Opening (or refocusing)
- * it always asks the existing updater for a manual check; the page receives the
- * same state snapshots that drive the tray menu.
+ * it always starts an update check; the page receives the same state snapshots
+ * that drive the tray menu. The window is shown at once: neither its page load
+ * nor the check may hold it back, or the click on About seems to do nothing.
  */
 function showAboutWindow(): void {
     if (aboutWindow && !aboutWindow.isDestroyed()) {
+        if (aboutWindow.isMinimized()) { aboutWindow.restore(); }
         aboutWindow.show();
         aboutWindow.focus();
-        void checkForUpdates(true);
+        void checkForUpdates();
         pushAboutUpdateState(aboutWindow);
         return;
     }
@@ -1179,7 +1184,8 @@ function showAboutWindow(): void {
         height: 650,
         minWidth: 390,
         minHeight: 540,
-        show: false,
+        // Painted until the page is in, so the window does not flash white (aboutPage.ts --bg).
+        backgroundColor: nativeTheme.shouldUseDarkColors ? '#111722' : '#f4f7fb',
         title: 'About AI Engineering Fluency',
         icon: resolveAboutIcon(),
         autoHideMenuBar: true,
@@ -1199,18 +1205,20 @@ function showAboutWindow(): void {
         event.preventDefault();
         openExternalIfAllowed(navUrl, shell.openExternal);
     });
-    win.once('ready-to-show', () => { if (!win.isDestroyed()) { win.show(); } });
     win.on('closed', () => {
         // A previous window's close event must not clear a newer About window.
         if (aboutWindow === win) { aboutWindow = null; }
     });
 
-    // Start the check before building the initial snapshot so the first paint
-    // already says "Checking…" whenever a real check can start.
-    void checkForUpdates(true);
+    // The page starts the update check itself once it runs (about:load, aboutIpc.ts).
     const html = buildAboutPageHtml(getAboutSnapshot(), getAboutIconDataUri());
     void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
         .catch((err) => { console.warn('[about] could not load page:', err); });
+}
+
+/** Whether the About window, which shows the update state, is on screen. */
+function isAboutWindowVisible(): boolean {
+    return !!aboutWindow && !aboutWindow.isDestroyed() && aboutWindow.isVisible() && !aboutWindow.isMinimized();
 }
 
 function showPanel(panel: PanelId): void {
@@ -1421,9 +1429,16 @@ function currentTrayStatus() {
     return buildTrayStatus(cachedStats ?? heldStats, { compactNumbers: getDisplaySettings().compactNumbers, locale: app.getLocale() });
 }
 
-/** Repaints the tray's usage line and tooltip after the stats change. */
+/** Repaints the usage line in the tray and in the window's status bar after the stats change. */
 function refreshTrayStatus(): void {
     if (tray) { updateTrayMenu(tray); }
+    pushStatusBarText();
+}
+
+/** Send the current usage line to the open page's status bar (statusBar.ts). */
+function pushStatusBarText(): void {
+    if (!mainWindow || mainWindow.isDestroyed()) { return; }
+    mainWindow.webContents.send('host-message', statusBarMessage(currentTrayStatus().menuLabel));
 }
 
 /** Count this launch once, before any startup walk can fail or be cancelled. */
@@ -2026,6 +2041,7 @@ app.whenReady().then(async () => {
         // The window's 'close' handler hides to tray; flag a real quit so the
         // updater can actually close the app and run the installer.
         beforeInstall: () => { isQuitting = true; },
+        isStatusVisible: isAboutWindowVisible,
     });
 
     // Listen for system theme changes and reload the current panel

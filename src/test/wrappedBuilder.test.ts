@@ -1,6 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
+import modelPricingData from '../modelPricing.json';
 import { buildWrappedData, pickArchetype, wrappedPeriodWindows, TOKENS_PER_NOVEL, type WrappedBuildOptions, type WrappedSessionInput } from '../wrappedBuilder';
 import type { SessionFileCache, SessionUsageAnalysis } from '../types';
 
@@ -162,6 +163,19 @@ test('buildWrappedData: model families and products group the detailed rankings'
 	assert.equal(year.models.length, 3, 'the version list stays as it was');
 	assert.deepEqual(year.products?.map(p => [p.name, p.value]), [['GitHub Copilot', 4000], ['Claude', 2000]]);
 	assert.deepEqual(year.editors.map(e => e.name), ['VS Code', 'Claude Code', 'Copilot CLI']);
+});
+
+test('buildWrappedData: models are ranked by friendly name, with two spellings of one model as one entry', () => {
+	const year = buildWrappedData([
+		input(session({ '2026-02-02': 3000 }, {}, 'claude-opus-4.6'), 'VS Code', '/a'),
+		input(session({ '2026-02-03': 1000 }, {}, 'claude-opus-4-6'), 'Claude Code', '/b'),
+		input(session({ '2026-02-04': 2000 }, {}, 'gpt-4o'), 'VS Code', '/c'),
+		input(session({ '2026-02-05': 500 }, {}, 'acme-private-model'), 'VS Code', '/d'),
+	], { ...OPTIONS, modelPricing: modelPricingData.pricing as WrappedBuildOptions['modelPricing'] }).periods.year;
+	assert.deepEqual(year.models.map(m => [m.name, m.value]), [['Claude Opus 4.6', 4000], ['GPT-4o', 2000], ['acme-private-model', 500]]);
+	assert.equal(year.modelCount, 3);
+	// The shareable card drops names by comparing them with `models`, so both must use the same spelling.
+	assert.deepEqual(year.unlistedModelNames, ['Acme Private Model', 'acme-private-model']);
 });
 
 test('buildWrappedData: a family that took off in the last 90 days of the year is the rising one', () => {

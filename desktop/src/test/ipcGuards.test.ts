@@ -122,8 +122,8 @@ test('aboutIpc.ts IPC inventory: every handler checks the About window and main 
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'aboutIpc.ts'), 'utf8');
     assert.match(source, /function fromAboutWindow[\s\S]*?isFromWindowMainFrame\(event, getWindow\(\)\)/);
     const actions: Record<string, string> = {
-        'about:load': 'getAboutSnapshot()',
-        'about:check': 'checkForUpdates(true)',
+        'about:load': 'checkForUpdates()',
+        'about:check': 'checkForUpdates()',
         'about:install': 'installUpdate()',
     };
     const handlers = [...source.matchAll(/ipcMain\.handle\('([^']+)'/g)];

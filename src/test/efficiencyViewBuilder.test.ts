@@ -43,6 +43,25 @@ test('buildEfficiencyViewData: skill descriptions come from curation with host e
 	assert.equal(extension.ttftAvailable, true);
 });
 
+test('buildEfficiencyViewData: carries canonical model ids and no host-resolved display name', () => {
+	const period = {
+		sessions: 0, toolCalls: { total: 0, byTool: {} }, applyUsage: { totalApplies: 0, totalCodeBlocks: 0 },
+		modelSwitching: { lowCostRequests: 0, mediumCostRequests: 0, highCostRequests: 0 },
+	};
+	const data = buildEfficiencyViewData({
+		dailyStats: [{
+			date: '2026-05-01', tokens: 10, sessions: 1, interactions: 1, modelUsage: {}, editorUsage: {}, repositoryUsage: {},
+			modelEfficiency: { 'claude-opus-4.6': counters() },
+		} as unknown as DailyTokenStats],
+		usage: { last30Days: period, month: period, lastMonth: period, locale: 'en-US' } as unknown as EfficiencyViewInputs['usage'],
+		sessionInputs: [], now: new Date('2026-05-02T00:00:00.000Z'), calculateEstimatedCost: () => 0, prValueInputs: NO_PR_VALUE_INPUTS,
+		formatAttributionDate: formatAttributionDateEnUs, backendConfigured: false, compactNumbers: false, isDebugMode: false, ttftAvailable: false,
+	});
+	// The webview turns ids into names; a name resolved here would be the raw id.
+	assert.deepEqual(Object.keys(data.modelDaily[0].modelEfficiency ?? {}), ['claude-opus-4.6']);
+	assert.ok(!JSON.stringify(data).includes('"displayName"'));
+});
+
 test('toEfficiencySessionInput sums turn counters and prefers actual tokens', () => {
 	const input = toEfficiencySessionInput({
 		interactions: 3, tokens: 500, actualTokens: 800,
