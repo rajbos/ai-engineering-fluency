@@ -234,8 +234,11 @@ first use), stored in the `admin_bindings` table:
 - **Removing the last entry** works the same. Once neither variable names anyone (unset and
   empty mean the same), the next start revokes every admin the configuration granted and
   keeps admins you set by hand in SQLite. To keep someone after dropping the configuration,
-  grant them after that start:
-  `UPDATE users SET is_admin = 1 WHERE github_login = 'alice';`. The `admin_from_env`
+  grant them after that start, by numeric GitHub ID:
+  `UPDATE users SET is_admin = 1 WHERE github_id = 583231;`. Find the ID with
+  `gh api users/<login> --jq .id` and check that the account is the right person's. Do not
+  match on `github_login`: it is not unique, so after a rename the old and the new owner of
+  a login could both become admin. The `admin_from_env`
   column records which kind each admin is. A manual grant lasts only while neither variable
   names anyone.
 - **Upgrading** an older database: before you upgrade, check that `ADMIN_GITHUB_LOGINS` or
