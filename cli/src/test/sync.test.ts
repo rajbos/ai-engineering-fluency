@@ -118,6 +118,22 @@ test('a sub-agent transcript without turns gets no interactions from the day spl
 	assert.deepEqual(totals(sessionUsageRows(data(4), undefined, home)), [2, 4, 100]);
 });
 
+test('a day with only a billed charge is kept, so the cost adds up to the session total', () => {
+	const day = { thinkingTokens: 0, interactions: 0, modelUsage: {} };
+	const rows = sessionUsageRows({
+		file: path.join(home, 'x', `${SESSION}.jsonl`),
+		tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 1, copilotNanoAiu: 5e11, editorSource: 'Copilot CLI',
+		modelUsage: { m: { inputTokens: 80, outputTokens: 20, sessions: 1 } }, lastModified: new Date(0),
+		dailyFractions: { '2026-12-01': 1 },
+		dailyRollups: {
+			'2026-12-01': { ...day, tokens: 100, actualTokens: 100, interactions: 1, copilotExactCostDollars: 3 },
+			'2026-12-02': { ...day, tokens: 0, actualTokens: 0, copilotExactCostDollars: 2 },
+			'2026-12-03': { ...day, tokens: 0, actualTokens: 0, copilotExactCostDollars: 0 },
+		},
+	}, undefined, home);
+	assert.deepEqual(rows.map(row => [row.day, row.tokens, row.costUsd]), [['2026-12-01', 100, 3], ['2026-12-02', 0, 2]]);
+});
+
 /** An in-memory repository that answers like the contents API. */
 function fakeGithub(options: { visibility?: string; failPutFor?: string } = {}) {
 	const files = new Map<string, { text: string; sha: string }>();

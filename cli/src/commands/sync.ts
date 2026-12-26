@@ -86,7 +86,8 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 			costUsd: dayCostUsd(rollup, data.editorSource),
 			models: syncModels(rollup.modelUsage),
 		}))
-		.filter(row => row.tokens > 0 || row.interactions > 0);
+		// Copilot can bill a day that has no tokens and no turns.
+		.filter(row => row.tokens > 0 || row.interactions > 0 || row.costUsd > 0);
 }
 
 async function collectUsageRows(): Promise<UsageSyncRow[]> {
