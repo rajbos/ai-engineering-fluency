@@ -3032,3 +3032,32 @@ test('l10n: Copilot Dreaming section strings resolve in English and zh-cn', () =
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: Details untracked Copilot cost strings resolve in English and zh-cn', () => {
+	// Key, arguments, English, zh-cn. The parts are formatted first, then joined into the caption.
+	const translations: Array<[string, string[], string, string]> = [
+		['details.provider.costThisMonth', [], 'Cost this month', '本月成本'],
+		['details.provider.costThisMonthIncluding', ['$5.00, $20.00'], 'Cost this month (incl. $5.00, $20.00)', '本月成本（含 $5.00, $20.00）'],
+		['details.provider.cloudAgentPart', ['$5.00'], '$5.00 cloud agent', '云端代理 $5.00'],
+		['details.provider.untrackedPart', ['$20.00'], '$20.00 not in local sessions', '本地会话之外 $20.00'],
+		['details.provider.untrackedHint', [],
+			"Includes usage GitHub counted this month that this machine's sessions do not show: other devices, web chat, code review and other agents.",
+			'包含 GitHub 本月计入、但本机会话中未显示的用量：其他设备、网页聊天、代码审查和其他代理。'],
+		['details.copilotCostTooltip', [],
+			'Based on GitHub Copilot AI Credit rates (1 credit = $0.01) — this is what Copilot will bill you. UBB = Usage Based Billing. The month also includes usage GitHub counted outside this machine, when a quota reading is available.',
+			'基于 GitHub Copilot AI 积分费率（1 积分 = $0.01），即 Copilot 将向你收取的费用。UBB = 按使用量计费。如有可用的配额读数，本月数据还包含 GitHub 在本机之外计入的用量。'],
+		['details.untrackedCopilotCost', [], 'of which not in local sessions', '其中本地会话之外的部分'],
+	];
+	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
+	try {
+		for (const [key, args, english, chinese] of translations) {
+			assert.ok(webviewKeys.includes(key), `${key} is in webviewKeys.json`);
+			mock.setLanguage('en');
+			assert.equal(t(key, ...args), english, `English value for ${key}`);
+			mock.setLanguage('zh-cn');
+			assert.equal(t(key, ...args), chinese, `zh-cn value for ${key}`);
+		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});
