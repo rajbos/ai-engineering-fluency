@@ -292,10 +292,11 @@ describe('admin login bindings (trust on first use)', () => {
 });
 
 describe('upgrading an older database', () => {
+	const CORE_TABLE = 'ai_engineering_fluency_core_schema';
 	const dbPath = () => join(dataDir, 'sharing.db');
 	const isAdminNow = () => (getDb().prepare('SELECT github_login FROM users WHERE is_admin = 1 ORDER BY github_login').all() as unknown as { github_login: string }[])
 		.map(u => u.github_login);
-	const recordedVersion = () => (getDb().prepare('SELECT version FROM core_schema_version').get() as unknown as { version: number } | undefined)?.version;
+	const recordedVersion = () => (getDb().prepare(`SELECT version FROM ${CORE_TABLE}`).get() as unknown as { version: number } | undefined)?.version;
 	const grantByHand = (id: number) => getDb().prepare('UPDATE users SET is_admin = 1 WHERE github_id = ?').run(id);
 
 	/** Edits the closed database file, as something other than this version of the server. */
@@ -315,7 +316,7 @@ describe('upgrading an older database', () => {
 			UPDATE users SET is_admin = 1 WHERE github_id <> 970003;
 			INSERT INTO admin_bindings (login, github_id) VALUES ('up-alice', 970001);
 			INSERT INTO audit_log (actor, action, detail_json) VALUES ('${ADMIN_ENV_ACTOR}', 'admin-role.grant', '{"login":"up-pinned"}');
-			DROP TABLE IF EXISTS core_schema_version;
+			DROP TABLE IF EXISTS ${CORE_TABLE};
 			${alsoDrop}
 		`);
 	}
@@ -373,12 +374,11 @@ describe('upgrading an older database', () => {
 
 	for (const [name, trigger] of [
 		['while revoking', "BEFORE UPDATE OF is_admin ON users WHEN NEW.github_login = 'up-bob'"],
-		['while recording the version', 'BEFORE INSERT ON core_schema_version'],
+		['after the last revoke', "AFTER INSERT ON audit_log WHEN NEW.detail_json = '{\"login\":\"up-pinned\"}'"],
 	] as const) {
 		test(`an upgrade interrupted ${name} changes nothing and is retried`, () => {
 			seedOldDatabase('');
 			editFile(`
-				CREATE TABLE core_schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL);
 				CREATE TRIGGER interrupt ${trigger} BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
 			`);
 			const { warnings } = captureWarnings(() => assert.throws(() => getDb(), /interrupted/));
@@ -388,7 +388,7 @@ describe('upgrading an older database', () => {
 			const left = {
 				admins: count('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1'),
 				revokes: count("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'admin-role.revoke'"),
-				versions: count('SELECT COUNT(*) AS n FROM core_schema_version'),
+				versions: count(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name = '${CORE_TABLE}'`),
 			};
 			db.exec('DROP TRIGGER interrupt');
 			db.close();
@@ -423,12 +423,55 @@ describe('upgrading an older database', () => {
 		reset();
 		upsertUser(970002, 'up-bob', null, null);
 		grantByHand(970002);
-		editFile('UPDATE core_schema_version SET version = 7');
+		editFile(`UPDATE ${CORE_TABLE} SET version = 7`);
 		captureWarnings(() => syncAdminLogins());
 		assert.equal(recordedVersion(), 7);
 		assert.deepEqual(isAdminNow(), ['up-bob']);
-		editFile('UPDATE core_schema_version SET version = 1');
+		editFile(`UPDATE ${CORE_TABLE} SET version = 1`);
 	});
+
+	for (const [name, sql] of [
+		['with a version', 'CREATE TABLE core_schema_version (id INTEGER PRIMARY KEY, version INTEGER NOT NULL); INSERT INTO core_schema_version VALUES (1, 9);'],
+		['without a version column', 'CREATE TABLE core_schema_version (id INTEGER PRIMARY KEY, note TEXT); INSERT INTO core_schema_version VALUES (1, \'mine\');'],
+	] as const) {
+		test(`an extension's own core_schema_version ${name} neither skips the upgrade nor is changed`, () => {
+			seedOldDatabase(sql);
+			const rows = () => getDb().prepare('SELECT * FROM core_schema_version').all().map(r => Object.values(r));
+			captureWarnings(() => getDb());
+			assert.deepEqual(isAdminNow(), []);
+			assert.equal(recordedVersion(), 1);
+			assert.deepEqual(rows(), [name === 'with a version' ? [1, 9] : [1, 'mine']]);
+
+			// A second start does nothing.
+			grantByHand(970002);
+			closeDb();
+			captureWarnings(() => syncAdminLogins());
+			assert.deepEqual(isAdminNow(), ['up-bob']);
+			assert.equal(audit('admin-role.revoke').length, 3);
+			editFile('DROP TABLE core_schema_version');
+		});
+	}
+
+	const COLUMNS = '(id INTEGER PRIMARY KEY, owner TEXT, version INTEGER)';
+	for (const [name, sql] of [
+		['other columns', `CREATE TABLE ${CORE_TABLE} (id INTEGER PRIMARY KEY, version INTEGER); INSERT INTO ${CORE_TABLE} VALUES (1, 9);`],
+		['another owner', `CREATE TABLE ${CORE_TABLE} ${COLUMNS}; INSERT INTO ${CORE_TABLE} VALUES (1, 'someone-else', 9);`],
+		['no row', `CREATE TABLE ${CORE_TABLE} ${COLUMNS};`],
+		['another case of the name', `CREATE TABLE ${CORE_TABLE.toUpperCase()} (note TEXT);`],
+	] as const) {
+		test(`a foreign table under the reserved name (${name}) stops startup and changes no role`, () => {
+			seedOldDatabase(sql);
+			assert.throws(() => getDb(), /did not create.*No admin roles were changed.*Rename that table/);
+			assert.throws(() => upsertUser(970002, 'up-bob', null, null), /did not create/, 'and keeps refusing');
+			const db = new DatabaseSync(dbPath());
+			const { n } = db.prepare('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1').get() as unknown as { n: number };
+			db.exec(`DROP TABLE ${CORE_TABLE}`);
+			db.close();
+			assert.equal(n, 3);
+			captureWarnings(() => getDb());
+			assert.deepEqual(isAdminNow(), []);
+		});
+	}
 
 	test('a user_version set by a schema extension neither skips the upgrade nor is changed by it', () => {
 		seedOldDatabase('PRAGMA user_version = 9;');

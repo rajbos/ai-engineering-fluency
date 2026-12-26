@@ -620,28 +620,34 @@ function initSchema(db: DatabaseSync): void {
 			bound_at  TEXT NOT NULL DEFAULT (datetime('now'))
 		);
 	`);
-
-	// Whether is_admin came from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS (1) or was set by hand
-	// in SQLite (0), so emptying that configuration revokes exactly what it granted.
-	if (!userCols.some(c => c.name === 'admin_from_env')) {
-		db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
-	}
-
-	// Which one-time core upgrades have run (see `upgradeCoreData`). A table of its own rather
-	// than PRAGMA user_version, which a downstream schema extension may use for its own versions.
-	db.exec(`
-		CREATE TABLE IF NOT EXISTS core_schema_version (
-			id      INTEGER PRIMARY KEY CHECK (id = 1),
-			version INTEGER NOT NULL
-		);
-	`);
 }
 
 const CORE_SCHEMA_VERSION = 1;
+/** Ownership marker in the core's version table, checked before its version is trusted. */
+const CORE_SCHEMA_OWNER = '@rajbos/ai-engineering-fluency-sharing-server';
 
+/**
+ * Which one-time core upgrades have run (see `upgradeCoreData`), or 0 when the table does not
+ * exist. Schema extensions share this database and may use any table name or PRAGMA
+ * user_version, so the table is named after this package. The table and its row are
+ * created in one transaction, so a table without the expected row is never ours: throws then,
+ * because guessing a version could skip the upgrade and keep admins that should be revoked.
+ */
 function getCoreSchemaVersion(db: DatabaseSync): number {
-	const row = db.prepare('SELECT version FROM core_schema_version WHERE id = 1').get() as unknown as { version: number } | undefined;
-	return row?.version ?? 0;
+	const existing = db.prepare("SELECT type FROM sqlite_master WHERE name = 'ai_engineering_fluency_core_schema' COLLATE NOCASE").get();
+	if (!existing) { return 0; }
+	const columns = (db.prepare('PRAGMA table_info(ai_engineering_fluency_core_schema)').all() as unknown as { name: string }[]).map(c => c.name);
+	if (columns.join() === 'id,owner,version') {
+		const rows = db.prepare('SELECT owner, version FROM ai_engineering_fluency_core_schema').all() as unknown as { owner: unknown; version: unknown }[];
+		const version = rows[0]?.version;
+		if (rows.length === 1 && rows[0].owner === CORE_SCHEMA_OWNER && typeof version === 'number' && Number.isInteger(version) && version >= 1) {
+			return version;
+		}
+	}
+	throw new Error(
+		`The database already has a table "ai_engineering_fluency_core_schema" that ${CORE_SCHEMA_OWNER} did not create. That name is reserved for `
+		+ 'the server, so it cannot tell whether the database was upgraded. No admin roles were changed. Rename that table and restart.',
+	);
 }
 
 /**
@@ -660,10 +666,16 @@ function upgradeCoreData(db: DatabaseSync): void {
 	try {
 		// Checked again under the write lock: another process may have upgraded meanwhile.
 		if (getCoreSchemaVersion(db) < CORE_SCHEMA_VERSION) {
+			// Whether is_admin came from ADMIN_GITHUB_LOGINS / ADMIN_GITHUB_IDS (1) or was set by hand
+			// in SQLite (0), so emptying that configuration revokes exactly what it granted.
+			const userCols = db.prepare('PRAGMA table_info(users)').all() as unknown as { name: string }[];
+			if (!userCols.some(c => c.name === 'admin_from_env')) {
+				db.exec('ALTER TABLE users ADD COLUMN admin_from_env INTEGER NOT NULL DEFAULT 0');
+			}
 			db.exec('UPDATE users SET admin_from_env = 1 WHERE is_admin = 1');
 			result = applyAdminConfiguration(db);
-			db.prepare('INSERT INTO core_schema_version (id, version) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version')
-				.run(CORE_SCHEMA_VERSION);
+			db.exec('CREATE TABLE ai_engineering_fluency_core_schema (id INTEGER PRIMARY KEY CHECK (id = 1), owner TEXT NOT NULL, version INTEGER NOT NULL)');
+			db.prepare('INSERT INTO ai_engineering_fluency_core_schema (id, owner, version) VALUES (1, ?, ?)').run(CORE_SCHEMA_OWNER, CORE_SCHEMA_VERSION);
 		}
 		db.exec('COMMIT');
 	} catch (err) {
@@ -689,7 +701,8 @@ const _schemaExtensions = new Map<string, SchemaExtension>();
  * core migrations and downstream migrations stay independent. Join downstream rows onto
  * core rows on `(user_id, dataset_id, day, workspace_id, machine_id)` at read time.
  *
- * The core tables, `core_schema_version` included, belong to this package. `PRAGMA user_version`
+ * The core tables belong to this package. The name `ai_engineering_fluency_core_schema` is
+ * reserved: startup fails if a table of that name is not the core's own. `PRAGMA user_version`
  * is not used by the core, so an extension may keep its own version there.
  *
  * Call this before the first `getDb()`. If the database is already open the extension is

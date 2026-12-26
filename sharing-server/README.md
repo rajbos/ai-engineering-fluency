@@ -534,7 +534,7 @@ and `"moduleResolution": "Node16"` to resolve Hono's ESM exports.
 | `createApp({ healthExtra })` | Merge extra fields into `/health`. |
 | `createApp({ navExtra })` | Add links to the built-in page headers, so a page you mount through `extend` is reachable from the UI instead of by URL only. Scoped to that app. Labels are escaped, and an href that is not same-origin once the URL is parsed is dropped. |
 | `createApp({ mountApi, mountDashboard })` | Opt out of the built-in route groups. |
-| `registerSchemaExtension(name, fn)` | Add tables/indexes/migrations. Call before the first `getDb()`. The core tables, including `core_schema_version`, belong to this package, so do not write to them. The core does not use `PRAGMA user_version`, so you can keep your own version there. |
+| `registerSchemaExtension(name, fn)` | Add tables/indexes/migrations. Call before the first `getDb()`. The core tables belong to this package, so do not write to them. The name `ai_engineering_fluency_core_schema` is reserved: the server refuses to start if a table of that name is not its own. The core does not use `PRAGMA user_version`, so you can keep your own version there. |
 | `requireBearerAuth` | Authenticate with the same upload token as `/api/upload` (or a GitHub token when `ALLOW_GITHUB_TOKEN_UPLOADS=true`), so your rows share the same `user_id`. Sets `user` and `authKind` (`'upload-token'` or `'github-token'`) on the context; upload tokens are upload-scoped, so do not let them authorize admin actions. `validateGitHubToken` checks a GitHub token directly and ignores the flag. |
 | `getTeamInsights(viewerId, days)`, `parseTeamDays(raw)` | Reuse the safe Team Insights projection and supported-period parsing. Derive `viewerId` only from server-authenticated identity, never request/query input. |
 | `TeamInsights`, `TeamMember`, `UsageCohort` | Public TypeScript types for the identity-free projection. |
@@ -643,8 +643,8 @@ admin_bindings (
   bound_at
 )
 
-core_schema_version (
-  id, version   -- one row: which one-time core upgrades have run
+ai_engineering_fluency_core_schema (
+  id, owner, version   -- one row: which one-time core upgrades have run
 )
 
 usage_uploads (
