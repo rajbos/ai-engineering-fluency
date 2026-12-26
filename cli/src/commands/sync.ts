@@ -121,6 +121,12 @@ function hasUsage(data: SessionData): boolean {
 		|| sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file });
 }
 
+/** Copilot can bill a day without tokens or turns, and a small model count can land on a day without either. */
+function hasCounts(row: UsageSyncRow): boolean {
+	return row.tokens > 0 || row.interactions > 0 || row.costUsd > 0
+		|| Object.values(row.models).some(model => Object.values(model).some(count => count > 0));
+}
+
 /** One row per day the session was used. */
 export function sessionUsageRows(data: SessionData, repository: string | undefined, homeDir: string = os.homedir()): UsageSyncRow[] {
 	const exactCost = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
@@ -146,8 +152,7 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 			costUsd: dayCostUsd(rollup, models[i], data.editorSource),
 			models: syncModels(models[i]),
 		}))
-		// Copilot can bill a day that has no tokens and no turns.
-		.filter(row => row.tokens > 0 || row.interactions > 0 || row.costUsd > 0);
+		.filter(hasCounts);
 }
 
 /** Whether a file without a parse holds something: an empty or deleted one has nothing to miss. */

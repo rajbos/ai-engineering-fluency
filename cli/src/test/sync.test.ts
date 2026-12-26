@@ -198,6 +198,18 @@ test('no day gets more cached tokens than input, so splitting a session does not
 	assert.deepEqual(inconsistent.map(row => row.models['claude-sonnet-4.5'].inputTokens), [1, 1, 1], 'more cache than input is left alone');
 });
 
+test('a day with only a model count is kept, a day with nothing is not', () => {
+	const rows = sessionUsageRows({
+		file: path.join(home, 'x.jsonl'), copilotNanoAiu: 0, tokens: 2, actualTokens: 2, thinkingTokens: 0, interactions: 0, editorSource: 'Claude Code',
+		modelUsage: { 'claude-sonnet-4.5': { inputTokens: 2, outputTokens: 0, cachedReadTokens: 1, sessions: 1 } }, lastModified: new Date(0),
+		dailyFractions: { '2026-12-01': 0.26, '2026-12-02': 0.26, '2026-12-03': 0.48, '2026-12-04': 1e-9 },
+	}, undefined, home);
+	const models = rows.map(row => row.models['claude-sonnet-4.5']);
+	assert.equal(models.reduce((sum, model) => sum + model.inputTokens, 0), 2);
+	assert.equal(models.reduce((sum, model) => sum + (model.cachedReadTokens ?? 0), 0), 1);
+	assert.equal(rows.some(row => row.day === '2026-12-04'), false);
+});
+
 test('files that cannot be read are counted; empty and deleted ones are not', async () => {
 	const file = (name: string, text: string): string => { const target = path.join(root, name); fs.writeFileSync(target, text); return target; };
 	const files = [file('damaged.jsonl', 'x'), file('throws.jsonl', 'x'), file('blank.jsonl', ''), path.join(root, 'deleted.jsonl')];
