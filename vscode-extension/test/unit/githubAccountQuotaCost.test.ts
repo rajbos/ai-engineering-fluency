@@ -1,6 +1,9 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import './githubAuthShimSetup';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { authStub } from './githubAuthShimSetup';
 import type { CreditSnapshot } from '../../../src/creditLedger';
 import type { DetailedStats, PeriodStats } from '../../../src/types';
 import { GitHubAccountService, type GitHubAccountServiceHost } from '../../src/services/githubAccountService';
@@ -16,20 +19,25 @@ interface AccountInternals {
 
 const planInfo = (remaining: number) => ({ copilot_plan: 'business', quota_snapshots: { premium_interactions: { entitlement: 10_000, quota_remaining: remaining } } });
 
-/** What the windows of one VS Code installation share: the extension's global state and the stored readings, in order. */
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-cost-'));
+after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+/** What the windows of one VS Code edition share: the storage folder and the stored readings, in order. */
 function sharedState() {
-	return { globalState: new Map<string, unknown>(), stored: [] as Array<CreditSnapshot | null> };
+	return { storageDir: fs.mkdtempSync(path.join(scratch, 'storage-')), stored: [] as Array<CreditSnapshot | null> };
 }
 
 function makeAccount(sampleData = false, shared = sharedState()) {
-	const { globalState, stored } = shared;
+	const { storageDir, stored } = shared;
+	// Each window has its own copy: VS Code does not pass changes on to open windows.
+	const globalState = new Map<string, unknown>();
 	const painted: PeriodStats[] = [];
 	let detailsRefreshes = 0;
 	const month = { estimatedCost: 14, estimatedCostCopilot: 10, billingGroupCosts: { 'GitHub Copilot': 10, Anthropic: 4 } } as unknown as PeriodStats;
 	const detailed = { month } as DetailedStats;
 	const host = {
 		log: () => undefined, warn: () => undefined, error: () => undefined,
-		context: { globalState: {
+		context: { globalStorageUri: { fsPath: storageDir }, globalState: {
 			get: (key: string, fallback?: unknown) => globalState.get(key) ?? fallback,
 			update: async (key: string, value: unknown) => { globalState.set(key, value); },
 		} },
@@ -82,8 +90,7 @@ test('signing out removes a reading an earlier session stored, even without a lo
 	const { service, internals, stored } = makeAccount();
 	await service.signOutFromGitHub();
 	await internals._quotaStoreQueue;
-	assert.ok(stored.length > 0);
-	assert.ok(stored.every(reading => reading === null));
+	assert.deepEqual(stored, [null, null]);
 });
 
 test('after a sign-out in one window, another window stores no reading until the next sign-in', async () => {
@@ -102,7 +109,10 @@ test('after a sign-out in one window, another window stores no reading until the
 	await lookUp();
 	assert.equal(shared.stored.at(-1), null, 'the second window is still signed in to VS Code, but stores nothing');
 
-	shared.globalState.set('github.signedOutByUser', false);
+	const getSession = authStub.getSession;
+	authStub.getSession = async () => ({ id: 's', accessToken: 't', scopes: [], account: { id: '1', label: 'octo' } });
+	Object.assign(first.service, { loadAndLogCopilotPlanInfo: async () => undefined });
+	try { await first.service.authenticateWithGitHub(); } finally { authStub.getSession = getSession; }
 	await lookUp();
 	assert.ok(shared.stored.at(-1), 'signed in again: stored');
 });

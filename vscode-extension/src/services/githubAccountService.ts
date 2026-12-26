@@ -2,7 +2,9 @@
  * GitHub sign-in state, and what it unlocks: the Copilot plan, quota entitlements, enterprise budget
  * and per-account budgets. The REST calls are in `githubPrService.ts` and `githubAccountBudgets.ts`.
  */
+import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { storeCopilotQuotaReading } from '../../../src/copilotQuotaCost';
 import type { CreditSnapshot } from '../../../src/creditLedger';
@@ -68,6 +70,7 @@ export class GitHubAccountService {
 	private _quotaStoreQueue: Promise<void> = Promise.resolve();
 	/** Whether there may be a stored reading to remove; a lookup without a quota leaves another window's alone. */
 	private _quotaStored = false;
+	private _signedOutShareQueue: Promise<void> = Promise.resolve();
 	/** Copilot budget per GitHub account signed in to VS Code (not only the one this extension prefers). */
 	_accountBudgets: AccountBudget[] = [];
 	/** Monotonic id of the latest account-budget refresh, so a slow stale lookup can't overwrite a newer one. */
@@ -289,6 +292,7 @@ export class GitHubAccountService {
 				this.githubSession = session;
 				this._githubSessionBinding = binding;
 				this._githubSignedOutByUser = false;
+				await this.shareSignedOut(false);
 				// Symmetric with sign-out: the flag that suppressed the memory fetch has just
 				// been lifted, so re-render rather than leaving the section blank until the
 				// next periodic refresh happens to come round.
@@ -328,11 +332,12 @@ export class GitHubAccountService {
 			this.pushAccountBudgetsToPanels();
 			this.refreshBudgetDependentUi();
 			this.publishGitHubConnectionState();
+			await this.shareSignedOut(true);
+			// Again now that other windows can see the sign-out: one may have stored a reading just before.
+			this.removeStoredQuotaReading();
 			await this.host.context.globalState.update('github.authenticated', false);
 			await this.host.context.globalState.update('github.username', undefined);
 			await this.host.context.globalState.update('github.signedOutByUser', true);
-			// Again now that other windows can see the flag: one may have stored a reading just before.
-			this.removeStoredQuotaReading();
 			// Clear the repository-memory cache with the other GitHub-derived snapshots below.
 			// Explicit sign-out revokes nothing at the provider — the VS Code session survives —
 			// so without this an already-fetched analysis stays renderable, and the next refresh
@@ -612,6 +617,30 @@ export class GitHubAccountService {
 		this._copilotQuotaEntitlements = {};
 	}
 
+	/**
+	 * Present while the user is signed out in this extension. A file, because an open window does not
+	 * see another window's `globalState` changes; the folder is shared by all windows of this edition.
+	 */
+	private signedOutFlagPath(): string {
+		return path.join(this.host.context.globalStorageUri.fsPath, 'github-signed-out');
+	}
+
+	/** Tells the other windows about an explicit sign-out or sign-in, one after the other. */
+	private shareSignedOut(signedOut: boolean): Promise<void> {
+		this._signedOutShareQueue = this._signedOutShareQueue.then(async () => {
+			const flagPath = this.signedOutFlagPath();
+			if (!signedOut) { return fs.promises.rm(flagPath, { force: true }); }
+			await fs.promises.mkdir(path.dirname(flagPath), { recursive: true });
+			await fs.promises.writeFile(flagPath, '');
+		}).catch((error) => this.host.warn(`Could not share the GitHub sign-${signedOut ? 'out' : 'in'} with other windows: ${error}`));
+		return this._signedOutShareQueue;
+	}
+
+	/** Whether the user signed out in any window. */
+	private async isSignedOutInAnyWindow(): Promise<boolean> {
+		return fs.promises.access(this.signedOutFlagPath()).then(() => true, () => false);
+	}
+
 	/** Drops this window's reading and the stored one, whichever window stored it. */
 	private removeStoredQuotaReading(): void {
 		this._quotaStored = true;
@@ -622,19 +651,22 @@ export class GitHubAccountService {
 	 * Keeps the reading for this window's cost figures and stores it for the CLI and the desktop app,
 	 * which have no sign-in to read it with. Only github.com readings are stored, like the credit ledger's,
 	 * and none after a sign-out in any window: that leaves the VS Code session, and so this window's
-	 * lookups, alive. The flag is read from the shared state, not from this window's own copy.
+	 * lookups, alive.
 	 */
 	private setCopilotQuotaReading(reading: CreditSnapshot | undefined): void {
 		this.copilotQuotaReading = reading;
 		const isGitHubCom = getGitHubAuthProviderId() === PUBLIC_GITHUB_AUTH_PROVIDER_ID;
 		const stored = isGitHubCom ? reading : undefined;
-		if (stored && this.host.context.globalState.get<boolean>('github.signedOutByUser', false)) { return; }
 		if (!stored && !(this._quotaStored && isGitHubCom)) { return; }
 		this._quotaStored = stored !== undefined;
 		// Taken now, not when the queue gets to it: a removal must not reject a reading from after it.
 		const at = new Date();
 		this._quotaStoreQueue = this._quotaStoreQueue
-			.then(() => this.storeQuotaReading(stored ?? null, at))
+			.then(async () => {
+				// A reading taken before the flag was there is older than the removal that follows the flag.
+				if (stored && await this.isSignedOutInAnyWindow()) { return; }
+				await this.storeQuotaReading(stored ?? null, at);
+			})
 			.catch((error) => this.host.warn(`Could not store the Copilot quota reading: ${error}`));
 	}
 
