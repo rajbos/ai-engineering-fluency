@@ -2194,1922 +2194,1222 @@
       "sample": "No data available."
     },
     {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "024777f65eed",
+      "count": 1,
+      "line": 18,
+      "sample": "🔑 GitHub Authentication"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "fcdfba0e090d",
+      "count": 1,
+      "line": 26,
+      "sample": "Status"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "fd5e558f52a1",
+      "count": 1,
+      "line": 31,
+      "sample": "👤 Logged in as"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "bc879e3ac1dc",
+      "count": 1,
+      "line": 53,
+      "sample": "Disconnect GitHub"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "73d61472f555",
+      "count": 1,
+      "line": 58,
+      "sample": "Authenticate with GitHub"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "72ca50706cfb",
+      "count": 5,
+      "line": 86,
+      "sample": "🚀 Get Started with Azure Storage"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "87cebce7f822",
+      "count": 9,
+      "line": 88,
+      "sample": "📊 Configuration Details"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "e9b851be9533",
+      "count": 2,
+      "line": 93,
+      "sample": "☁️ Azure Storage Backend"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "844b5a0e7859",
+      "count": 4,
+      "line": 94,
+      "sample": "Status"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "32d539653322",
+      "count": 1,
+      "line": 103,
+      "sample": "GitHub Auth"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "1c7cda5329b7",
+      "count": 4,
+      "line": 116,
+      "sample": "Click to sign in to GitHub"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "c82a62c33eb8",
+      "count": 2,
+      "line": 117,
+      "sample": "🖥️ Team Server Backend"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "a60736578962",
+      "count": 1,
+      "line": 131,
+      "sample": "☁️ Backend Storage"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "9d582d722d3b",
+      "count": 1,
+      "line": 132,
+      "sample": "⏳ Loading backend storage status..."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "5762a47684fc",
+      "count": 1,
+      "line": 139,
+      "sample": "☁️ Azure Storage"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/backendTab.ts",
+      "hash": "02ee1ba7db91",
+      "count": 1,
+      "line": 140,
+      "sample": "🖥️ Team Server"
+    },
+    {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "db16c01717db",
       "count": 1,
-      "line": 38,
+      "line": 58,
       "sample": "⏳ Loading diagnostic data…"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "7b89e14ddf6d",
       "count": 1,
-      "line": 40,
+      "line": 60,
       "sample": "Scanning session files…"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a811753ca7ee",
-      "count": 1,
-      "line": 388,
-      "sample": "Scanned Paths (all candidate locations):"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c2dbda15cce1",
-      "count": 1,
-      "line": 392,
-      "sample": "These are all the paths the extension checks for session files. Paths marked wit"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "22c45842c929",
       "count": 2,
-      "line": 599,
+      "line": 198,
       "sample": "All Editors"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "5ab7804ae31c",
-      "count": 2,
-      "line": 600,
-      "sample": "sessions ·"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "c84e9c12b470",
       "count": 3,
-      "line": 608,
+      "line": 207,
       "sample": "Sessions where some debug-log tokens cannot be assigned to a specific model — ma"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "9f9317ed9bb2",
       "count": 1,
-      "line": 611,
+      "line": 210,
       "sample": "Sessions"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "7cb287a2253f",
       "count": 1,
-      "line": 612,
+      "line": 211,
       "sample": "💬 Interactions"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "7d82af84d8e7",
       "count": 2,
-      "line": 613,
+      "line": 212,
       "sample": "tokens"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "1cdfc333f7fa",
       "count": 1,
-      "line": 614,
+      "line": 213,
       "sample": "🔗 Context References"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "314cabe1c6be",
       "count": 2,
-      "line": 615,
+      "line": 214,
       "sample": "📅 Time Range"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "7bfc1ad3b933",
       "count": 2,
-      "line": 617,
+      "line": 216,
       "sample": "Hide sessions with 0 interactions"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "7f5815757ca2",
       "count": 2,
-      "line": 624,
+      "line": 223,
       "sample": "detected in this session"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "757d509a5ae9",
       "count": 2,
-      "line": 634,
+      "line": 233,
       "sample": "Parent session:"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "0743ead7552b",
       "count": 2,
-      "line": 650,
+      "line": 249,
       "sample": "tokens (~"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "039ae311c09f",
       "count": 2,
-      "line": 654,
+      "line": 253,
       "sample": "Empty session"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "de960244dd16",
       "count": 1,
-      "line": 660,
+      "line": 259,
       "sample": "No workspace"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "eb75ec93a079",
       "count": 4,
-      "line": 667,
+      "line": 266,
       "sample": "View formatted JSONL file"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "5d87b07f1e51",
       "count": 1,
-      "line": 697,
+      "line": 296,
       "sample": "tokens"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "151cac58a7ac",
       "count": 2,
-      "line": 734,
+      "line": 333,
       "sample": "Loading session files..."
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "eff5f5ddcb00",
       "count": 1,
-      "line": 735,
+      "line": 334,
       "sample": "No session files with activity in the last 14 days."
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "c233b0aa3229",
       "count": 1,
-      "line": 767,
+      "line": 366,
       "sample": "Set"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "24a26f215de1",
-      "count": 3,
-      "line": 832,
-      "sample": "📸 Share Card"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7762206b4683",
-      "count": 2,
-      "line": 833,
-      "sample": "A snapshot of your AI coding toolbox — screenshot this card to share your editor"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4ddeec39dd72",
-      "count": 2,
-      "line": 835,
-      "sample": "Loading session files..."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8767bc8a133f",
-      "count": 1,
-      "line": 842,
-      "sample": "No session activity found yet. Once you have some AI coding sessions, a shareabl"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "850d79b0293b",
-      "count": 1,
-      "line": 857,
-      "sample": "No session activity in this period. Try a wider range."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a3ebe07d7f01",
-      "count": 1,
-      "line": 865,
-      "sample": "Period:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "3912116db260",
-      "count": 1,
-      "line": 869,
-      "sample": "🤖 AI Engineering Fluency"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d904b3a28514",
-      "count": 1,
-      "line": 870,
-      "sample": "My AI Coding Toolbox"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7229d778c6da",
-      "count": 2,
-      "line": 871,
-      "sample": "editor"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "edaf7f5a5cd0",
-      "count": 1,
-      "line": 874,
-      "sample": "Sessions"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "2ffd3dcfbe74",
-      "count": 1,
-      "line": 875,
-      "sample": "Interactions"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "0908b723d84e",
-      "count": 2,
-      "line": 876,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ebad91be2d49",
-      "count": 1,
-      "line": 877,
-      "sample": "Editors"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "b1b23cb1cea3",
-      "count": 1,
-      "line": 882,
-      "sample": "Copy Summary Text"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "79983f06cc9e",
-      "count": 1,
-      "line": 885,
-      "sample": "Share on LinkedIn"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "00f69b11f0ac",
-      "count": 1,
-      "line": 886,
-      "sample": "Share on Bluesky"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ea153295a18c",
-      "count": 1,
-      "line": 887,
-      "sample": "Share on Mastodon"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "598b5e3edb13",
       "count": 1,
-      "line": 897,
+      "line": 392,
       "sample": "🐛 Debug — Global State Counters"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "ce49fc42e3b5",
       "count": 1,
-      "line": 898,
+      "line": 393,
       "sample": "Visible only when a debugger is attached. Edit counters and dismissed flags stor"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "860aa3803d5b",
       "count": 1,
-      "line": 901,
+      "line": 396,
       "sample": "Notification Counters"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "c3407647cabd",
       "count": 1,
-      "line": 906,
+      "line": 401,
       "sample": "Dismissed Flags"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "60c8181be903",
       "count": 1,
-      "line": 913,
+      "line": 408,
       "sample": "Reset All Counters &amp; Dismissed Flags"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "024777f65eed",
-      "count": 1,
-      "line": 929,
-      "sample": "🔑 GitHub Authentication"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "84c4442ce9dd",
-      "count": 1,
-      "line": 931,
-      "sample": "Authenticate with GitHub to unlock additional features in future releases."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "fcdfba0e090d",
-      "count": 1,
-      "line": 937,
-      "sample": "Status"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "fd5e558f52a1",
-      "count": 1,
-      "line": 942,
-      "sample": "👤 Logged in as"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "275dff712305",
-      "count": 1,
-      "line": 951,
-      "sample": "You are currently authenticated with GitHub. This enables future features such a"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "5f01753d777d",
-      "count": 1,
-      "line": 954,
-      "sample": "Repository-specific usage tracking"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a8e62448b43e",
-      "count": 1,
-      "line": 955,
-      "sample": "Team collaboration features"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "bca2f0b5d785",
-      "count": 1,
-      "line": 956,
-      "sample": "Advanced analytics and insights"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "b043b2eea844",
-      "count": 1,
-      "line": 962,
-      "sample": "Sign in with your GitHub account to unlock future features. This uses VS Code's "
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "bc879e3ac1dc",
-      "count": 1,
-      "line": 971,
-      "sample": "Disconnect GitHub"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "73d61472f555",
-      "count": 1,
-      "line": 976,
-      "sample": "Authenticate with GitHub"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "72ca50706cfb",
-      "count": 5,
-      "line": 1004,
-      "sample": "🚀 Get Started with Azure Storage"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "87cebce7f822",
-      "count": 9,
-      "line": 1006,
-      "sample": "📊 Configuration Details"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e9b851be9533",
-      "count": 2,
-      "line": 1011,
-      "sample": "☁️ Azure Storage Backend"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "844b5a0e7859",
-      "count": 4,
-      "line": 1012,
-      "sample": "Status"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "32d539653322",
-      "count": 1,
-      "line": 1021,
-      "sample": "GitHub Auth"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "65ae93e826ef",
-      "count": 7,
-      "line": 1026,
-      "sample": "🚀 Get Started with Team Server"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "1c7cda5329b7",
-      "count": 4,
-      "line": 1034,
-      "sample": "Click to sign in to GitHub"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c82a62c33eb8",
-      "count": 2,
-      "line": 1035,
-      "sample": "🖥️ Team Server Backend"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a60736578962",
-      "count": 1,
-      "line": 1049,
-      "sample": "☁️ Backend Storage"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "9d582d722d3b",
-      "count": 1,
-      "line": 1050,
-      "sample": "⏳ Loading backend storage status..."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "5762a47684fc",
-      "count": 1,
-      "line": 1057,
-      "sample": "☁️ Azure Storage"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "02ee1ba7db91",
-      "count": 1,
-      "line": 1058,
-      "sample": "🖥️ Team Server"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "70dbcb6b6b4b",
-      "count": 1,
-      "line": 1072,
-      "sample": "🔬 Path Analyzer"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c87ff6f8d3d4",
-      "count": 1,
-      "line": 1074,
-      "sample": "Analyze any folder to find session files and inspect their content.\\n        Thi"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "1a567122822c",
-      "count": 1,
-      "line": 1080,
-      "sample": "Folder Selection"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "81684447e159",
-      "count": 1,
-      "line": 1086,
-      "sample": "Paste a folder path here, e.g. /Users/you/.claude/projects/abc123"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "96353adf55e8",
-      "count": 1,
-      "line": 1088,
-      "sample": "📂 Browse…"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "5b4e32c7687e",
-      "count": 1,
-      "line": 1092,
-      "sample": "Tool type (determines which file types to scan):"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "10f613bfc5ed",
-      "count": 1,
-      "line": 1095,
-      "sample": "🔍 Auto-detect (all JSON / JSONL files)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f0ba62683b7c",
-      "count": 1,
-      "line": 1096,
-      "sample": "🚀 Antigravity (.jsonl only)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "100909e557ec",
-      "count": 1,
-      "line": 1097,
-      "sample": "🟣 Claude Code (.jsonl only)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "b7385d85112b",
-      "count": 1,
-      "line": 1098,
-      "sample": "🖥️ Claude Desktop"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e4b753026ec8",
-      "count": 1,
-      "line": 1099,
-      "sample": "⚡ Continue"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8b75702980c2",
-      "count": 1,
-      "line": 1100,
-      "sample": "💙 GitHub Copilot Chat (VS Code)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "86ca98b9bd7a",
-      "count": 1,
-      "line": 1101,
-      "sample": "🤖 GitHub Copilot CLI"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d48d4c28b5d2",
-      "count": 1,
-      "line": 1102,
-      "sample": "💎 Gemini CLI (.jsonl only)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ffeb6ae1709d",
-      "count": 1,
-      "line": 1103,
-      "sample": "🔥 Mistral Vibe"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "078c381cf5d1",
-      "count": 1,
-      "line": 1104,
-      "sample": "🟢 OpenCode (JSON format only — DB not supported)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "14f027f28d0c",
-      "count": 1,
-      "line": 1108,
-      "sample": "🔍 Analyze"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "3af55eaaf67e",
-      "count": 1,
-      "line": 1151,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c62be2c5857d",
-      "count": 1,
-      "line": 1194,
-      "sample": "⚠️ Scan limit reached (500 files). Results may be incomplete. Try a more specifi"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "99707a319597",
-      "count": 1,
-      "line": 1201,
-      "sample": "No matching files found in this folder."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "2001492b6ddb",
-      "count": 1,
-      "line": 1202,
-      "sample": "Try a different folder path or tool type."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4fd72afcef8f",
-      "count": 1,
-      "line": 1207,
-      "sample": "Analysis Results"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ea9d794c820f",
-      "count": 1,
-      "line": 1211,
-      "sample": "📄 Files Scanned"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4066bbb4d784",
-      "count": 1,
-      "line": 1215,
-      "sample": "✅ With Sessions"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "1add8e8cebca",
-      "count": 1,
-      "line": 1217,
-      "sample": "empty / unknown"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "25ade6421a5a",
-      "count": 1,
-      "line": 1220,
-      "sample": "💬 Interactions"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "92293df32f9f",
-      "count": 1,
-      "line": 1224,
-      "sample": "🪙 Tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8edd606cdfaa",
-      "count": 1,
-      "line": 1225,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "839c31e713a5",
-      "count": 1,
-      "line": 1229,
-      "sample": "⚠️ Unreadable"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4c791f890fd1",
-      "count": 1,
-      "line": 1264,
-      "sample": "🧮 Model Usage Breakdown"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ab18a1d24a1e",
-      "count": 1,
-      "line": 1266,
-      "sample": "Aggregates the exact per-model token usage and estimated cost the dashboard uses"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "cb205923c7c0",
-      "count": 1,
-      "line": 1273,
-      "sample": "🎯 Select Editor &amp; Time Range"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "bedee5fc1512",
-      "count": 1,
-      "line": 1276,
-      "sample": "🌐 All Editors"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4775bf0f0deb",
-      "count": 1,
-      "line": 1350,
-      "sample": "session(s) have no per-model data"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "6cc72b429311",
-      "count": 1,
-      "line": 1352,
-      "sample": "This is often expected, not a bug. Common causes: chat-only sessions stored in a"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "0a9dd488d060",
-      "count": 1,
-      "line": 1387,
-      "sample": "No per-model usage data found for"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "38abf989fff1",
-      "count": 2,
-      "line": 1388,
-      "sample": "session file(s) matched,"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "2d915126dea0",
-      "count": 1,
-      "line": 1402,
-      "sample": "📊 Results —"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "684d794ae65e",
-      "count": 1,
-      "line": 1405,
-      "sample": "📄 Session Files"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "140455ff0f43",
-      "count": 1,
-      "line": 1407,
-      "sample": "with model data"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7ee2d2bded9d",
-      "count": 1,
-      "line": 1410,
-      "sample": "🧩 Models"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d13d85cbafe6",
-      "count": 1,
-      "line": 1414,
-      "sample": "💰 Est. Total Cost"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7c9dbfe56aa4",
-      "count": 1,
-      "line": 1464,
-      "sample": "Open directory"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "02fc40b53f4d",
-      "count": 2,
-      "line": 1466,
-      "sample": "Report this unknown path so we can add editor support"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a71d67fb5f1a",
-      "count": 1,
-      "line": 1507,
-      "sample": "Main Session Folders (by editor root):"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "712cc387a770",
       "count": 1,
-      "line": 1850,
+      "line": 776,
       "sample": "0 MB"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "999363dee766",
       "count": 1,
-      "line": 1856,
+      "line": 782,
       "sample": "Never"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "64871b338b3c",
       "count": 1,
-      "line": 1891,
+      "line": 817,
       "sample": "Analyzing…"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "de470152beb9",
       "count": 1,
-      "line": 1899,
+      "line": 825,
       "sample": "Scanning files…"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "12200a155c1c",
       "count": 1,
-      "line": 1922,
+      "line": 848,
       "sample": "Aggregating model usage…"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "668863e77c2a",
       "count": 1,
-      "line": 1945,
+      "line": 897,
       "sample": "⏳ Still loading session files"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "1f0cb151600d",
       "count": 1,
-      "line": 1946,
+      "line": 898,
       "sample": "Session files are still being scanned in the background. Wait a moment (watch th"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "faa7756184cd",
       "count": 1,
-      "line": 1982,
-      "sample": "Clearing..."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "9f3cf2570dc2",
-      "count": 2,
-      "line": 2157,
+      "line": 936,
       "sample": "Clearing..."
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "4bebd264b91e",
       "count": 1,
-      "line": 2397,
+      "line": 1185,
       "sample": "Error Loading Diagnostic Data"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "f551b7b1cc0b",
       "count": 2,
-      "line": 2512,
+      "line": 1205,
       "sample": "⏳ Loading sessions… ("
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "b29a9f8b9ec4",
       "count": 1,
-      "line": 2522,
+      "line": 1215,
       "sample": "📁 Session Files ("
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "abd4eeced839",
-      "count": 1,
-      "line": 2531,
-      "sample": "🌐 All Editors"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "b0ae1dfa9543",
-      "count": 1,
-      "line": 2560,
-      "sample": "Cache Cleared"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "5e74d147792c",
-      "count": 1,
-      "line": 2565,
-      "sample": "Cache Cleared"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c81f549f5175",
-      "count": 1,
-      "line": 2572,
-      "sample": "Clear Cache"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c4f685a9efa1",
-      "count": 1,
-      "line": 2576,
-      "sample": "Clear Cache"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "60ed8261bc85",
       "count": 1,
-      "line": 2586,
+      "line": 1271,
       "sample": "MB"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "47cb894d32f6",
       "count": 1,
-      "line": 2590,
+      "line": 1275,
       "sample": "0 seconds ago"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "2cd8ef47c0ce",
       "count": 1,
-      "line": 2612,
+      "line": 1297,
       "sample": "Analyze"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "a6e0b167df5e",
       "count": 1,
-      "line": 2619,
+      "line": 1304,
       "sample": "⚠️ Analysis Error"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "28ea8a800854",
-      "count": 1,
-      "line": 2666,
-      "sample": "💾 Cache Information"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "048bd630774f",
-      "count": 1,
-      "line": 2668,
-      "sample": "The extension caches session file data to improve performance and reduce file sy"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e1a6456d258f",
-      "count": 1,
-      "line": 2675,
-      "sample": "📦 Cache Entries"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "edebc44978a1",
-      "count": 1,
-      "line": 2679,
-      "sample": "💾 Cache Size"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ec25b6d7886b",
-      "count": 1,
-      "line": 2683,
-      "sample": "🕒 Last Updated"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c080ad8bf7c2",
-      "count": 1,
-      "line": 2687,
-      "sample": "⏱️ Cache Age"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ed365068cfef",
-      "count": 1,
-      "line": 2692,
-      "sample": "Storage Location"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "6ef83316c01c",
-      "count": 1,
-      "line": 2695,
-      "sample": "Open storage location"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "46c4ae4f6c37",
-      "count": 1,
-      "line": 2698,
-      "sample": "Cache is stored in VS Code's global state (extension storage) and includes:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a876807ea3fa",
-      "count": 1,
-      "line": 2700,
-      "sample": "Token counts per session file"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "737bc5641d69",
-      "count": 1,
-      "line": 2701,
-      "sample": "Interaction counts"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7e7333dbc575",
-      "count": 1,
-      "line": 2702,
-      "sample": "Model usage statistics"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "6d72e97b868c",
-      "count": 1,
-      "line": 2703,
-      "sample": "File modification timestamps for validation"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "29fb130bcdfd",
-      "count": 1,
-      "line": 2704,
-      "sample": "Usage analysis data (tool calls, modes, context references)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f788caa8121d",
-      "count": 1,
-      "line": 2709,
-      "sample": "Cache Management"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "dc78f4348622",
-      "count": 1,
-      "line": 2711,
-      "sample": "Clearing the cache will force the extension to re-read and re-analyze all sessio"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a07d6c607f2b",
-      "count": 1,
-      "line": 2715,
-      "sample": "Clear Cache"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "36f7e9aec530",
-      "count": 1,
-      "line": 2716,
-      "sample": "Reset Insights Dismissals"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "720b2fa33b0e",
-      "count": 2,
-      "line": 2770,
-      "sample": "Premium Interactions:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c3085a800982",
-      "count": 2,
-      "line": 2774,
-      "sample": "Completions:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "80267e1e0dd0",
-      "count": 1,
-      "line": 2778,
-      "sample": "No quota information available from the API yet. Sign out and back in to refresh"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "b0579604456e",
-      "count": 1,
-      "line": 2780,
-      "sample": "📊 API Quota Information"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c2cf8d64e440",
-      "count": 1,
-      "line": 2788,
-      "sample": "🆕 Editor Discovery Notifications"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "78eae0904024",
-      "count": 1,
-      "line": 2790,
-      "sample": "The extension remembers which editors it has already seen so each editor trigger"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ec76298fb130",
-      "count": 1,
-      "line": 2796,
-      "sample": "Reset Discovered Editors"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "275b997e2e0d",
-      "count": 1,
-      "line": 2809,
-      "sample": "⚙️ Display Settings"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "172db7670082",
-      "count": 1,
-      "line": 2810,
-      "sample": "Configure what is shown in the status bar at the bottom of VS Code. Changes take"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7c7b869d3187",
-      "count": 1,
-      "line": 2813,
-      "sample": "📊 Status Bar Display"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "6b41ff1058cd",
-      "count": 1,
-      "line": 2815,
-      "sample": "Choose what to show in the VS Code status bar toolbar. You can show token counts"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c6a5747a2042",
-      "count": 1,
-      "line": 2819,
-      "sample": "🔢 Token counts:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7fe45044d0f3",
-      "count": 1,
-      "line": 2821,
-      "sample": "None"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "856c64a46361",
-      "count": 1,
-      "line": 2822,
-      "sample": "Today only"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f6c0f0128523",
-      "count": 1,
-      "line": 2823,
-      "sample": "Last 30 days only"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "312a980ab672",
-      "count": 1,
-      "line": 2824,
-      "sample": "Current calendar month only"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "b38ebae95d8b",
-      "count": 1,
-      "line": 2825,
-      "sample": "Today + last 30 days (default)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "bfcf7fda8cfa",
-      "count": 1,
-      "line": 2826,
-      "sample": "Today + current calendar month"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f2f6db65527d",
-      "count": 1,
-      "line": 2830,
-      "sample": "💰 Estimated cost (USD):"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e141881b229f",
-      "count": 1,
-      "line": 2832,
-      "sample": "None (hidden)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "147b2d2e7cc7",
-      "count": 1,
-      "line": 2833,
-      "sample": "Today only"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a4bfc326a157",
-      "count": 1,
-      "line": 2834,
-      "sample": "Last 30 days only"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d3750ce58e14",
-      "count": 1,
-      "line": 2835,
-      "sample": "Current calendar month only"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "2874fc03c432",
-      "count": 1,
-      "line": 2836,
-      "sample": "Today + last 30 days"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8f85e0d15b64",
-      "count": 1,
-      "line": 2837,
-      "sample": "Today + current calendar month"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "75c7ad9addcb",
-      "count": 1,
-      "line": 2841,
-      "sample": "Cost is estimated using GitHub Copilot AI-Credit rates (Usage Based Billing). Ch"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "35da51dd6604",
-      "count": 1,
-      "line": 2844,
-      "sample": "💰 Monthly Budget"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "66fc29a91793",
-      "count": 1,
-      "line": 2846,
-      "sample": "Set a monthly AI spend budget in USD to get visual alerts on the status bar. The"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ddb14aea8224",
-      "count": 1,
-      "line": 2849,
-      "sample": "💵 Monthly budget (USD):"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4c58aab70db7",
-      "count": 1,
-      "line": 2852,
-      "sample": "Budget coloring uses the current calendar month's estimated cost. Set to 0 to di"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ed1e2371d920",
-      "count": 1,
-      "line": 2858,
-      "sample": "🔢 Number Formatting"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4d53366e7a25",
-      "count": 1,
-      "line": 2860,
-      "sample": "Token counts can be shown in compact format using K/M suffixes (e.g."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c9976c430a43",
-      "count": 1,
-      "line": 2860,
-      "sample": ")\\nfor quick scanning, or as full numbers (e.g."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "2951bc4050ed",
-      "count": 1,
-      "line": 2861,
-      "sample": ") for precision."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "50fb7b608e97",
-      "count": 1,
-      "line": 2866,
-      "sample": "Open Display Settings"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "529d517e5544",
-      "count": 1,
-      "line": 2904,
-      "sample": "% of built-in average"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "0a1599dfba43",
-      "count": 1,
-      "line": 2914,
-      "sample": "alt"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c5f488e5cb7a",
-      "count": 2,
-      "line": 2976,
-      "sample": "🔧 Tool Output Token Analysis"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "603a5bff9e92",
-      "count": 1,
-      "line": 2977,
-      "sample": "Track how many tokens each tool produces as output over the last 30 days. Data i"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "cac7c5c3e29f",
-      "count": 1,
-      "line": 3000,
-      "sample": "Other Tools"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "9904da2d97bd",
-      "count": 4,
-      "line": 3008,
-      "sample": "vs Built-in"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a9f048f33f21",
-      "count": 1,
-      "line": 3033,
-      "sample": "All"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "76fd584b3059",
-      "count": 2,
-      "line": 3073,
-      "sample": "🧩 Skill Usage"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "accf431a9e6e",
-      "count": 5,
-      "line": 3074,
-      "sample": "/skill-name"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "743461b70675",
-      "count": 3,
-      "line": 3100,
-      "sample": "skill invocation(s) across"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "38749879282b",
-      "count": 1,
-      "line": 3110,
-      "sample": "📡 Copilot CLI OpenTelemetry Detection Running"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "3ebc437ac508",
-      "count": 1,
-      "line": 3112,
-      "sample": "Detecting Copilot CLI OpenTelemetry export data…"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "2014fb4f1869",
-      "count": 1,
-      "line": 3113,
-      "sample": "This check compares this extension's estimated token counts against exact counts"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "dac84f6a1fb3",
-      "count": 3,
-      "line": 3120,
-      "sample": "~/.copilot/otel"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "cc2710cdbd20",
-      "count": 1,
-      "line": 3122,
-      "sample": "📡 Copilot CLI OpenTelemetry Export Not Detected"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d5da6c0350de",
-      "count": 3,
-      "line": 3124,
-      "sample": "exact"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "be92e466e8be",
-      "count": 1,
-      "line": 3125,
-      "sample": "Set these three environment variables before starting a Copilot CLI session, the"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "6928d2b712b0",
-      "count": 1,
-      "line": 3126,
-      "sample": "COPILOT_OTEL_ENABLED=true\\nCOPILOT_OTEL_EXPORTER_TYPE=file\\nCOPILOT_OTEL_FILE_EX"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f7e5439fa4d3",
-      "count": 3,
-      "line": 3129,
-      "sample": "docs/COPILOT-CLI-OTEL-EXPORT.md"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8209489ea71b",
-      "count": 1,
-      "line": 3196,
-      "sample": "Show:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "0054581a8305",
-      "count": 1,
-      "line": 3209,
-      "sample": "📡 Sessions With OTel Data"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d19d37a6c0d0",
-      "count": 1,
-      "line": 3213,
-      "sample": "📊 Previous Estimate (Total)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "05dcd2fbd437",
-      "count": 1,
-      "line": 3214,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "aada1eeea330",
-      "count": 1,
-      "line": 3217,
-      "sample": "🎯 OTel Exact (Total)"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "94399a03a2c0",
-      "count": 1,
-      "line": 3218,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7176b142fa47",
-      "count": 1,
-      "line": 3221,
-      "sample": "Δ Delta"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "18a03671e224",
-      "count": 1,
-      "line": 3222,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e2608260dfbc",
-      "count": 1,
-      "line": 3239,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8e7f31b29f8d",
-      "count": 1,
-      "line": 3259,
-      "sample": "tokens"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8f7184c0d4c0",
-      "count": 2,
-      "line": 3277,
-      "sample": "📡 OTel vs. Estimated Token Counts"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "67d99e4d978c",
-      "count": 1,
-      "line": 3278,
-      "sample": "Compares the token counts this extension estimates for Copilot CLI sessions agai"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c488118d60a4",
-      "count": 1,
-      "line": 3286,
-      "sample": "No Copilot CLI sessions with OTel data in this period. Try a wider range."
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "639db896c3f5",
-      "count": 1,
-      "line": 3291,
-      "sample": "Compares the token counts this extension would normally estimate for each Copilo"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "8830ea11ce5c",
-      "count": 3,
-      "line": 3292,
-      "sample": "Checked"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d5b2a8b71f1b",
-      "count": 1,
-      "line": 3327,
-      "sample": "Bucket by:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d87160fca7e6",
-      "count": 1,
-      "line": 3337,
-      "sample": "Scan session files from:"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "030574986909",
-      "count": 1,
-      "line": 3396,
-      "sample": "Click to hide/show"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "5477e0ddb231",
-      "count": 1,
-      "line": 3400,
-      "sample": "Average time to first token per model over time"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7a8a8c7a7251",
-      "count": 1,
-      "line": 3429,
-      "sample": "📭 No TTFT data found"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "3a459bff57cb",
-      "count": 1,
-      "line": 3431,
-      "sample": "Checked"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "7bbf916bb2fe",
-      "count": 1,
-      "line": 3431,
-      "sample": "session file(s) in the selected range; none had a debug log\\nwith a populated"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4a7eaab63f80",
-      "count": 1,
-      "line": 3432,
-      "sample": "attrs.ttft"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ee9eeda43a16",
-      "count": 1,
-      "line": 3432,
-      "sample": ". Try widening \"Scan session files from\" above, but also\\ncheck VS Code's"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "cf3b928eb27a",
-      "count": 1,
-      "line": 3433,
-      "sample": "GitHub › Copilot › Chat › Agent Debug Log › File Logging: Enabled"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "1369be453df1",
-      "count": 1,
-      "line": 3433,
-      "sample": "setting\\n(Experimental) — it's off by default, and this data only exists for ses"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f99f5639509d",
-      "count": 1,
-      "line": 3442,
-      "sample": "⏱️ Overall Avg TTFT"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "dd3d36c17e2d",
-      "count": 1,
-      "line": 3446,
-      "sample": "🧩 Models Shown"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "fb153955d86b",
-      "count": 1,
-      "line": 3450,
-      "sample": "📊 Samples"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "59ed66a2639f",
-      "count": 1,
-      "line": 3454,
-      "sample": "📄 Session Files Checked"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "24ce8ffa1785",
-      "count": 1,
-      "line": 3465,
-      "sample": "⏱️ Time to First Token"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "ae48f29c59be",
-      "count": 1,
-      "line": 3467,
-      "sample": "How long a chat model takes to start streaming a response, averaged per model ov"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "f2020c00d02e",
-      "count": 3,
-      "line": 3468,
-      "sample": "attrs.ttft"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e28668fc18e9",
-      "count": 1,
-      "line": 3469,
-      "sample": "events) — the same file this extension already reads for exact per-session billi"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d58f313212f5",
-      "count": 1,
-      "line": 3470,
-      "sample": "GitHub › Copilot › Chat › Agent Debug\\nLog › File Logging: Enabled"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "39f9e5e3a856",
-      "count": 1,
-      "line": 3471,
-      "sample": "setting was on (off by default, requires a window reload after\\nenabling) — noth"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "d9b0274ad0fe",
-      "count": 1,
-      "line": 3488,
-      "sample": "Scanning debug logs for TTFT…"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4ebdd55531c4",
-      "count": 1,
-      "line": 3546,
-      "sample": "Waiting for session files to finish loading…"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "256f957fa142",
-      "count": 1,
-      "line": 3564,
-      "sample": "📋 About This Report"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a10fbaa03c34",
-      "count": 1,
-      "line": 3566,
-      "sample": "This diagnostic report contains information about your AI Engineering Fluency ex"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "a02ffdad6de7",
-      "count": 2,
-      "line": 3567,
-      "sample": "not"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "9b6a6b416c19",
-      "count": 1,
-      "line": 3567,
-      "sample": "include any of your\\ncode or conversation content. You can safely share this rep"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "e38775dc3603",
-      "count": 1,
-      "line": 3572,
-      "sample": "Copy to Clipboard"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "c09ccfef1cc3",
-      "count": 1,
-      "line": 3573,
-      "sample": "Open GitHub Issue"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "abe28380c584",
-      "count": 1,
-      "line": 3574,
-      "sample": "Clear Cache"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "9aacf7b1ad5f",
-      "count": 1,
-      "line": 3575,
-      "sample": "Reset Insights Dismissals"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "3341d9512361",
       "count": 1,
-      "line": 3585,
+      "line": 1351,
       "sample": "🩺 Diagnostics"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4f8d6d8e9db4",
-      "count": 1,
-      "line": 3586,
-      "sample": "🔬 Research"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "0783d941971e",
       "count": 1,
-      "line": 3587,
+      "line": 1352,
       "sample": "⚙️ Settings"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "4c14f4277e45",
       "count": 1,
-      "line": 3591,
+      "line": 1357,
       "sample": "📋 Report"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "574fe290b3ea",
       "count": 1,
-      "line": 3592,
+      "line": 1358,
       "sample": "📁 Session Files ("
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "fc1e01d90656",
-      "count": 1,
-      "line": 3593,
-      "sample": "💾 Cache"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "8b6cf0dec8b7",
       "count": 1,
-      "line": 3594,
+      "line": 1360,
       "sample": "🔬 Path Analyzer"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "57f560d7d312",
-      "count": 1,
-      "line": 3595,
-      "sample": "📸 Share Card"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "1ad320074c85",
-      "count": 1,
-      "line": 3599,
-      "sample": "🧮 Model Usage"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "352cedcdd146",
-      "count": 1,
-      "line": 3600,
-      "sample": "🔧 Tool Analysis"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "cc3ffb431903",
-      "count": 1,
-      "line": 3601,
-      "sample": "🧩 Skill Usage"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "4c698ae3e566",
-      "count": 1,
-      "line": 3602,
-      "sample": "📡 OTel Delta"
-    },
-    {
-      "file": "vscode-extension/src/webview/diagnostics/main.ts",
-      "hash": "557c49e1c54a",
-      "count": 1,
-      "line": 3603,
-      "sample": "⏱️ TTFT"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "e52a9178270b",
       "count": 1,
-      "line": 3607,
+      "line": 1366,
       "sample": "⚙️ Display"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "458b1e6efe5b",
       "count": 1,
-      "line": 3608,
+      "line": 1367,
       "sample": "☁️ Backend Storage"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "c0bc5577173d",
       "count": 1,
-      "line": 3609,
+      "line": 1368,
       "sample": "🔑 GitHub Auth"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "f0809607bd2c",
       "count": 1,
-      "line": 3610,
+      "line": 1369,
       "sample": "🐛 Debug"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "922114576372",
       "count": 1,
-      "line": 3626,
+      "line": 1386,
       "sample": "Diagnostic Report"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "c8431b2430a0",
       "count": 1,
-      "line": 3638,
+      "line": 1398,
       "sample": "📁 Session File Analysis"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "75fc4d4cc6bb",
       "count": 1,
-      "line": 3639,
+      "line": 1399,
       "sample": "This tab shows session files with activity in the last 14 days from all detected"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "6eb60ddc5d70",
       "count": 1,
-      "line": 3640,
+      "line": 1400,
       "sample": "Click on an editor panel to filter, click column headers to sort, and click a fi"
     },
     {
       "file": "vscode-extension/src/webview/diagnostics/main.ts",
       "hash": "4f4afbd29e6b",
       "count": 1,
-      "line": 3774,
+      "line": 1534,
       "sample": "No data available."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "70dbcb6b6b4b",
+      "count": 1,
+      "line": 10,
+      "sample": "🔬 Path Analyzer"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "c87ff6f8d3d4",
+      "count": 1,
+      "line": 12,
+      "sample": "Analyze any folder to find session files and inspect their content.\\n        Thi"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "1a567122822c",
+      "count": 1,
+      "line": 18,
+      "sample": "Folder Selection"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "81684447e159",
+      "count": 1,
+      "line": 24,
+      "sample": "Paste a folder path here, e.g. /Users/you/.claude/projects/abc123"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "96353adf55e8",
+      "count": 1,
+      "line": 26,
+      "sample": "📂 Browse…"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "5b4e32c7687e",
+      "count": 1,
+      "line": 30,
+      "sample": "Tool type (determines which file types to scan):"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "10f613bfc5ed",
+      "count": 1,
+      "line": 33,
+      "sample": "🔍 Auto-detect (all JSON / JSONL files)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "f0ba62683b7c",
+      "count": 1,
+      "line": 34,
+      "sample": "🚀 Antigravity (.jsonl only)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "100909e557ec",
+      "count": 1,
+      "line": 35,
+      "sample": "🟣 Claude Code (.jsonl only)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "b7385d85112b",
+      "count": 1,
+      "line": 36,
+      "sample": "🖥️ Claude Desktop"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "e4b753026ec8",
+      "count": 1,
+      "line": 37,
+      "sample": "⚡ Continue"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "8b75702980c2",
+      "count": 1,
+      "line": 38,
+      "sample": "💙 GitHub Copilot Chat (VS Code)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "86ca98b9bd7a",
+      "count": 1,
+      "line": 39,
+      "sample": "🤖 GitHub Copilot CLI"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "d48d4c28b5d2",
+      "count": 1,
+      "line": 40,
+      "sample": "💎 Gemini CLI (.jsonl only)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "ffeb6ae1709d",
+      "count": 1,
+      "line": 41,
+      "sample": "🔥 Mistral Vibe"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "078c381cf5d1",
+      "count": 1,
+      "line": 42,
+      "sample": "🟢 OpenCode (JSON format only — DB not supported)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "14f027f28d0c",
+      "count": 1,
+      "line": 46,
+      "sample": "🔍 Analyze"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "3af55eaaf67e",
+      "count": 1,
+      "line": 89,
+      "sample": "tokens"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "c62be2c5857d",
+      "count": 1,
+      "line": 132,
+      "sample": "⚠️ Scan limit reached (500 files). Results may be incomplete. Try a more specifi"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "99707a319597",
+      "count": 1,
+      "line": 139,
+      "sample": "No matching files found in this folder."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "2001492b6ddb",
+      "count": 1,
+      "line": 140,
+      "sample": "Try a different folder path or tool type."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "4fd72afcef8f",
+      "count": 1,
+      "line": 145,
+      "sample": "Analysis Results"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "ea9d794c820f",
+      "count": 1,
+      "line": 149,
+      "sample": "📄 Files Scanned"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "4066bbb4d784",
+      "count": 1,
+      "line": 153,
+      "sample": "✅ With Sessions"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "1add8e8cebca",
+      "count": 1,
+      "line": 155,
+      "sample": "empty / unknown"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "25ade6421a5a",
+      "count": 1,
+      "line": 158,
+      "sample": "💬 Interactions"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "92293df32f9f",
+      "count": 1,
+      "line": 162,
+      "sample": "🪙 Tokens"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "8edd606cdfaa",
+      "count": 1,
+      "line": 163,
+      "sample": "tokens"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pathAnalyzerTab.ts",
+      "hash": "839c31e713a5",
+      "count": 1,
+      "line": 167,
+      "sample": "⚠️ Unreadable"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "cb205923c7c0",
+      "count": 1,
+      "line": 29,
+      "sample": "🎯 Select Editor &amp; Time Range"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "4775bf0f0deb",
+      "count": 1,
+      "line": 83,
+      "sample": "session(s) have no per-model data"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "6cc72b429311",
+      "count": 1,
+      "line": 85,
+      "sample": "This is often expected, not a bug. Common causes: chat-only sessions stored in a"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "0a9dd488d060",
+      "count": 1,
+      "line": 120,
+      "sample": "No per-model usage data found for"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "38abf989fff1",
+      "count": 2,
+      "line": 121,
+      "sample": "session file(s) matched,"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "2d915126dea0",
+      "count": 1,
+      "line": 135,
+      "sample": "📊 Results —"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "684d794ae65e",
+      "count": 1,
+      "line": 138,
+      "sample": "📄 Session Files"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "140455ff0f43",
+      "count": 1,
+      "line": 140,
+      "sample": "with model data"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "7ee2d2bded9d",
+      "count": 1,
+      "line": 143,
+      "sample": "🧩 Models"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/pricingCheckTab.ts",
+      "hash": "d13d85cbafe6",
+      "count": 1,
+      "line": 147,
+      "sample": "💰 Est. Total Cost"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "a811753ca7ee",
+      "count": 1,
+      "line": 71,
+      "sample": "Scanned Paths (all candidate locations):"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "c2dbda15cce1",
+      "count": 1,
+      "line": 75,
+      "sample": "These are all the paths the extension checks for session files. Paths marked wit"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "7c9dbfe56aa4",
+      "count": 1,
+      "line": 124,
+      "sample": "Open directory"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "02fc40b53f4d",
+      "count": 2,
+      "line": 126,
+      "sample": "Report this unknown path so we can add editor support"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "a71d67fb5f1a",
+      "count": 1,
+      "line": 167,
+      "sample": "Main Session Folders (by editor root):"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "256f957fa142",
+      "count": 1,
+      "line": 200,
+      "sample": "📋 About This Report"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "a10fbaa03c34",
+      "count": 1,
+      "line": 202,
+      "sample": "This diagnostic report contains information about your AI Engineering Fluency ex"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "a02ffdad6de7",
+      "count": 2,
+      "line": 203,
+      "sample": "not"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "9b6a6b416c19",
+      "count": 1,
+      "line": 203,
+      "sample": "include any of your\\ncode or conversation content. You can safely share this rep"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "e38775dc3603",
+      "count": 1,
+      "line": 209,
+      "sample": "Copy to Clipboard"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/reportTab.ts",
+      "hash": "c09ccfef1cc3",
+      "count": 1,
+      "line": 210,
+      "sample": "Open GitHub Issue"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "e1a6456d258f",
+      "count": 1,
+      "line": 21,
+      "sample": "📦 Cache Entries"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "edebc44978a1",
+      "count": 1,
+      "line": 25,
+      "sample": "💾 Cache Size"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "ec25b6d7886b",
+      "count": 1,
+      "line": 29,
+      "sample": "🕒 Last Updated"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "c080ad8bf7c2",
+      "count": 1,
+      "line": 33,
+      "sample": "⏱️ Cache Age"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "ed365068cfef",
+      "count": 1,
+      "line": 38,
+      "sample": "Storage Location"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "6ef83316c01c",
+      "count": 1,
+      "line": 41,
+      "sample": "Open storage location"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "a876807ea3fa",
+      "count": 1,
+      "line": 46,
+      "sample": "Token counts per session file"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "737bc5641d69",
+      "count": 1,
+      "line": 47,
+      "sample": "Interaction counts"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "7e7333dbc575",
+      "count": 1,
+      "line": 48,
+      "sample": "Model usage statistics"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "6d72e97b868c",
+      "count": 1,
+      "line": 49,
+      "sample": "File modification timestamps for validation"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "29fb130bcdfd",
+      "count": 1,
+      "line": 50,
+      "sample": "Usage analysis data (tool calls, modes, context references)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "dc78f4348622",
+      "count": 1,
+      "line": 57,
+      "sample": "Clearing the cache will force the extension to re-read and re-analyze all sessio"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "36f7e9aec530",
+      "count": 1,
+      "line": 62,
+      "sample": "Reset Insights Dismissals"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "720b2fa33b0e",
+      "count": 2,
+      "line": 97,
+      "sample": "Premium Interactions:"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "c3085a800982",
+      "count": 2,
+      "line": 101,
+      "sample": "Completions:"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "80267e1e0dd0",
+      "count": 1,
+      "line": 105,
+      "sample": "No quota information available from the API yet. Sign out and back in to refresh"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "b0579604456e",
+      "count": 1,
+      "line": 107,
+      "sample": "📊 API Quota Information"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "c2cf8d64e440",
+      "count": 1,
+      "line": 115,
+      "sample": "🆕 Editor Discovery Notifications"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "78eae0904024",
+      "count": 1,
+      "line": 117,
+      "sample": "The extension remembers which editors it has already seen so each editor trigger"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "ec76298fb130",
+      "count": 1,
+      "line": 123,
+      "sample": "Reset Discovered Editors"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "275b997e2e0d",
+      "count": 1,
+      "line": 136,
+      "sample": "⚙️ Display Settings"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "172db7670082",
+      "count": 1,
+      "line": 137,
+      "sample": "Configure what is shown in the status bar at the bottom of VS Code. Changes take"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "7c7b869d3187",
+      "count": 1,
+      "line": 140,
+      "sample": "📊 Status Bar Display"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "6b41ff1058cd",
+      "count": 1,
+      "line": 142,
+      "sample": "Choose what to show in the VS Code status bar toolbar. You can show token counts"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "c6a5747a2042",
+      "count": 1,
+      "line": 146,
+      "sample": "🔢 Token counts:"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "7fe45044d0f3",
+      "count": 1,
+      "line": 148,
+      "sample": "None"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "856c64a46361",
+      "count": 1,
+      "line": 149,
+      "sample": "Today only"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "f6c0f0128523",
+      "count": 1,
+      "line": 150,
+      "sample": "Last 30 days only"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "312a980ab672",
+      "count": 1,
+      "line": 151,
+      "sample": "Current calendar month only"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "b38ebae95d8b",
+      "count": 1,
+      "line": 152,
+      "sample": "Today + last 30 days (default)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "bfcf7fda8cfa",
+      "count": 1,
+      "line": 153,
+      "sample": "Today + current calendar month"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "f2f6db65527d",
+      "count": 1,
+      "line": 157,
+      "sample": "💰 Estimated cost (USD):"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "e141881b229f",
+      "count": 1,
+      "line": 159,
+      "sample": "None (hidden)"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "147b2d2e7cc7",
+      "count": 1,
+      "line": 160,
+      "sample": "Today only"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "a4bfc326a157",
+      "count": 1,
+      "line": 161,
+      "sample": "Last 30 days only"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "d3750ce58e14",
+      "count": 1,
+      "line": 162,
+      "sample": "Current calendar month only"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "2874fc03c432",
+      "count": 1,
+      "line": 163,
+      "sample": "Today + last 30 days"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "8f85e0d15b64",
+      "count": 1,
+      "line": 164,
+      "sample": "Today + current calendar month"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "75c7ad9addcb",
+      "count": 1,
+      "line": 168,
+      "sample": "Cost is estimated using GitHub Copilot AI-Credit rates (Usage Based Billing). Ch"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "35da51dd6604",
+      "count": 1,
+      "line": 171,
+      "sample": "💰 Monthly Budget"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "66fc29a91793",
+      "count": 1,
+      "line": 173,
+      "sample": "Set a monthly AI spend budget in USD to get visual alerts on the status bar. The"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "ddb14aea8224",
+      "count": 1,
+      "line": 176,
+      "sample": "💵 Monthly budget (USD):"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "4c58aab70db7",
+      "count": 1,
+      "line": 179,
+      "sample": "Budget coloring uses the current calendar month's estimated cost. Set to 0 to di"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "ed1e2371d920",
+      "count": 1,
+      "line": 185,
+      "sample": "🔢 Number Formatting"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "4d53366e7a25",
+      "count": 1,
+      "line": 187,
+      "sample": "Token counts can be shown in compact format using K/M suffixes (e.g."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "c9976c430a43",
+      "count": 1,
+      "line": 187,
+      "sample": ")\\nfor quick scanning, or as full numbers (e.g."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "2951bc4050ed",
+      "count": 1,
+      "line": 188,
+      "sample": ") for precision."
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/settingsTabs.ts",
+      "hash": "50fb7b608e97",
+      "count": 1,
+      "line": 193,
+      "sample": "Open Display Settings"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/usageSourcesTab.ts",
+      "hash": "38749879282b",
+      "count": 1,
+      "line": 20,
+      "sample": "📡 Copilot CLI OpenTelemetry Detection Running"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/usageSourcesTab.ts",
+      "hash": "3ebc437ac508",
+      "count": 1,
+      "line": 22,
+      "sample": "Detecting Copilot CLI OpenTelemetry export data…"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/usageSourcesTab.ts",
+      "hash": "cc2710cdbd20",
+      "count": 1,
+      "line": 32,
+      "sample": "📡 Copilot CLI OpenTelemetry Export Not Detected"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/usageSourcesTab.ts",
+      "hash": "6928d2b712b0",
+      "count": 1,
+      "line": 36,
+      "sample": "COPILOT_OTEL_ENABLED=true\\nCOPILOT_OTEL_EXPORTER_TYPE=file\\nCOPILOT_OTEL_FILE_EX"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/usageSourcesTab.ts",
+      "hash": "f7e5439fa4d3",
+      "count": 3,
+      "line": 39,
+      "sample": "docs/COPILOT-CLI-OTEL-EXPORT.md"
+    },
+    {
+      "file": "vscode-extension/src/webview/diagnostics/usageSourcesTab.ts",
+      "hash": "8209489ea71b",
+      "count": 1,
+      "line": 88,
+      "sample": "Show:"
     },
     {
       "file": "vscode-extension/src/webview/efficiency/efficiencyTables.ts",
