@@ -19,6 +19,8 @@ import type { PeriodStats } from './types';
 
 /** The latest quota reading the VS Code extension took, inside the per-user data folder. */
 export const COPILOT_QUOTA_FILE = 'copilot-quota.json';
+/** When the stored reading was last removed (sign-out). Writers never touch it, so none can undo a removal. */
+export const COPILOT_QUOTA_REMOVED_FILE = 'copilot-quota-removed.json';
 
 const COPILOT_GROUP = 'GitHub Copilot';
 const USD_PER_CREDIT = 0.01;
@@ -105,28 +107,51 @@ async function lockQuotaFile(lockPath: string, owner: LockOwner): Promise<boolea
 	return false;
 }
 
+/** A removal dated further ahead than this comes from a clock that was wrong; it must not block readings until then. */
+const MAX_CLOCK_AHEAD_MS = 24 * 60 * 60 * 1000;
+
+/** Whether `reading` was taken before the last removal. */
+async function isRemovedReading(dataDir: string, reading: CreditSnapshot, now: Date): Promise<boolean> {
+	let removedAt = NaN;
+	try {
+		removedAt = Date.parse(JSON.parse(await fs.promises.readFile(path.join(dataDir, COPILOT_QUOTA_REMOVED_FILE), 'utf8')).removedAt);
+	} catch { /* never removed, or unreadable */ }
+	return removedAt <= now.getTime() + MAX_CLOCK_AHEAD_MS && Date.parse(reading.takenAt) <= removedAt;
+}
+
+/**
+ * Removes the stored reading (sign-out) without waiting for a writer. The marker goes first: a
+ * window still writing an older reading sees it afterwards, and readers ignore such a reading.
+ */
+async function removeCopilotQuotaReading(dataDir: string, now: Date): Promise<void> {
+	try {
+		await writePrivateJsonFile(path.join(dataDir, COPILOT_QUOTA_REMOVED_FILE), { removedAt: now.toISOString() });
+	} finally {
+		await fs.promises.rm(path.join(dataDir, COPILOT_QUOTA_FILE), { force: true });
+	}
+}
+
 /**
  * Stores the latest reading for the hosts without a GitHub sign-in; null removes the stored one.
- * Every VS Code window writes this file, so under a lock a reading older than the stored one is
- * dropped. A removal (sign-out) always goes through, even when the lock cannot be taken.
+ * Every VS Code window writes this file, so under a lock a reading older than the stored one, or
+ * than the last removal, is dropped.
  */
-export async function storeCopilotQuotaReading(dataDir: string, reading: CreditSnapshot | null): Promise<void> {
+export async function storeCopilotQuotaReading(dataDir: string, reading: CreditSnapshot | null, now: Date = new Date()): Promise<void> {
+	if (!reading) { return removeCopilotQuotaReading(dataDir, now); }
 	const filePath = path.join(dataDir, COPILOT_QUOTA_FILE);
 	const lockPath = `${filePath}.lock`;
 	const owner: LockOwner = { id: randomUUID(), pid: process.pid };
 	await fs.promises.mkdir(dataDir, { recursive: true, mode: 0o700 });
-	const locked = await lockQuotaFile(lockPath, owner);
+	if (!(await lockQuotaFile(lockPath, owner))) { throw new Error(`could not lock ${COPILOT_QUOTA_FILE}`); }
 	try {
-		if (!reading) {
-			await fs.promises.rm(filePath, { force: true });
-			return;
-		}
-		if (!locked) { throw new Error(`could not lock ${COPILOT_QUOTA_FILE}`); }
+		if (await isRemovedReading(dataDir, reading, now)) { return; }
 		const stored = parseCopilotQuotaReading(await fs.promises.readFile(filePath, 'utf8').catch(() => ''));
 		if (stored && Date.parse(stored.takenAt) > Date.parse(reading.takenAt)) { return; }
 		await writePrivateJsonFile(filePath, reading);
+		// Removed while this was being written: take it back out.
+		if (await isRemovedReading(dataDir, reading, now)) { await fs.promises.rm(filePath, { force: true }); }
 	} finally {
-		if (locked) { await releaseFileLock(lockPath, owner); }
+		await releaseFileLock(lockPath, owner);
 	}
 }
 
@@ -134,6 +159,7 @@ export async function storeCopilotQuotaReading(dataDir: string, reading: CreditS
 export async function readStoredCopilotQuotaUsedUsd(dataDir: string, now: Date): Promise<number | null> {
 	const read = (filePath: string): Promise<string> => fs.promises.readFile(filePath, 'utf8').catch(() => '');
 	const [latest, ledger] = await Promise.all([read(path.join(dataDir, COPILOT_QUOTA_FILE)), read(creditLedgerPath(dataDir))]);
-	const reading = parseCopilotQuotaReading(latest);
+	const stored = parseCopilotQuotaReading(latest);
+	const reading = stored && !(await isRemovedReading(dataDir, stored, now)) ? stored : null;
 	return copilotQuotaUsedUsd([...(reading ? [reading] : []), ...(parseCreditLedger(ledger)?.snapshots ?? [])], now);
 }

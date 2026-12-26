@@ -8,6 +8,7 @@ import { emptyCreditLedger } from '../creditLedger';
 import { creditLedgerPath, saveCreditLedgerFile } from '../creditLedgerCollect';
 import {
 	COPILOT_QUOTA_FILE,
+	COPILOT_QUOTA_REMOVED_FILE,
 	copilotQuotaUsedUsd,
 	parseCopilotQuotaReading,
 	readStoredCopilotQuotaUsedUsd,
@@ -143,9 +144,49 @@ test('storeCopilotQuotaReading: an older reading never replaces a newer one, als
 	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 9);
 	assert.deepEqual(fs.readdirSync(dir), [COPILOT_QUOTA_FILE], 'no lock or temporary file stays behind');
 
-	await storeCopilotQuotaReading(dir, null);
-	await storeCopilotQuotaReading(dir, at(2));
-	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 2, 'after a sign-out any reading is stored again');
+	await storeCopilotQuotaReading(dir, null, new Date('2026-12-14T10:00:00Z'));
+	await storeCopilotQuotaReading(dir, at(11), NOW);
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 11, 'the next sign-in\'s reading is stored');
+	await storeCopilotQuotaReading(dir, reading('2026-12-14T12:00:00Z', 100), NOW);
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 1, 'a newer reading counts, also when it is lower');
+});
+
+test('storeCopilotQuotaReading: a reading from before a sign-out cannot come back', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, COPILOT_QUOTA_FILE);
+	const old = reading('2026-12-14T09:00:00Z', 900);
+	await storeCopilotQuotaReading(dir, null, new Date('2026-12-14T10:00:00Z'));
+
+	await storeCopilotQuotaReading(dir, old, NOW);
+	assert.equal(fs.existsSync(file), false, 'a write queued in another window is dropped');
+
+	// A writer paused before its final rename puts the file back after the sign-out.
+	fs.writeFileSync(file, JSON.stringify(old));
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), null);
+
+	// A removal dated in the future (the clock was changed) does not block readings.
+	await storeCopilotQuotaReading(dir, null, new Date('2027-06-01T00:00:00Z'));
+	await storeCopilotQuotaReading(dir, old, NOW);
+	assert.equal(await readStoredCopilotQuotaUsedUsd(dir, NOW), 9);
+});
+
+test('storeCopilotQuotaReading: a sign-out during a write wins', async t => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-quota-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const file = path.join(dir, COPILOT_QUOTA_FILE);
+	const rename = fs.promises.rename;
+	t.after(() => { fs.promises.rename = rename; });
+	fs.promises.rename = async (from, to) => {
+		if (to === file) {
+			fs.promises.rename = rename;
+			await storeCopilotQuotaReading(dir, null, new Date('2026-12-14T10:00:00Z'));
+		}
+		return rename(from, to);
+	};
+	await storeCopilotQuotaReading(dir, reading('2026-12-14T09:00:00Z', 900), NOW);
+	assert.equal(fs.existsSync(path.join(dir, COPILOT_QUOTA_REMOVED_FILE)), true, 'the sign-out ran inside the write');
+	assert.equal(fs.existsSync(file), false);
 });
 
 test('storeCopilotQuotaReading: a held lock blocks a write but not a sign-out', async t => {
