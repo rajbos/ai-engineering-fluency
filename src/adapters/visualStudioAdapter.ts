@@ -1,6 +1,5 @@
-import * as fs from 'fs';
+import type * as fs from 'fs';
 import * as path from 'path';
-import { decodeMulti } from '@msgpack/msgpack';
 import type { ModelUsage, ChatTurn } from '../types';
 import type { IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem, DiscoveryResult, CandidatePath, UsageAnalysisAdapterContext } from '../ecosystemAdapter';
 import { VisualStudioDataAccess } from '../visualstudio';
@@ -98,8 +97,7 @@ export class VisualStudioAdapter implements IEcosystemAdapter, IDiscoverableEcos
 
 	getRawFileContent(sessionFile: string): string {
 		try {
-			const buf = fs.readFileSync(sessionFile);
-			const objects = buf.length >= 2 ? Array.from(decodeMulti(buf.slice(1)) as Iterable<any>) : [];
+			const objects = this.visualStudio.decodeSessionFileSync(sessionFile);
 			const readable = objects.map((obj: any, i: number) => i === 0 ? obj : obj?.[1] ?? obj);
 			return JSON.stringify(readable, null, 2);
 		} catch {

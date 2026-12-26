@@ -17,6 +17,7 @@
  */
 import type { DailyRollupEntry } from './types';
 import type { DailyExactUsage } from './cliUsageRecords';
+import { csvCell } from './utils/csvCell';
 
 /** File name inside the per-user data folder (`~/.ai-engineering-fluency/`). */
 export const CREDIT_LEDGER_FILE = 'credit-ledger.json';
@@ -465,14 +466,6 @@ export function aiScanCreditsByRepoMonth(ledger: CreditLedger): Array<{ repo: st
 		totals.set(key, entry);
 	}
 	return [...totals.values()].sort((a, b) => a.month.localeCompare(b.month) || a.repo.localeCompare(b.repo));
-}
-
-/** A CSV cell. A value a spreadsheet would run as a formula is prefixed so it stays text. */
-function csvCell(value: string | number | undefined): string {
-	if (value === undefined) { return ''; }
-	let s = String(value);
-	if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) { s = `'${s}`; }
-	return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 export const CREDIT_LEDGER_CSV_HEADER = [
