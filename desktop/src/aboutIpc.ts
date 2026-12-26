@@ -21,13 +21,18 @@ function fromAboutWindow(event: IpcMainInvokeEvent, getWindow: AboutWindowProvid
  */
 export function registerAboutIpc(getWindow: AboutWindowProvider): void {
     ipcMain.handle('about:load', (event) => {
-        return fromAboutWindow(event, getWindow) ? getAboutSnapshot() : undefined;
+        if (!fromAboutWindow(event, getWindow)) { return undefined; }
+        // The page asks once its script runs, so the window is already up before the check
+        // starts and the snapshot returned here already says "Checking…".
+        void checkForUpdates();
+        return getAboutSnapshot();
     });
     ipcMain.handle('about:check', async (event) => {
         if (!fromAboutWindow(event, getWindow)) { return undefined; }
         // Reuse the updater's manual-check path, including its in-flight and
-        // downloaded-update guards, notifications and error state.
-        await checkForUpdates(true);
+        // downloaded-update guards and error state. Not a manual check: the outcome
+        // is shown in this window, not in a notification.
+        await checkForUpdates();
         return getAboutSnapshot();
     });
     ipcMain.handle('about:install', (event) => {

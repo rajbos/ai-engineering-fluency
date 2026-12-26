@@ -26,6 +26,7 @@ import { applyInsightAction } from '../../../src/insightsEngine';
 import { EMPTY_HOST_STATE, type HostState } from '../hostState';
 import { DEFAULT_TEAM_SERVER_SETTINGS } from '../teamServerSettings';
 import { DEFAULT_DISPLAY_SETTINGS } from '../displaySettings';
+import { buildTrayStatus } from '../trayStatus';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -122,10 +123,11 @@ async function main(): Promise<void> {
     source.getHostState = () => state;
     const dismissedInsight = scenario === 'populated' ? await dismissFirstInsight(source, state) : undefined;
 
+    const statusBarText = buildTrayStatus(await source.getStats(), { compactNumbers: DEFAULT_DISPLAY_SETTINGS.compactNumbers, locale: 'en-US' }).menuLabel;
     fs.mkdirSync(outDir, { recursive: true });
     for (const isDark of [true, false]) {
         for (const panel of PANEL_IDS) {
-            const host = { locale: 'en-US', isDark, ...DEFAULT_DISPLAY_SETTINGS };
+            const host = { locale: 'en-US', isDark, statusBarText, ...DEFAULT_DISPLAY_SETTINGS };
             const theme = isDark ? 'dark' : 'light';
             const html = await buildPanelHtml(panel, host, source, '0.0.0-render-check');
             fs.writeFileSync(path.join(outDir, `${panel}.${theme}.html`), html);
