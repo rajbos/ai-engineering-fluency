@@ -97,8 +97,8 @@ jobs:
 
       - name: Compare main with the published package
         run: |
-          node scripts/check-npm-model-data.js --known "$RUNNER_TEMP/known.json" \
-            --json "$RUNNER_TEMP/result.json" --markdown "$RUNNER_TEMP/report.md"
+          node scripts/check-npm-model-data.js --json --known "$RUNNER_TEMP/known.json" > "$RUNNER_TEMP/result.json"
+          jq -r '.markdown' "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Open, update or close the issue

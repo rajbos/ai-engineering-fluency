@@ -9,6 +9,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  PACKAGE_NAME,
+  latestVersion,
   modelFields,
   compareModels,
   findingLines,
@@ -75,7 +77,7 @@ test('the report mentions the owner and links the publish workflow', () => {
   assert.match(body, /^@me: /);
   assert.match(body, /### New models \(1\)/);
   assert.doesNotMatch(body, /Changed values/);
-  assert.match(body, /github\.com\/me\/r\/actions\/workflows\/cli-publish\.yml/);
+  assert.match(body, /\/me\/r\/actions\/workflows\/cli-publish\.yml\)/);
 });
 
 test('the report says so when nothing is missing', () => {
@@ -103,8 +105,21 @@ test('reads the build commit from npm provenance and rejects anything else', () 
   assert.throws(() => provenanceCommit({ attestations: [] }), /no SLSA provenance/);
 });
 
+test('checks the package that cli/ publishes', () => {
+  assert.equal(PACKAGE_NAME, require('../cli/package.json').name);
+});
+
+test('accepts only a well-formed version and publish time from npm', () => {
+  const packument = (latest, time = '2026-01-02T03:04:05.678Z') => ({ 'dist-tags': { latest }, time: { [latest]: time } });
+  assert.deepEqual(latestVersion(packument('1.2.0')), { version: '1.2.0', publishedAt: '2026-01-02T03:04:05.678Z' });
+  assert.equal(latestVersion(packument('1.2.0-beta.1')).version, '1.2.0-beta.1');
+  assert.throws(() => latestVersion(packument('1.2.0/../x')), /invalid latest version/);
+  assert.throws(() => latestVersion(packument('1.2.0', '@someone')), /invalid publish time/);
+  assert.throws(() => latestVersion({}), /invalid latest version/);
+});
+
 test('parseArgs rejects unknown and incomplete arguments', () => {
-  assert.deepEqual(parseArgs(['--json', 'a', '--known', 'b']), { json: 'a', known: 'b' });
+  assert.deepEqual(parseArgs(['--json', '--known', 'b']), { json: true, known: 'b' });
   assert.throws(() => parseArgs(['--jsn', 'a']));
-  assert.throws(() => parseArgs(['--json']));
+  assert.throws(() => parseArgs(['--known']));
 });

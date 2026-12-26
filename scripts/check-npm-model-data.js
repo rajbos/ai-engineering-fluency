@@ -15,7 +15,7 @@
  *
  * Usage:
  *   node scripts/check-npm-model-data.js                      # Markdown report to stdout
- *   node scripts/check-npm-model-data.js --json out.json --markdown out.md
+ *   node scripts/check-npm-model-data.js --json               # result and report as JSON to stdout
  *   node scripts/check-npm-model-data.js --known issues.json
  *       issues.json is a JSON array of earlier issue bodies; findings one of them already
  *       lists for the same published version are not counted as new.
@@ -26,7 +26,9 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const REGISTRY = 'https://registry.npmjs.org';
+const PACKAGE_NAME = '@rajbos/ai-engineering-fluency';
+const PACKUMENT_URL = 'https://registry.npmjs.org/@rajbos%2fai-engineering-fluency';
+const ATTESTATIONS_URL = 'https://registry.npmjs.org/-/npm/v1/attestations/@rajbos%2fai-engineering-fluency@';
 const SLSA_PREDICATE = 'https://slsa.dev/provenance/v1';
 const PRICING_FILE = 'src/modelPricing.json';
 const ESTIMATORS_FILE = 'src/tokenEstimators.json';
@@ -144,12 +146,19 @@ async function fetchJson(url) {
   }
 }
 
-async function latestRelease(name) {
-  const encoded = name.replace('/', '%2f');
-  const packument = await fetchJson(`${REGISTRY}/${encoded}`);
-  const version = packument['dist-tags'].latest;
-  const commit = provenanceCommit(await fetchJson(`${REGISTRY}/-/npm/v1/attestations/${encoded}@${version}`));
-  return { name, version, commit, publishedAt: packument.time[version] };
+/** Latest version and its publish time; rejects anything unexpected, as both end up in an issue. */
+function latestVersion(packument) {
+  const version = packument['dist-tags']?.latest;
+  const publishedAt = packument.time?.[version];
+  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? '')) throw new Error('npm returned an invalid latest version');
+  if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(publishedAt ?? '')) throw new Error('npm returned an invalid publish time');
+  return { version, publishedAt };
+}
+
+async function latestRelease() {
+  const latest = latestVersion(await fetchJson(PACKUMENT_URL));
+  const commit = provenanceCommit(await fetchJson(ATTESTATIONS_URL + latest.version));
+  return { name: PACKAGE_NAME, commit, ...latest };
 }
 
 function readAtCommit(commit, file) {
@@ -161,18 +170,18 @@ function readCurrent(file) {
 }
 
 function parseArgs(argv) {
-  const args = {};
-  for (let i = 0; i < argv.length; i += 2) {
-    const name = argv[i].replace(/^--/, '');
-    if (!['json', 'markdown', 'known'].includes(name) || argv[i + 1] === undefined) throw new Error(`Unknown or incomplete argument: ${argv[i]}`);
-    args[name] = argv[i + 1];
+  const args = { json: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--json') args.json = true;
+    else if (argv[i] === '--known' && argv[i + 1] !== undefined) args.known = argv[++i];
+    else throw new Error(`Unknown or incomplete argument: ${argv[i]}`);
   }
   return args;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const release = await latestRelease(readCurrent('cli/package.json').name);
+  const release = await latestRelease();
   const published = modelFields(readAtCommit(release.commit, PRICING_FILE), readAtCommit(release.commit, ESTIMATORS_FILE));
   const lines = findingLines(compareModels(published, modelFields(readCurrent(PRICING_FILE), readCurrent(ESTIMATORS_FILE))));
   const all = [...lines.added, ...lines.changed];
@@ -185,10 +194,8 @@ async function main() {
     repo: process.env.GITHUB_REPOSITORY,
   });
 
-  const result = { version: release.version, total: all.length, newFindings: fresh };
-  if (args.json) fs.writeFileSync(args.json, `${JSON.stringify(result, null, 2)}\n`);
-  if (args.markdown) fs.writeFileSync(args.markdown, markdown);
-  if (!args.json && !args.markdown) process.stdout.write(markdown);
+  const result = { version: release.version, total: all.length, newFindings: fresh, markdown };
+  process.stdout.write(args.json ? `${JSON.stringify(result, null, 2)}\n` : markdown);
   console.error(`${release.name}@${release.version}: ${all.length} model update(s) not on npm, ${fresh.length} not reported yet.`);
 }
 
@@ -199,4 +206,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { numericFields, modelFields, compareModels, findingLines, newLines, buildMarkdown, provenanceCommit, parseArgs };
+module.exports = { PACKAGE_NAME, latestVersion, numericFields, modelFields, compareModels, findingLines, newLines, buildMarkdown, provenanceCommit, parseArgs };
