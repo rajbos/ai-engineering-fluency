@@ -36,6 +36,7 @@ test('a session has one ID in every form its tool stores it in', () => {
 	const forms: Record<string, string[]> = {
 		copilot: [`.copilot/session-state/${UUID}/events.jsonl`, `.copilot/session-store.db#${UUID}`, `.copilot/session-state/${UUID}.jsonl`, `.copilot/session-state/${UUID.toUpperCase()}.json`],
 		codex: [`.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-${UUID}.jsonl`, `.codex/archived_sessions/rollout-2026-12-01T10-00-00-${UUID}.jsonl`, `.codex/state_5.sqlite#${UUID}`],
+		vscode: [`.config/Code/User/workspaceStorage/abc/chatSessions/${UUID}.json`, `.config/Code/User/workspaceStorage/abc/chatSessions/${UUID}.jsonl`],
 		opencode: ['.local/share/opencode/storage/session/global/ses_4aBc9.json', '.local/share/opencode/opencode.db#ses_4aBc9'],
 	};
 	const ids = Object.entries(forms).map(([tool, files]) => {
@@ -43,7 +44,7 @@ test('a session has one ID in every form its tool stores it in', () => {
 		assert.equal(found.size, 1, tool);
 		return [...found][0];
 	});
-	assert.equal(new Set(ids).size, 3, 'and tools never share one');
+	assert.equal(new Set(ids).size, 4, 'and tools never share one');
 	assert.notEqual(syncSessionId('/h/opencode/opencode.db#ses_4aBc9', '/h'), syncSessionId('/h/opencode/opencode.db#ses_4aBc8', '/h'));
 });
 

@@ -95,7 +95,8 @@ function sessionIdentity(sessionFile: string, homeDir: string): string {
 	const home = `${homeDir.replace(/\\/g, '/').replace(/\/+$/, '')}/`;
 	const relative = home.length > 1 && slashed.toLowerCase().startsWith(home.toLowerCase()) ? slashed.slice(home.length) : slashed;
 	const uuid = UUID.exec(relative);
-	return uuid ? relative.slice(uuid.index).toLowerCase() : relative;
+	// VS Code rewrote its chat sessions from <uuid>.json to <uuid>.jsonl, so the extension is left out.
+	return uuid ? relative.slice(uuid.index).toLowerCase().replace(/^([^/]+)\.jsonl?$/, '$1') : relative;
 }
 
 /** A folder name for an environment: readable, safe in a URL path, and distinct per name. */

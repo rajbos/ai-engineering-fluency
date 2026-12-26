@@ -18,7 +18,7 @@ import { effectiveTokens, runWithConcurrency, type SessionData } from '../analys
 import { loadCache } from '../cliCache';
 import { dailyRollupsFromCliData } from '../copilotProjectSessions';
 import { getCacheDir } from '../dataDir';
-import { discoverSessionFiles, getSessionRepositoryForRollups, processSessionFile } from '../helpers';
+import { discoverSessionFiles, processSessionFileAndRepository } from '../helpers';
 import { releaseRefreshLock, tryAcquireRefreshLock } from './segment';
 import { modelPricing } from '../sessionProcessing';
 import {
@@ -99,13 +99,11 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 }
 
 /** The rows of these session files. `parse` is only replaced in tests. */
-export async function collectUsageRows(files: string[], parse: (file: string) => Promise<SessionData | null> = processSessionFile): Promise<UsageSyncRow[]> {
+export async function collectUsageRows(files: string[], parse: typeof processSessionFileAndRepository = processSessionFileAndRepository): Promise<UsageSyncRow[]> {
 	const walkCache = createSessionAttributesCache();
 	const perFile = await runWithConcurrency(files, async file => {
-		const data = await parse(file);
-		if (!data || !hasUsage(data)) { return []; }
-		const repository = await getSessionRepositoryForRollups(file, walkCache).catch(() => undefined);
-		return sessionUsageRows(data, repository);
+		const session = await parse(file, walkCache);
+		return session && hasUsage(session.data) ? sessionUsageRows(session.data, session.repository) : [];
 	});
 	return dedupeUsageRows(perFile.flatMap(rows => rows ?? []));
 }

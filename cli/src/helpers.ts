@@ -648,6 +648,17 @@ export async function getSessionRepositoryForRollups(filePath: string, walkCache
 	return repositoryOrRecorded(resolved, getEcosystems(), filePath);
 }
 
+/**
+ * A session's parse and its repository from one read, as {@link getSessionRepositoryForRollups}
+ * after {@link processSessionFile} parses twice when the session cache is off. A failed repository
+ * lookup leaves it out.
+ */
+export async function processSessionFileAndRepository(filePath: string, walkCache: SessionAttributesCache): Promise<{ data: SessionData; repository?: string } | null> {
+	const data = await processSessionFileWithRepository(filePath, false, walkCache);
+	if (!data) { return null; }
+	return { data, repository: await repositoryOrRecorded(data.repository, getEcosystems(), filePath).catch(() => undefined) };
+}
+
 /** What {@link importExtensionSessionCache} did. */
 export interface ExtensionCacheImportResult {
 	/** Per snapshot looked at: used (with its entry count and cache version) or why it was skipped. */

@@ -142,7 +142,7 @@ test('a session that was billed without any tokens is collected, an empty one is
 		file, copilotNanoAiu, tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, editorSource: 'Copilot CLI',
 		modelUsage: {}, lastModified: new Date(0), dailyFractions: { '2026-12-01': 1 },
 	});
-	const rows = await collectUsageRows([path.join(root, 'billed.jsonl'), path.join(root, 'empty.jsonl')], async file => session(file, file.includes('billed') ? 5e11 : 0));
+	const rows = await collectUsageRows([path.join(root, 'billed.jsonl'), path.join(root, 'empty.jsonl')], async file => ({ data: session(file, file.includes('billed') ? 5e11 : 0) }));
 	assert.deepEqual(rows.map(row => [row.day, row.tokens, row.interactions, row.costUsd]), [['2026-12-01', 0, 0, 5]]);
 });
 
