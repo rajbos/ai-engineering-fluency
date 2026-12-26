@@ -67,6 +67,13 @@ function dayCostUsd(rollup: DailyRollupEntry, editor: string): number {
 	return Math.round(cost * 1_000_000) / 1_000_000;
 }
 
+/** Whether the session has usage to upload. Copilot can also bill one that has no tokens at all. */
+function hasUsage(data: SessionData): boolean {
+	return data.copilotNanoAiu > 0
+		|| Object.values(data.dailyRollups ?? {}).some(day => (day.copilotExactCostDollars ?? 0) > 0)
+		|| sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file });
+}
+
 /** One row per day the session was used. */
 export function sessionUsageRows(data: SessionData, repository: string | undefined, homeDir: string = os.homedir()): UsageSyncRow[] {
 	const exactCost = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
@@ -90,11 +97,12 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 		.filter(row => row.tokens > 0 || row.interactions > 0 || row.costUsd > 0);
 }
 
-async function collectUsageRows(): Promise<UsageSyncRow[]> {
+/** The rows of these session files. `parse` is only replaced in tests. */
+export async function collectUsageRows(files: string[], parse: (file: string) => Promise<SessionData | null> = processSessionFile): Promise<UsageSyncRow[]> {
 	const walkCache = createSessionAttributesCache();
-	const perFile = await runWithConcurrency(await discoverSessionFiles(), async file => {
-		const data = await processSessionFile(file);
-		if (!data || !sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file })) { return []; }
+	const perFile = await runWithConcurrency(files, async file => {
+		const data = await parse(file);
+		if (!data || !hasUsage(data)) { return []; }
 		const repository = await getSessionRepositoryForRollups(file, walkCache).catch(() => undefined);
 		return sessionUsageRows(data, repository);
 	});
@@ -123,7 +131,7 @@ async function runSync(repository: string, environment: UsageSyncEnvironment, op
 		// Saved before the work, so a failing sync is not retried on every statusline refresh.
 		writeSyncState(state);
 		if (useCache) { loadCache(); }
-		return await uploadUsage({ repository, environment, rows: await collectUsageRows(), state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
+		return await uploadUsage({ repository, environment, rows: await collectUsageRows(await discoverSessionFiles()), state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
 	} finally {
 		releaseRefreshLock(lockPath);
 	}

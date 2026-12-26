@@ -74,11 +74,23 @@ export function syncSessionId(sessionFile: string, homeDir: string): string {
 	return sha256Hex(sessionIdentity(sessionFile, homeDir)).slice(0, 24);
 }
 
+/** Tools that keep one session as a file or as a database row, with the patterns of both. */
+const TWO_FORM_SESSIONS: ReadonlyArray<[tool: string, pattern: RegExp]> = [
+	// Older Copilot CLI versions wrote one flat file; the current forms are handled in sessionIdentity().
+	['copilot-cli', new RegExp(`/session-state/(${UUID.source})\\.jsonl?$`, 'i')],
+	['codex', new RegExp(`(?:/rollout-[^/]*-|/state_\\d+\\.sqlite#)(${UUID.source})(?:\\.jsonl)?$`, 'i')],
+	['opencode', /(?:\/storage\/session\/(?:[^/]+\/)*|\/opencode\.db#)(ses_[a-z0-9]+)(?:\.json)?$/i],
+];
+
 function sessionIdentity(sessionFile: string, homeDir: string): string {
 	// One Copilot CLI session can be read from its events.jsonl or from session-store.db.
 	const copilotCli = extractCopilotCliSessionId(sessionFile);
 	if (copilotCli) { return `copilot-cli:${copilotCli.toLowerCase()}`; }
 	const slashed = sessionFile.replace(/\\/g, '/');
+	for (const [tool, pattern] of TWO_FORM_SESSIONS) {
+		const id = pattern.exec(slashed)?.[1];
+		if (id) { return `${tool}:${tool === 'opencode' ? id : id.toLowerCase()}`; }
+	}
 	const home = `${homeDir.replace(/\\/g, '/').replace(/\/+$/, '')}/`;
 	const relative = home.length > 1 && slashed.toLowerCase().startsWith(home.toLowerCase()) ? slashed.slice(home.length) : slashed;
 	const uuid = UUID.exec(relative);
@@ -105,7 +117,7 @@ export function dedupeUsageRows(rows: Iterable<UsageSyncRow>): UsageSyncRow[] {
 	for (const row of rows) {
 		const key = `${row.session}\0${row.day}`;
 		const kept = byKey.get(key);
-		if (!kept || row.tokens > kept.tokens || (row.tokens === kept.tokens && row.interactions > kept.interactions)) { byKey.set(key, row); }
+		if (!kept || (row.tokens - kept.tokens || row.interactions - kept.interactions || row.costUsd - kept.costUsd) > 0) { byKey.set(key, row); }
 	}
 	return [...byKey.values()].sort((a, b) => a.day.localeCompare(b.day) || a.session.localeCompare(b.session));
 }

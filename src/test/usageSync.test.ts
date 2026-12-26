@@ -31,11 +31,19 @@ test('a sub-agent log has another ID than its parent session', () => {
 	assert.notEqual(syncSessionId(`${base}.jsonl`, '/home/a'), syncSessionId(`${base}/subagents/agent-1.jsonl`, '/home/a'));
 });
 
-test('a Copilot CLI session has one ID from its events file and its database', () => {
-	assert.equal(
-		syncSessionId(`/home/a/.copilot/session-state/${UUID}/events.jsonl`, '/home/a'),
-		syncSessionId(`/root/.copilot/session-store.db#${UUID}`, '/root'),
-	);
+test('a session has one ID in every form its tool stores it in', () => {
+	const forms: Record<string, string[]> = {
+		copilot: [`.copilot/session-state/${UUID}/events.jsonl`, `.copilot/session-store.db#${UUID}`, `.copilot/session-state/${UUID}.jsonl`, `.copilot/session-state/${UUID.toUpperCase()}.json`],
+		codex: [`.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-${UUID}.jsonl`, `.codex/archived_sessions/rollout-2026-12-01T10-00-00-${UUID}.jsonl`, `.codex/state_5.sqlite#${UUID}`],
+		opencode: ['.local/share/opencode/storage/session/global/ses_4aBc9.json', '.local/share/opencode/opencode.db#ses_4aBc9'],
+	};
+	const ids = Object.entries(forms).map(([tool, files]) => {
+		const found = new Set(files.flatMap(file => [syncSessionId(`/home/a/${file}`, '/home/a'), syncSessionId(`C:\\Users\\b\\${file.replace(/\//g, '\\')}`, 'C:\\Users\\b')]));
+		assert.equal(found.size, 1, tool);
+		return [...found][0];
+	});
+	assert.equal(new Set(ids).size, 3, 'and tools never share one');
+	assert.notEqual(syncSessionId('/h/opencode/opencode.db#ses_4aBc9', '/h'), syncSessionId('/h/opencode/opencode.db#ses_4aBc8', '/h'));
 });
 
 test('a session file without a UUID is identified by its path below the home folder', () => {
@@ -57,6 +65,8 @@ test('duplicate rows keep the highest count, whatever their order', () => {
 	const high = row('a', '2026-12-01', 20);
 	assert.deepEqual(dedupeUsageRows([low, high]), [high]);
 	assert.deepEqual(dedupeUsageRows([high, low]), [high]);
+	const billed = row('a', '2026-12-01', 10, { costUsd: 3 });
+	assert.deepEqual([dedupeUsageRows([low, billed]), dedupeUsageRows([billed, low])], [[billed], [billed]]);
 	assert.equal(dedupeUsageRows([low, row('a', '2026-12-02', 5), row('b', '2026-12-01', 5)]).length, 3);
 });
 

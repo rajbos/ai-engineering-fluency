@@ -105,6 +105,8 @@ export interface SyncState {
 	lastRunAt?: string;
 	/** Hash per month of the local rows that were last uploaded. */
 	uploaded: Record<string, string>;
+	/** Per month, the sessions its file still holds although this machine no longer had them. */
+	kept?: Record<string, string[]>;
 }
 
 export function syncStatePath(): string { return path.join(getCacheDir(), 'usage-sync.json'); }
@@ -148,8 +150,12 @@ export type SyncUploadResult = { status: 'unchanged' } | { status: 'no-credentia
 
 const NO_ROWS_HASH = sha256Hex('[]');
 
-/** Months whose local rows differ from the last upload, newest first so an interrupted run has the latest. */
-function changedMonths(rows: readonly UsageSyncRow[], uploaded: Record<string, string>): Array<[month: string, hash: string]> {
+/**
+ * Months whose file may need an update, newest first so an interrupted run has the latest: the
+ * local rows differ from the last upload, or a session that was only kept in the file is back on
+ * this machine (possibly with its usage dated in another month, which the rows alone don't show).
+ */
+function changedMonths(rows: readonly UsageSyncRow[], localSessions: ReadonlySet<string>, { uploaded, kept }: SyncState): Array<[month: string, hash: string]> {
 	const byMonth = new Map<string, UsageSyncRow[]>(Object.keys(uploaded).map(month => [month, []]));
 	for (const row of rows) {
 		const month = monthOf(row.day);
@@ -158,14 +164,15 @@ function changedMonths(rows: readonly UsageSyncRow[], uploaded: Record<string, s
 	}
 	return [...byMonth]
 		.map(([month, monthRows]): [string, string] => [month, monthRows.length > 0 ? sha256Hex(JSON.stringify(monthRows)) : NO_ROWS_HASH])
-		.filter(([month, hash]) => uploaded[month] !== hash)
+		.filter(([month, hash]) => uploaded[month] !== hash || !kept?.[month] || kept[month].some(session => localSessions.has(session)))
 		.sort(([a], [b]) => b.localeCompare(a));
 }
 
 /** Upload the months that changed. The repository is checked to be private before the first write. */
 export async function uploadUsage(options: SyncUploadOptions): Promise<SyncUploadResult> {
 	const { repository, environment, rows } = options;
-	const pending = changedMonths(rows, options.state.uploaded);
+	const localSessions = new Set(rows.map(row => row.session));
+	const pending = changedMonths(rows, localSessions, options.state);
 	if (pending.length === 0) { return { status: 'unchanged' }; }
 	const token = options.getToken();
 	if (!token) { return { status: 'no-credential' }; }
@@ -175,15 +182,17 @@ export async function uploadUsage(options: SyncUploadOptions): Promise<SyncUploa
 	const months: string[] = [];
 	let state = options.state;
 	for (const [month, hash] of pending) {
+		let keptSessions: string[] = [];
 		const written = await updateRepositoryFile(deps, repository, usageSyncPath(environment.id, month), `usage: ${environment.id} ${month}`, storedText => {
 			const stored = storedText === undefined ? undefined : parseUsageSyncFile(storedText);
 			const merged = mergeUsageRows(stored?.rows ?? [], rows, month);
+			keptSessions = [...new Set(merged.map(row => row.session).filter(session => !localSessions.has(session)))];
 			if (JSON.stringify(merged) === JSON.stringify(stored?.rows ?? [])) { return undefined; }
 			return serializeUsageSyncFile({ version: USAGE_SYNC_VERSION, environment, month, updatedAt: (options.now?.() ?? new Date()).toISOString(), rows: merged });
 		});
 		if (written) { months.push(month); }
 		// Saved per month, so a run that is cut short continues where it stopped.
-		state = { ...state, uploaded: { ...state.uploaded, [month]: hash } };
+		state = { ...state, uploaded: { ...state.uploaded, [month]: hash }, kept: { ...state.kept, [month]: keptSessions } };
 		options.saveState(state);
 	}
 	return months.length > 0 ? { status: 'synced', months } : { status: 'unchanged' };

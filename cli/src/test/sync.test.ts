@@ -21,7 +21,7 @@ import {
 	type SyncState,
 } from '../usageSyncRun';
 import type { SessionData } from '../analysis';
-import { sessionUsageRows } from '../commands/sync';
+import { collectUsageRows, sessionUsageRows } from '../commands/sync';
 import { parseUsageSyncFile, type UsageSyncRow } from '../../../src/usageSync';
 
 const CLI_ROOT = path.resolve(__dirname, '..', '..');
@@ -134,6 +134,15 @@ test('a day with only a billed charge is kept, so the cost adds up to the sessio
 	assert.deepEqual(rows.map(row => [row.day, row.tokens, row.costUsd]), [['2026-12-01', 100, 3], ['2026-12-02', 0, 2]]);
 });
 
+test('a session that was billed without any tokens is collected, an empty one is not', async () => {
+	const session = (file: string, copilotNanoAiu: number): SessionData => ({
+		file, copilotNanoAiu, tokens: 0, actualTokens: 0, thinkingTokens: 0, interactions: 0, editorSource: 'Copilot CLI',
+		modelUsage: {}, lastModified: new Date(0), dailyFractions: { '2026-12-01': 1 },
+	});
+	const rows = await collectUsageRows([path.join(root, 'billed.jsonl'), path.join(root, 'empty.jsonl')], async file => session(file, file.includes('billed') ? 5e11 : 0));
+	assert.deepEqual(rows.map(row => [row.day, row.tokens, row.interactions, row.costUsd]), [['2026-12-01', 0, 0, 5]]);
+});
+
 /** An in-memory repository that answers like the contents API. */
 function fakeGithub(options: { visibility?: string; failPutFor?: string } = {}) {
 	const files = new Map<string, { text: string; sha: string }>();
@@ -211,6 +220,24 @@ test('sessions that are gone locally stay in the repository', async () => {
 	assert.deepEqual(file.rows.map(row => row.session), ['a', 'b']);
 	await sync.run([]);
 	assert.equal(parseUsageSyncFile(github.files.get('usage/v1/e/2026-12.json')?.text ?? '').rows.length, 2);
+});
+
+test('a session that disappears and comes back in another month leaves its old month', async () => {
+	const github = fakeGithub();
+	const sync = uploader(github);
+	const other = usageRow('b', '2026-11-05', 1);
+	const sessions = (month: string): string[] => parseUsageSyncFile(github.files.get(`usage/v1/e/${month}.json`)?.text ?? '').rows.map(row => row.session);
+	await sync.run([other, usageRow('a', '2026-11-30', 5)]);
+	await sync.run([other]);
+	assert.deepEqual(sessions('2026-11'), ['b', 'a'], 'kept while it is gone');
+	const returned = [other, usageRow('a', '2026-12-01', 5)];
+	await sync.run(returned);
+	assert.deepEqual([sessions('2026-11'), sessions('2026-12')], [['b'], ['a']]);
+
+	github.log.length = 0;
+	assert.deepEqual(await sync.run(returned), { status: 'unchanged' });
+	await sync.run([...returned, usageRow('c', '2026-12-02', 1)]);
+	assert.equal(github.log.some(line => line.includes('2026-11')), false, 'a new session does not re-read other months');
 });
 
 test('nothing is written to a repository that is not private, or without a credential', async () => {
