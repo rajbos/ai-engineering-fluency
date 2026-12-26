@@ -94,7 +94,7 @@ test('the real git gives its credential helper\'s answer', () => {
 test('state is kept per repository and environment, and throttles for 15 minutes', () => {
 	const file = path.join(root, 'state', 'usage-sync.json');
 	const now = Date.parse('2026-12-26T12:00:00Z');
-	const state: SyncState = { repository: 'o/r', environmentId: 'e', lastRunAt: new Date(now).toISOString(), uploaded: { '2026-12': 'h' } };
+	const state: SyncState = { repository: 'o/r', environmentId: 'e', lastRunAt: new Date(now).toISOString(), uploaded: { '2026-12': 'h' }, kept: { '2026-12': ['a'] } };
 	assert.equal(isSyncThrottled(readSyncState('o/r', 'e', file), now), false);
 	writeSyncState(state, file);
 	assert.deepEqual(readSyncState('o/r', 'e', file), state);
@@ -103,6 +103,8 @@ test('state is kept per repository and environment, and throttles for 15 minutes
 	assert.equal(isSyncThrottled(state, now + SYNC_INTERVAL_MS - 1), true);
 	assert.equal(isSyncThrottled(state, now + SYNC_INTERVAL_MS), false);
 	assert.equal(isSyncThrottled(state, now - 1), false, 'a clock that was set back does not block syncing');
+	fs.writeFileSync(file, JSON.stringify({ ...state, uploaded: { '2026-12': 'h', '../../../user/repos?x=': 'h', '2026-13': 'h', '2026-11': 1 }, kept: { '2026-12': ['a'], '../x': [], '2026-11': 'a' } }));
+	assert.deepEqual(readSyncState('o/r', 'e', file), state, 'only real months can reach a request URL');
 	fs.writeFileSync(file, '{');
 	assert.deepEqual(readSyncState('o/r', 'e', file).uploaded, {});
 });

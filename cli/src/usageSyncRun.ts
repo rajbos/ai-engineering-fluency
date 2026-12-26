@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import {
+	isUsageMonth,
 	mergeUsageRows,
 	monthOf,
 	parseUsageSyncFile,
@@ -112,12 +113,26 @@ export interface SyncState {
 
 export function syncStatePath(): string { return path.join(getCacheDir(), 'usage-sync.json'); }
 
+/** The entries of a stored per-month record that are usable. Months become part of a request URL, so nothing else gets through. */
+function monthEntries<T>(record: unknown, isValue: (value: unknown) => value is T): Record<string, T> {
+	if (typeof record !== 'object' || record === null) { return {}; }
+	return Object.fromEntries(Object.entries(record).filter((entry): entry is [string, T] => isUsageMonth(entry[0]) && isValue(entry[1])));
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isString);
+
 /** The state for this destination; a different repository or environment starts empty. */
 export function readSyncState(repository: string, environmentId: string, filePath: string = syncStatePath()): SyncState {
 	try {
 		const state = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<SyncState> | null;
-		if (state?.repository === repository && state.environmentId === environmentId && typeof state.uploaded === 'object' && state.uploaded !== null) {
-			return state as SyncState;
+		if (state?.repository === repository && state.environmentId === environmentId) {
+			return {
+				repository, environmentId,
+				...(isString(state.lastRunAt) ? { lastRunAt: state.lastRunAt } : {}),
+				uploaded: monthEntries(state.uploaded, isString),
+				kept: monthEntries(state.kept, isStringList),
+			};
 		}
 	} catch { /* none yet, or unreadable: everything is compared with the repository again */ }
 	return { repository, environmentId, uploaded: {} };
@@ -174,9 +189,9 @@ function changedMonths(rows: readonly UsageSyncRow[], localSessions: ReadonlySet
  * session that is now dated in another one, and no local row points at it. So every month that
  * has a file is looked at once.
  */
-async function withStoredMonths(deps: UsageSyncGithubDeps, repository: string, state: SyncState): Promise<SyncState> {
+async function withStoredMonths(deps: UsageSyncGithubDeps, repository: string, environmentId: string, state: SyncState): Promise<SyncState> {
 	if (Object.keys(state.uploaded).length > 0) { return state; }
-	const folder = path.posix.dirname(usageSyncPath(state.environmentId, '0000-00'));
+	const folder = path.posix.dirname(usageSyncPath(environmentId, '0000-00'));
 	const months = usageSyncMonths(await listRepositoryFiles(deps, repository, folder));
 	return { ...state, uploaded: Object.fromEntries(months.map(month => [month, ''])) };
 }
@@ -192,7 +207,7 @@ export async function uploadUsage(options: SyncUploadOptions): Promise<SyncUploa
 	await assertPrivateRepository(deps, repository);
 
 	const months: string[] = [];
-	let state = await withStoredMonths(deps, repository, options.state);
+	let state = await withStoredMonths(deps, repository, environment.id, options.state);
 	for (const [month, hash] of changedMonths(rows, localSessions, state)) {
 		let keptSessions: string[] = [];
 		const written = await updateRepositoryFile(deps, repository, usageSyncPath(environment.id, month), `usage: ${environment.id} ${month}`, storedText => {

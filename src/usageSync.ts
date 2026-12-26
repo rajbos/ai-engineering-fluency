@@ -109,9 +109,14 @@ export function usageSyncPath(environmentId: string, month: string): string {
 	return `usage/v${USAGE_SYNC_VERSION}/${environmentId}/${month}.json`;
 }
 
+/** Whether a value is a `yyyy-mm` month, and so safe in a file path. */
+export function isUsageMonth(value: string): boolean {
+	return MONTH.test(value);
+}
+
 /** The months that have a file, from the file names in an environment's folder. */
 export function usageSyncMonths(fileNames: readonly string[]): string[] {
-	return fileNames.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length)).filter(month => MONTH.test(month));
+	return fileNames.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length)).filter(isUsageMonth);
 }
 
 export function monthOf(day: string): string {
