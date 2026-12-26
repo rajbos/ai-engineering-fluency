@@ -48,6 +48,8 @@ import type { AnalysisPriority } from '../analysis/analysisWorkerPool';
 import { busy } from '../busy';
 import type { CacheManager } from '../cacheManager';
 import { cloudAgentCreditsForMonth, utcMonthKey, withCloudAgentCost } from '../cloudAgentCredits';
+import { copilotQuotaUsedUsd, withUntrackedCopilotCost } from '../../../src/copilotQuotaCost';
+import type { GitHubAccountService } from './githubAccountService';
 import { isFullCacheHit } from '../detailsOnlyCache';
 import { efficiencySampleCutoffMs, type EfficiencySessionSource, type SessionFilePreload } from '../refreshPolicy';
 import type { GitHubActivityService } from './githubActivityService';
@@ -65,6 +67,8 @@ export interface PeriodStatsServiceHost {
 	readonly modelPricing: { [key: string]: ModelPricing };
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
 	readonly githubActivity: Pick<GitHubActivityService, '_cloudAgentCreditsByMonth' | 'ensureCloudAgentCreditsLoaded'>;
+	/** The signed-in account's latest Copilot quota reading. */
+	readonly github: Pick<GitHubAccountService, 'copilotQuotaReading'>;
 	getEditorTypeFromPath(filePath: string): string;
 	/** Stat a session file, handling virtual paths for both OpenCode and Crush. */
 	statSessionFile(sessionFile: string): Promise<import('fs').Stats>;
@@ -261,6 +265,12 @@ export class PeriodStatsService {
 		};
 	}
 
+	/** The month with the Copilot usage GitHub's quota counts beyond what is tracked here. Safe to repeat when the quota changes. */
+	withUntrackedCopilotCost(month: PeriodStats, now = new Date()): PeriodStats {
+		const reading = this.host.isSampleDataModeActive() ? undefined : this.host.github.copilotQuotaReading;
+		return withUntrackedCopilotCost(month, reading ? copilotQuotaUsedUsd([reading], now) : null);
+	}
+
 	private buildDetailedStatsResult(
 		todayStats: ReturnType<typeof makePeriodAccumulator>,
 		monthStats: ReturnType<typeof makePeriodAccumulator>,
@@ -270,10 +280,10 @@ export class PeriodStatsService {
 	): DetailedStats {
 		return {
 			today: this.buildSinglePeriodStats(todayStats),
-			month: withCloudAgentCost(
+			month: this.withUntrackedCopilotCost(withCloudAgentCost(
 					this.buildSinglePeriodStats(monthStats),
 					cloudAgentCreditsForMonth(this.host.githubActivity._cloudAgentCreditsByMonth, utcMonthKey(now) ?? ''),
-				),
+				), now),
 			lastMonth: this.buildSinglePeriodStats(lastMonthStats),
 			last30Days: this.buildSinglePeriodStats(last30DaysStats),
 			lastUpdated: now

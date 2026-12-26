@@ -46,6 +46,11 @@ export class DetailsPanel {
 
 	constructor(private readonly host: DetailsPanelHost) {}
 
+	/** Shows changed cost figures in an open panel; a panel on the loading screen gets them with its first stats. */
+	refreshDetailsPanelCosts(detailedStats: DetailedStats): void {
+		if (!this._detailsPanelIsLoading) { this.updateDetailsPanelIfOpen(detailedStats, true); }
+	}
+
 	updateDetailsPanelIfOpen(detailedStats: DetailedStats, silent: boolean): void {
 		if (!this.host.panels.details) { return; }
 		// A hidden panel drops messages and reloads its last HTML when shown again, so replace that instead.

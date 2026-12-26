@@ -388,6 +388,14 @@ function buildProvidersCostRows(stats: DetailedStats, projections: Projections, 
 	];
 }
 
+/** The part of this month's Copilot cost no local session shows; the provider card that also says so can be hidden. */
+function buildUntrackedCostRow(stats: DetailedStats): MetricRow[] {
+	const untracked = stats.month.untrackedCopilotCostUsd ?? 0;
+	return untracked > 0
+		? [{ label: localize('details.untrackedCopilotCost'), labelTooltip: localize('details.provider.untrackedHint'), icon: '↳', color: '#7ce38b', today: '—', last30Days: '—', month: formatCost(untracked), lastMonth: '—', projected: '—' }]
+		: [];
+}
+
 function buildMetricsGroups(stats: DetailedStats, projections: Projections): MetricGroup[] {
 	const allProviders = getAllProviders(stats);
 	const tokenRows: MetricRow[] = [
@@ -402,7 +410,8 @@ function buildMetricsGroups(stats: DetailedStats, projections: Projections): Met
 	const selectedProvidersCostRows = buildProvidersCostRows(stats, projections, allProviders);
 	const costRows: MetricRow[] = [
 		...selectedProvidersCostRows,
-		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: 'Based on GitHub Copilot AI Credit rates (1 credit = $0.01) — this is what Copilot will bill you. UBB = Usage Based Billing.', icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
+		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: localize('details.copilotCostTooltip'), icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
+		...buildUntrackedCostRow(stats),
 	];
 	const activityRows: MetricRow[] = [
 		{ label: 'Sessions', icon: '📂', color: '#66aaff', today: formatNumber(stats.today.sessions), last30Days: formatNumber(stats.last30Days.sessions), month: formatNumber(stats.month.sessions), lastMonth: formatNumber(stats.lastMonth.sessions), projected: formatNumber(projections.projectedSessions) },
@@ -470,10 +479,20 @@ function getProviderIcon(provider: string): string {
 	return isCustomProviderGroup(provider) ? '🧩' : '💵';
 }
 
-/** Caption under a provider's monthly cost; GitHub Copilot also says how much of it is cloud agent. */
+/** Caption under a provider's monthly cost; GitHub Copilot also says how much of it is not from local sessions. */
 function providerCardSubText(stats: DetailedStats, provider: string): string {
-	const cloudUsd = provider === 'GitHub Copilot' ? (stats.month.cloudAgentCostUsd ?? 0) : 0;
-	return cloudUsd > 0 ? `Cost this month (incl. ${formatCost(cloudUsd)} cloud agent)` : 'Cost this month';
+	const { cloudAgentCostUsd = 0, untrackedCopilotCostUsd = 0 } = provider === 'GitHub Copilot' ? stats.month : {};
+	const parts = [
+		...(cloudAgentCostUsd > 0 ? [localizeFormat('details.provider.cloudAgentPart', formatCost(cloudAgentCostUsd))] : []),
+		...(untrackedCopilotCostUsd > 0 ? [localizeFormat('details.provider.untrackedPart', formatCost(untrackedCopilotCostUsd))] : []),
+	];
+	return parts.length > 0 ? localizeFormat('details.provider.costThisMonthIncluding', parts.join(', ')) : localize('details.provider.costThisMonth');
+}
+
+/** Card tooltip line explaining the untracked part of the Copilot cost. */
+function untrackedCostHint(stats: DetailedStats, provider: string): string {
+	if (provider !== 'GitHub Copilot' || !stats.month.untrackedCopilotCostUsd) { return ''; }
+	return `\n\n${localize('details.provider.untrackedHint')}`;
 }
 
 /** Builds a single clickable provider card; clicking toggles it in/out of `excludedProviders`. */
@@ -486,6 +505,7 @@ function buildProviderCard(stats: DetailedStats, provider: string): HTMLElement 
 	card.title = isExcluded
 		? `${provider} is hidden — click to show it again and include it in the totals below.`
 		: `Click to hide ${provider} — filters it out of the totals and the Editor/Model usage lists below.`;
+	card.title += untrackedCostHint(stats, provider);
 
 	card.append(
 		el('div', 'provider-card-label', `${getProviderIcon(provider)} ${provider}`),
@@ -513,7 +533,7 @@ function buildProviderTotalCard(stats: DetailedStats, allProviders: string[]): H
 	card.append(
 		el('div', 'provider-card-label', '∑ Total (selected)'),
 		el('div', 'provider-card-value', formatCost(sumBillingGroupCosts(stats.month.billingGroupCosts, included))),
-		el('div', 'provider-card-sub', 'Cost this month')
+		el('div', 'provider-card-sub', localize('details.provider.costThisMonth'))
 	);
 	return card;
 }
