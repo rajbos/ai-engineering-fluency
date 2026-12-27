@@ -20,19 +20,6 @@ rules:
   artipacked:
     disable: true
 
-  # setup-node/setup-java caching in release and publish jobs (a poisoned cache
-  # written by a PR job could be restored into a release build). Belongs with
-  # the publish-workflow review (CI-05); fix by passing
-  # `package-manager-cache: false` / disabling the cache in those jobs.
-  cache-poisoning:
-    ignore:
-      - cli-publish.yml
-      - desktop-publish.yml
-      - jetbrains-publish.yml
-      - release.yml
-      - sharing-server-publish.yml
-      - visualstudio-publish.yml
-
   # `workflow_run` trigger and the GITHUB_PATH write in its privileged job are
   # owned by CI-02 (pull_request_target / workflow_run review).
   dangerous-triggers:

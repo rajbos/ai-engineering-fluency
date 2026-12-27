@@ -56,10 +56,7 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'pnpm'
-          cache-dependency-path: |
-            vscode-extension/pnpm-lock.yaml
-            cli/pnpm-lock.yaml
+          package-manager-cache: false # CI-05: no shared cache in publish runs
 
       - name: Install extension dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts

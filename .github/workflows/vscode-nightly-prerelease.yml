@@ -131,8 +131,7 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+        package-manager-cache: false # CI-05: no shared cache in publish runs
 
     - name: Install dependencies
       if: steps.check_changes.outputs.has_changes == 'true'
@@ -280,8 +279,7 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+        package-manager-cache: false # CI-05: no shared cache in publish runs
 
     # Only for the vsce publish CLI; nothing is built in this job.
     - name: Install dependencies

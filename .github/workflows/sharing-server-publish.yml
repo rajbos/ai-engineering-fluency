@@ -62,8 +62,7 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'pnpm'
-          cache-dependency-path: sharing-server/pnpm-lock.yaml
+          package-manager-cache: false # CI-05: no shared cache in publish runs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

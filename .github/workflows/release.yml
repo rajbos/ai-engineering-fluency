@@ -64,8 +64,7 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+        package-manager-cache: false # CI-05: no shared cache in publish runs
 
     - name: Determine trigger type
       id: trigger_type
@@ -472,8 +471,7 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+        package-manager-cache: false # CI-05: no shared cache in publish runs
 
     - name: Install dependencies
       working-directory: vscode-extension
@@ -612,8 +610,7 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: vscode-extension/pnpm-lock.yaml
+        package-manager-cache: false # CI-05: no shared cache in publish runs
 
     # Only for the ovsx publish CLI; nothing is built in this job.
     - name: Install dependencies
@@ -722,10 +719,7 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: '.nvmrc'
-        cache: 'pnpm'
-        cache-dependency-path: |
-          vscode-extension/pnpm-lock.yaml
-          cli/pnpm-lock.yaml
+        package-manager-cache: false # CI-05: no shared cache in publish runs
 
     # ── Install dependencies ────────────────────────────────────────────────
 
