@@ -82,6 +82,15 @@ export function missingCost(records) {
 		.map(entry => ({ ...entry, reasons: [...entry.reasons].sort((a, b) => b[1] - a[1]) }));
 }
 
+/**
+ * Workflows that look like they call a model but of which no run reported a cost. They have no records, so the
+ * filters are applied here. Their model is unknown: with a model chosen they are left out.
+ */
+export function silentWorkflows(repos, { repo = '', sources = new Set(), model = '' } = {}) {
+	if (model || (sources.size && !sources.has('custom-workflow'))) return [];
+	return repos.filter(r => !repo || r.name === repo).flatMap(r => r.blindSpots.map(b => ({ repo: r.name, workflow: b.workflow, runs: b.runs })));
+}
+
 /** Review effort levels of Copilot code review, cheapest first. */
 export const REVIEW_LEVELS = { lite: 'Lite', balanced: 'Balanced', max: 'Max' };
 
@@ -159,7 +168,8 @@ export function repoLabels(names) {
 
 /**
  * What a Copilot code review costs per repository, highest average first. Everything is about the `known`
- * reviews with a known cost; repositories without one are left out. `usd` is AI cost only.
+ * reviews with a known cost; repositories without one are left out. `usd` is AI cost only. Per level,
+ * `share` is its part of the reviews and `costShare` its part of the cost, null when the cost is zero.
  */
 export function compareRepos(records, data) {
 	const repos = new Map();
@@ -171,9 +181,10 @@ export function compareRepos(records, data) {
 	return [...repos].map(([repo, reviews]) => {
 		const onPr = reviews.filter(r => r.pr !== null);
 		const prs = new Set(onPr.map(prKey)).size;
+		const total = cost(reviews);
 		const levels = [...Object.keys(REVIEW_LEVELS), null].map(level => {
 			const own = reviews.filter(r => (r.review?.level ?? null) === level);
-			return { level, known: own.length, share: own.length / reviews.length, average: own.length ? cost(own) / own.length : null };
+			return { level, known: own.length, share: own.length / reviews.length, costShare: total ? cost(own) / total : null, average: own.length ? cost(own) / own.length : null };
 		}).filter(l => l.known);
 		return { repo, known: reviews.length, usd: cost(reviews), average: cost(reviews) / reviews.length, prs, perPr: prs ? cost(onPr) / prs : null, reviewsPerPr: prs ? onPr.length / prs : null, levels };
 	}).sort((a, b) => b.average - a.average || a.repo.localeCompare(b.repo));
@@ -234,18 +245,21 @@ export function axisCut(values) {
 	return third > 0 && first > 3 * second ? second * 1.5 : null;
 }
 
+/** The period the page opens with. The address leaves it out, so every other period, also `all`, is in there. */
+export const DEFAULT_PERIOD = 'month';
+
 /** Filters from a query string. Anything that is not in `allowed` (an array per filter) is ignored. */
 export function filtersFromQuery(query, allowed) {
 	const params = new URLSearchParams(query);
 	const one = (name, fallback) => (allowed[name].includes(params.get(name)) ? params.get(name) : fallback);
 	const source = (params.get('source') ?? '').split(',').filter(kind => allowed.source.includes(kind));
-	return { period: one('period', 'all'), repo: one('repo', ''), model: one('model', ''), source: [...new Set(source)] };
+	return { period: one('period', DEFAULT_PERIOD), repo: one('repo', ''), model: one('model', ''), source: [...new Set(source)] };
 }
 
 /** `query` with these filters in it: defaults are left out and other parameters are kept. */
 export function queryFromFilters(query, { period, repo, model, source }) {
 	const params = new URLSearchParams(query);
-	const values = { period: period === 'all' ? '' : period, repo, source: [...source].join(','), model };
+	const values = { period: period === DEFAULT_PERIOD ? '' : period, repo, source: [...source].join(','), model };
 	for (const [name, value] of Object.entries(values)) {
 		if (value) params.set(name, value); else params.delete(name);
 	}

@@ -3,6 +3,7 @@
  * the repository at one commit. Says "yes" as soon as a script names Copilot or cannot be found, because a
  * step that is wrongly suspected only leaves a cost unknown.
  */
+import { childCommands, isUnclear } from './launches.mjs';
 import { mayCallModel, withoutComments } from './workflow.mjs';
 
 /** More files than this for one run is not worth the calls. */
@@ -22,17 +23,7 @@ const INLINE_E = /^(?:-[a-z]*[ep]|--eval|--print)$/;
 const VALUE_FLAG = /^(?:-C|-F|-w|--dir|--filter|--prefix|--workspace|--cwd)$/;
 const IMPORT = /(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"](\.{1,2}\/[^'"\n]+)['"]/g;
 const RUBY_IMPORT = /\brequire_relative[\s(]+['"]([^'"\n]+)['"]/g;
-const PYTHON_IMPORT = /^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., \t]+))/gm;
-
-/** Calls that start another program, in JavaScript, Python, Ruby and Perl. Not `regex.exec(...)`. */
-const LAUNCH = new RegExp('(?<!function\\s+|def\\s+)(?<![\\w.$])(?:'
-	+ '(?:(?:child_process|childProcess|cp|exec|execa|shell|os|subprocess)\\.)?'
-	+ '(spawn|spawnSync|spawnAsync|exec|execSync|execAsync|execFile|execFileSync|execFileAsync|fork|execa|execaSync|getExecOutput|Worker|Popen|popen|check_call|check_output|call|system)'
-	+ '|subprocess\\.(?:run|getoutput|getstatusoutput)|os\\.(?:exec|spawn)\\w+|asyncio\\.create_subprocess_\\w+)\\b', 'g');
-const SHELL_TEMPLATE = /(?<![\w$])\$(?:\([^)]*\))?`((?:\\.|[^`\\])*)`/g;
-const BACKTICKS = /`([^`\n]+)`/g;
-/** Words in the arguments of a call that are no argument themselves. */
-const NO_VALUE = /^(?:new|await|true|false|null|undefined|None|True|False|import\.meta\.\w+)$/;
+const PYTHON_IMPORT = /^[ \t]*(?:from[ \t]+(\.*)[ \t]*([\w.]*)[ \t]+import[ \t]*(\([^)]*\)|[^\n;]+)|import[ \t]+([\w., \t]+))/gm;
 
 const FOLDER = /\$\((?:dirname|pwd|cd|git rev-parse)\b[^()]*\)/g;
 
@@ -72,87 +63,6 @@ export function startedBy(code) {
 	return { files: [...files], required: [...required], packageScripts, opaque };
 }
 
-/**
- * The arguments of a call from `start`, just after its opening bracket, as words of a command line. Lists are
- * flattened, `path.join(...)` and `a + b` become one word, and what is not a literal becomes `$X`. Objects and
- * named arguments are options, so they are left out.
- */
-function argumentWords(code, start, close = ')') {
-	const words = [];
-	let glue = false;
-	let i = start;
-	const push = word => {
-		if (glue && words.length) words.push(words.pop() + word); else words.push(word);
-		glue = false;
-	};
-	/** Skips to the end of a value: a comma or closing bracket at this level. */
-	const skipValue = () => {
-		for (let depth = 0; i < code.length; i++) {
-			const c = code[i];
-			if (/['"`]/.test(c)) { literal(); i--; continue; }
-			if (depth === 0 && /[,)\]}]/.test(c)) return;
-			if (/[([{]/.test(c)) depth++;
-			if (/[)\]}]/.test(c)) depth--;
-		}
-	};
-	const literal = () => {
-		const quote = code[i];
-		let text = '';
-		for (i++; i < code.length && code[i] !== quote; i++) {
-			if (code[i] === '\\') { i++; text += code[i] === 'n' ? '\n' : code[i] ?? ''; } else text += code[i];
-		}
-		i++;
-		return quote === '`' ? text.replace(/\$\{[^}]*\}/g, '$X') : text;
-	};
-	for (let depth = 0; i < code.length;) {
-		const c = code[i];
-		if (depth === 0 && c === close) break;
-		if (/['"`]/.test(c)) { push(literal()); continue; }
-		if (c === '{') { i++; for (let braces = 1; i < code.length && braces; i++) { if (/['"`]/.test(code[i])) { literal(); i--; } else if (code[i] === '{') braces++; else if (code[i] === '}') braces--; } continue; }
-		if (c === '+') glue = true;
-		else if (/[([]/.test(c)) depth++;
-		else if (/[)\]]/.test(c)) depth--;
-		const name = /^\.{0,3}[A-Za-z_$][\w$.]*/.exec(code.slice(i, i + 200))?.[0].replace(/^\.+/, '');
-		if (!name || code[i - 1] === ')') { i++; continue; }
-		i += code.slice(i).indexOf(name) + name.length;
-		const next = /^\s*(\(|=(?![=>]))?/.exec(code.slice(i, i + 50));
-		if (next[1] === '=') { skipValue(); continue; }
-		if (next[1] === '(') {
-			if (!/(?:^|\.)(?:join|resolve)$/.test(name)) continue;
-			const inner = argumentWords(code, i + next[0].length);
-			push(inner.words.join('/'));
-			i = inner.end + 1;
-			continue;
-		}
-		if (/^[furbFURB]{1,2}$/.test(name) && /['"]/.test(code[i])) continue;
-		if (/^process\.(?:execPath|argv0)$/.test(name)) push('node');
-		else if (name === 'sys.executable') push('python');
-		else if (!NO_VALUE.test(name)) push('$X');
-	}
-	return { words, end: i };
-}
-
-/**
- * The command lines that a JavaScript, Python, Ruby or Perl file starts. A command that begins with `$X` is
- * one that the file only knows at runtime.
- */
-export function childCommands(code, path) {
-	const commands = [];
-	const loose = /\.(?:rb|pl)$/.test(path);
-	for (const match of code.matchAll(LAUNCH)) {
-		const after = match.index + match[0].length;
-		const open = (loose ? /^(?:\s*\(|[ \t]+(?=['"]))/ : /^\s*\(/).exec(code.slice(after, after + 50));
-		if (!open) continue;
-		const { words } = argumentWords(code, after + open[0].length, open[0].endsWith('(') ? ')' : '\n');
-		if (!words.length) continue;
-		commands.push(`${/^(?:fork|Worker)$/.test(match[1]) ? 'node ' : ''}${words.join(' ')}`);
-		// `sh -c` and the like have a whole command line as one argument.
-		commands.push(...words.slice(1).filter(word => /\s/.test(word)));
-	}
-	for (const [, text] of code.matchAll(loose ? BACKTICKS : SHELL_TEMPLATE)) commands.push(text.replace(/\$\{[^}]*\}|#\{[^}]*\}/g, '$X'));
-	return commands;
-}
-
 /** Joins a relative path to the folder of `from`. */
 function join(from, path) {
 	const parts = from.split('/').slice(0, -1);
@@ -161,6 +71,40 @@ function join(from, path) {
 		else if (part !== '.' && part) parts.push(part);
 	}
 	return parts.join('/');
+}
+
+/**
+ * The files that the imports of a Python file can stand for, and whether one of its own modules is missing. An
+ * absolute import without a file here is a package or the standard library.
+ */
+function pythonImports(code, path, tree) {
+	const files = new Set();
+	let isMissing = false;
+	/** Adds a module and the packages it is in, from one folder; whether the module itself is there. */
+	const addModule = (folder, parts) => {
+		const at = count => [...folder, ...parts.slice(0, count)].join('/');
+		for (let i = 0; i < parts.length; i++) if (tree.has(`${at(i)}/__init__.py`)) files.add(`${at(i)}/__init__.py`);
+		const base = at(parts.length);
+		const found = [`${base}.py`, `${base}/__init__.py`].filter(p => tree.has(p));
+		found.forEach(p => files.add(p));
+		return found.length > 0;
+	};
+	const own = path.split('/').slice(0, -1);
+	for (const [, dots, module, list, plain] of code.matchAll(PYTHON_IMPORT)) {
+		if (plain !== undefined) {
+			for (const name of plain.split(',').map(n => n.trim().split(/\s/)[0]).filter(Boolean)) for (const folder of [own, []]) addModule(folder, name.split('.'));
+			continue;
+		}
+		const parts = module.split('.').filter(Boolean);
+		const names = list.replace(/#.*$/gm, '').replace(/[()]/g, '').split(',').map(n => /^\w+/.exec(n.trim())?.[0]).filter(Boolean);
+		for (const folder of dots ? [own.slice(0, Math.max(0, own.length - dots.length + 1))] : [own, []]) {
+			const hasModule = addModule(folder, parts);
+			// Each name can be a module of its own, or something that the module defines.
+			const hasNames = names.map(name => addModule(folder, [...parts, name]));
+			if (dots && !hasModule && !(hasNames.length && hasNames.every(Boolean))) isMissing = true;
+		}
+	}
+	return { files: [...files], isMissing };
 }
 
 /**
@@ -246,13 +190,9 @@ export function scriptCheck(rest, repo) {
 					add(file);
 				}
 				if (path.endsWith('.py')) {
-					for (const [, from, names] of code.matchAll(PYTHON_IMPORT)) {
-						for (const name of from ? [from] : names.split(',').map(n => n.trim().split(/\s/)[0])) {
-							// Without a file here it is a package or the standard library.
-							const module = name.replace(/^\.+/, '').replaceAll('.', '/');
-							if (module) for (const file of [`${module}.py`, `${module}/__init__.py`]) [join(path, file), file].filter(p => tree.has(p)).forEach(add);
-						}
-					}
+					const { files, isMissing } = pythonImports(code, path, tree);
+					if (isMissing) return true;
+					files.forEach(add);
 				}
 				if (path.endsWith('.rb')) {
 					for (const [, target] of code.matchAll(RUBY_IMPORT)) {
@@ -263,7 +203,7 @@ export function scriptCheck(rest, repo) {
 				}
 				for (const file of code.match(SCRIPT) ?? []) if (file.includes('/')) find(file).forEach(add);
 				for (const command of childCommands(code, path)) {
-					if (/^\s*\$X(?![/\w])/.test(command) || !await follow(startedBy(command))) return true;
+					if (isUnclear(command) || !await follow(startedBy(command))) return true;
 				}
 			} else if (!await follow(startedBy(code))) return true;
 		}

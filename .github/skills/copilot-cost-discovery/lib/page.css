@@ -55,6 +55,7 @@ nav a:focus-visible { outline-offset: -2px; }
 .filters label { flex: 0 1 200px; min-width: 0; } .filters button { flex: none; }
 .filters label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .open-filters { display: none; }
+.period { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 24px; } .period + div > #findings { margin-top: 20px; }
 
 /* Findings */
 .lead { font-size: clamp(18px, 2vw, 21px); font-weight: 500; line-height: 1.4; letter-spacing: -.01em; color: var(--ink-2); }
@@ -74,7 +75,7 @@ nav a:focus-visible { outline-offset: -2px; }
 .repos .sub { font-size: 13px; } .average { color: var(--ink-2); font-size: 14px; } .average b { color: var(--ink); font-size: 25px; line-height: 1.35; letter-spacing: -.02em; }
 .repos dl { margin: 0; font-size: 13px; } .repos dl div { display: flex; justify-content: space-between; gap: 12px; line-height: 1.7; }
 .repos dt { color: var(--ink-2); } .repos dd { margin: 0; font-variant-numeric: tabular-nums; }
-.levels { font-size: 13px; } .levels > div { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 4em 8.5em; gap: 10px; align-items: center; line-height: 1.8; }
+.levels { font-size: 13px; } .levels > div { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 4em 9.5em 6.5em; gap: 10px; align-items: center; line-height: 1.8; }
 .levels span { color: var(--ink-2); } .levels b { text-align: right; font-variant-numeric: tabular-nums; }
 .levels i { display: block; height: 14px; min-width: 2px; border-radius: 0 4px 4px 0; }
 
@@ -162,7 +163,8 @@ li { max-width: 80ch; } .pulls li { max-width: none; }
 	.open-filters { display: block; margin: 6px 0; }
 	.filters { display: none; width: 100%; padding-top: 0; } .bar.open .filters { display: grid; grid-template-columns: 1fr 1fr; }
 	.pulls li { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 0; } .controls .key { margin-left: 0; } .dots { grid-row: 2; grid-column: 1 / -1; margin-left: -4px; }
-	.repos li { grid-template-columns: minmax(0, 1fr); padding-left: 10px; } .levels > div { grid-template-columns: 4.7em minmax(0, 1fr) 3.6em 7.6em; gap: 8px; }
+	.repos li { grid-template-columns: minmax(0, 1fr); padding-left: 10px; } .levels > div { grid-template-columns: 4.7em minmax(0, 1fr) 6em; gap: 0 8px; margin-bottom: 6px; }
+	.levels > div > b + span { grid-column: 2; } .levels > div > span:last-child { text-align: right; }
 	.choice button { padding: 5px 9px; }
 }
 @media print { .bar, .github-corner, .more, .choice, .theme { display: none; } section { margin-top: 40px; } }
