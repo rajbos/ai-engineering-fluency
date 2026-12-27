@@ -253,6 +253,18 @@ test('CLI debug replacement preserves the estimated Auto share including cached 
 	assertAutoDiscount(data.modelUsage);
 });
 
+test('CLI period aggregation adds a sub-agent transcript to its editor without counting a session', async t => {
+	const data = await processSessionFile(mockAutoSession(t, 'jsonl'));
+	assert.ok(data);
+	const period = createEmptyPeriodStats();
+	aggregateIntoPeriod(period, data, 1);
+	const parentTokens = period.editorUsage['VS Code'].tokens;
+	assert.ok(parentTokens > 0);
+	aggregateIntoPeriod(period, { ...data, file: '/p/session/subagents/agent-1.jsonl' }, 1);
+	// deepEqual also pins that the CLI leaves the optional `interactions` field unset.
+	assert.deepEqual(period.editorUsage['VS Code'], { tokens: parentTokens * 2, sessions: 1 });
+});
+
 test('CLI period aggregation scales Auto tokens without changing session counting', async t => {
 	const data = await processSessionFile(mockAutoSession(t, 'jsonl'));
 	assert.ok(data);
