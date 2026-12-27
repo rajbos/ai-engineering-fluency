@@ -1,6 +1,6 @@
 # Wrapped
 
-**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the navigation row of every view
+**Command:** `AI Engineering Fluency: Show Wrapped (Your Year in Review)` (`aiEngineeringFluency.showWrapped`), also the **Wrapped** button in the navigation row of every view in December and January. The command works all year.
 
 A year-in-review of how you built with AI, told as a short story of animated slides over a 3D
 scene. Everything is computed on this machine from the session logs the extension already
@@ -10,7 +10,7 @@ reads, and nothing is uploaded. You share it as an image, video or PDF (see [Sha
 
 | Period | Covers |
 |---|---|
-| Year | The calendar year, January 1 to today. In January it is the year that just ended, in full. |
+| Year | In December, the running calendar year up to today. From January 1 through November 30, the year that ended last, in full: all of 2026 until December 1, 2027. |
 | Last 90 days | 90 calendar dates including today |
 | Last 30 days | 30 calendar dates including today |
 

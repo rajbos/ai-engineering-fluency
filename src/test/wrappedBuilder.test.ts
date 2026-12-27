@@ -2,7 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import modelPricingData from '../modelPricing.json';
-import { buildWrappedData, pickArchetype, wrappedPeriodWindows, TOKENS_PER_NOVEL, type WrappedBuildOptions, type WrappedSessionInput } from '../wrappedBuilder';
+import { buildWrappedData, isWrappedSeason, pickArchetype, wrappedPeriodWindows, TOKENS_PER_NOVEL, type WrappedBuildOptions, type WrappedSessionInput } from '../wrappedBuilder';
 import type { SessionFileCache, SessionUsageAnalysis } from '../types';
 
 const NOW = new Date(2026, 11, 9, 12, 0, 0);
@@ -48,7 +48,7 @@ function input(sessionData: SessionFileCache, editor = 'VS Code', sessionFile?: 
 	return { editor, session: sessionData, sessionFile };
 }
 
-test('wrappedPeriodWindows: the year runs from January 1 to today', () => {
+test('wrappedPeriodWindows: in December the year runs from January 1 to today', () => {
 	const [year, last90, last30] = wrappedPeriodWindows(NOW);
 	assert.deepEqual(year, { id: 'year', year: 2026, startDay: '2026-01-01', endDay: '2026-12-09' });
 	assert.deepEqual(last90, { id: 'last90', startDay: '2026-09-11', endDay: '2026-12-09' });
@@ -58,6 +58,23 @@ test('wrappedPeriodWindows: the year runs from January 1 to today', () => {
 test('wrappedPeriodWindows: in January the year that just ended is reviewed, in full', () => {
 	const [year] = wrappedPeriodWindows(new Date(2027, 0, 5, 9, 0, 0));
 	assert.deepEqual(year, { id: 'year', year: 2026, startDay: '2026-01-01', endDay: '2026-12-31' });
+});
+
+test('wrappedPeriodWindows: the year that ended stays under review until December 1', () => {
+	const ended = { id: 'year', year: 2026, startDay: '2026-01-01', endDay: '2026-12-31' };
+	for (const now of [new Date(2027, 0, 1, 0, 0, 0), new Date(2027, 0, 31, 23, 59, 59), new Date(2027, 1, 1, 0, 0, 0), new Date(2027, 10, 30, 23, 59, 59)]) {
+		assert.deepEqual(wrappedPeriodWindows(now)[0], ended, now.toString());
+	}
+	assert.deepEqual(wrappedPeriodWindows(new Date(2027, 11, 1, 0, 0, 0))[0], { id: 'year', year: 2027, startDay: '2027-01-01', endDay: '2027-12-01' });
+});
+
+test('isWrappedSeason: December and January only', () => {
+	const inSeason = Array.from({ length: 12 }, (_, month) => month).filter(month => isWrappedSeason(new Date(2027, month, 15)));
+	assert.deepEqual(inSeason, [0, 11]);
+	assert.equal(isWrappedSeason(new Date(2027, 0, 31, 23, 59, 59)), true);
+	assert.equal(isWrappedSeason(new Date(2027, 1, 1, 0, 0, 0)), false);
+	assert.equal(isWrappedSeason(new Date(2027, 10, 30, 23, 59, 59)), false);
+	assert.equal(isWrappedSeason(new Date(2027, 11, 1, 0, 0, 0)), true);
 });
 
 test('buildWrappedData: no sessions gives empty periods and defaults to the year', () => {

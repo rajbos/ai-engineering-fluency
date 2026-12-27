@@ -6,6 +6,22 @@
 export type WrappedPeriodId = 'year' | 'last90' | 'last30';
 export const WRAPPED_PERIOD_IDS: readonly WrappedPeriodId[] = ['year', 'last90', 'last30'];
 
+/**
+ * Whether Wrapped is in season (local time): December, while the year is wrapping up, and January,
+ * to look back on it. Hosts offer their Wrapped button only then; the command always works.
+ */
+export function isWrappedSeason(now: Date): boolean {
+	return now.getMonth() === 11 || now.getMonth() === 0;
+}
+
+/**
+ * The calendar year Wrapped reviews (local time): the running year from December 1, and until then
+ * the year that ended last, so a review stays available until the next one takes over.
+ */
+export function wrappedReviewYear(now: Date): number {
+	return now.getMonth() === 11 ? now.getFullYear() : now.getFullYear() - 1;
+}
+
 export type WrappedArchetypeId = 'delegator' | 'terminalNative' | 'toolsmith' | 'contextCurator' | 'conversationalist' | 'pairProgrammer';
 export type WrappedChronotype = 'earlyBird' | 'daytime' | 'evening' | 'nightOwl';
 

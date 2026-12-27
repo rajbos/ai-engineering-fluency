@@ -3,6 +3,7 @@
  * This ensures consistent button IDs, labels, and icons across all webviews.
  */
 
+import { isWrappedSeason } from '../../../../src/wrappedData';
 import { localize } from './localization';
 
 export type ButtonId = 'btn-refresh' | 'btn-details' | 'btn-chart' | 'btn-usage' | 'btn-diagnostics' | 'btn-maturity' | 'btn-dashboard' | 'btn-environmental' | 'btn-efficiency' | 'btn-wrapped';
@@ -143,11 +144,13 @@ const NAV_ORDER: ButtonId[] = [
  * Returns the full navigation button row in the canonical order.
  * The button matching `activeView` is marked active so it renders in a
  * visually distinct, non-clickable state (the nav reads as a tab strip).
- * The Team Dashboard button is only included when a backend is configured.
+ * The Team Dashboard button is only included when a backend is configured, and the
+ * Wrapped button only in December and January (its command works all year).
  */
-export function getNavButtons(activeView: ButtonId | null, backendConfigured: boolean): ButtonConfig[] {
+export function getNavButtons(activeView: ButtonId | null, backendConfigured: boolean, now: Date = new Date()): ButtonConfig[] {
 	return NAV_ORDER
 		.filter(id => id !== 'btn-dashboard' || backendConfigured)
+		.filter(id => id !== 'btn-wrapped' || isWrappedSeason(now))
 		.map(id => ({ ...BUTTONS[id], active: id === activeView }));
 }
 
