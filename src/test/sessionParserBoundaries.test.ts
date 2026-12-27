@@ -23,6 +23,17 @@ function parseJson(session: unknown, getModel?: (r: any) => string) {
 	return parseSessionFileContent('s.json', JSON.stringify(session), len, getModel);
 }
 
+/**
+ * The `requests` array as reconstructed from the deltas. The model callback receives every
+ * request object that names no model, which exposes state the token totals do not show.
+ * The JSON round trip drops the null prototypes of containers the parser created.
+ */
+function reconstructedRequests(...events: unknown[]): unknown[] {
+	const seen: unknown[] = [];
+	parseSessionFileContent('s.jsonl', jsonl(...events), len, req => { seen.push(req); return 'm'; });
+	return JSON.parse(JSON.stringify(seen));
+}
+
 // ----- TokenAccumulator -----
 
 test('TokenAccumulator: falls back to default model for empty/non-string and counts exactly', () => {
@@ -49,6 +60,28 @@ test('TokenAccumulator: unsafe model keys are ignored entirely', () => {
 	assert.deepEqual(Object.keys(acc.modelUsage), []);
 	assert.equal(acc.totalInputTokens, 0);
 	assert.equal(acc.totalOutputTokens, 0);
+});
+
+test('TokenAccumulator: a model named like an inherited Object member gets its own entry', () => {
+	const acc = new TokenAccumulator('def', len);
+	acc.addInput('toString', 'abc');
+	acc.addOutput('valueOf', 'de');
+	assert.deepEqual(acc.modelUsage, {
+		toString: { inputTokens: 3, outputTokens: 0, sessions: 0 },
+		valueOf: { inputTokens: 0, outputTokens: 2, sessions: 0 },
+	});
+});
+
+test('TokenAccumulator: an existing falsy entry is initialised before counting', () => {
+	const acc = new TokenAccumulator('def', len);
+	(acc.modelUsage as Record<string, unknown>)['in'] = undefined;
+	(acc.modelUsage as Record<string, unknown>)['out'] = undefined;
+	acc.addInput('in', 'abc');
+	acc.addOutput('out', 'de');
+	assert.deepEqual(acc.modelUsage, {
+		in: { inputTokens: 3, outputTokens: 0, sessions: 0 },
+		out: { inputTokens: 0, outputTokens: 2, sessions: 0 },
+	});
 });
 
 // ----- delta path traversal (kind 1) -----
@@ -266,6 +299,69 @@ test('delta: interactions only count requests with non-blank string message.text
 	assert.equal(r.actualTokens, 0);
 });
 
+// ----- reconstructed delta state -----
+
+test('delta: an array index far past the end is dropped, wherever it is in the path', () => {
+	const base = { kind: 0, v: { requests: [{ message: { text: 'aa' } }] } };
+	for (const bad of [
+		{ kind: 1, k: ['requests', '5000', 'message'], v: { text: 'zzzz' } },
+		{ kind: 1, k: ['requests', '5000'], v: { message: { text: 'zzzz' } } },
+		{ kind: 2, k: ['requests', '5000'], v: { message: { text: 'zzzz' } } },
+	]) {
+		assert.deepEqual(reconstructedRequests(base, bad), [{ message: { text: 'aa' } }], JSON.stringify(bad));
+		assert.equal(parseDelta(base, bad).interactions, 1, JSON.stringify(bad));
+	}
+});
+
+test('delta: a numeric key on an object parent is a normal property', () => {
+	assert.deepEqual(reconstructedRequests(
+		{ kind: 0, v: { requests: [{ meta: {} }] } },
+		{ kind: 1, k: ['requests', '0', 'meta', '0', 'name'], v: 'middle' },
+		{ kind: 1, k: ['requests', '0', 'meta', '1'], v: 'last' },
+		{ kind: 2, k: ['requests', '0', 'meta', '2'], v: 'appended' },
+	), [{ meta: { 0: { name: 'middle' }, 1: 'last', 2: ['appended'] } }]);
+});
+
+test('delta kind 2: array index as last segment creates, replaces or extends the nested array', () => {
+	assert.deepEqual(reconstructedRequests(
+		{ kind: 0, v: { requests: [{ rows: [['a'], 'not-an-array'] }] } },
+		{ kind: 2, k: ['requests', '0', 'rows', '0'], v: ['b', 'c'] },
+		{ kind: 2, k: ['requests', '0', 'rows', '1'], v: 'd' },
+		{ kind: 2, k: ['requests', '0', 'rows', '2'], v: 'e' },
+	), [{ rows: [['a', 'b', 'c'], ['d'], ['e']] }]);
+});
+
+test('delta: containers created for missing path segments start empty', () => {
+	assert.deepEqual(reconstructedRequests(
+		{ kind: 0, v: { requests: [{}] } },
+		{ kind: 1, k: ['requests', '0', 'grid', '0', '1'], v: 'x' },
+		{ kind: 1, k: ['requests', '0', 'list', '1'], v: 'y' },
+		{ kind: 2, k: ['requests', '0', 'tags'], v: 'z' },
+	), [{ grid: [[null, 'x']], list: [null, 'y'], tags: ['z'] }]);
+});
+
+test('delta: a value set by an earlier delta can be replaced by a container later', () => {
+	assert.deepEqual(reconstructedRequests(
+		{ kind: 0, v: { requests: [{}] } },
+		{ kind: 1, k: ['requests', '0', 'message'], v: 'pending' },
+		{ kind: 1, k: ['requests', '0', 'message', 'text'], v: 'abc' },
+	), [{ message: { text: 'abc' } }]);
+});
+
+test('delta: blank and whitespace-only lines before the first event do not hide the delta format', () => {
+	const clean = jsonl(
+		{ kind: 0, v: { requests: [{ message: { text: 'ab' } }] } },
+		{ kind: 2, k: ['requests'], v: [{ message: { text: 'c' } }] },
+	);
+	const expected = {
+		tokens: 3, interactions: 2, thinkingTokens: 0, actualTokens: 0,
+		modelUsage: { unknown: { inputTokens: 3, outputTokens: 0, sessions: 0 } },
+	};
+	assert.deepEqual(parseSessionFileContent('s.jsonl', clean, len), expected);
+	assert.deepEqual(parseSessionFileContent('s.jsonl', '\n' + clean, len), expected);
+	assert.deepEqual(parseSessionFileContent('s.jsonl', ' \t \n' + clean.replace('\n', '\n  \n'), len), expected);
+});
+
 // ----- response text / thinking -----
 
 test('thinking item with string value counts as thinking tokens, not output', () => {
@@ -391,6 +487,14 @@ test('non-object requests are skipped but still counted as interactions for JSON
 	assert.equal(r.tokens, 2);
 });
 
+test('non-object requests never reach the model callback', () => {
+	const seen: unknown[] = [];
+	const real = { message: { text: 'ab' } };
+	const r = parseJson({ requests: [null, 'str', 5, true, real] }, req => { seen.push(req); return 'm'; });
+	assert.deepEqual(seen, [real]);
+	assert.deepEqual(r.modelUsage, { m: { inputTokens: 2, outputTokens: 0, sessions: 0 } });
+});
+
 // ----- model resolution -----
 
 test('model resolution order: modelId, selectedModel.identifier, model; copilot/ prefix stripped; blank ignored', () => {
@@ -480,6 +584,23 @@ test('.jsonl whole-file JSON with surrounding whitespace is parsed via the trimm
 	const r = parseSessionFileContent('s.jsonl', '\n  {"history":[{"message":{"text":"abc"}}]}  \n', len);
 	assert.equal(r.interactions, 1);
 	assert.equal(r.tokens, 3);
+});
+
+test('.jsonl whole-file JSON with a byte order mark is parsed via the trimmed fallback', () => {
+	const r = parseSessionFileContent('s.jsonl', '\uFEFF{"requests":[{"message":{"text":"abc"}}]}', len);
+	assert.equal(r.interactions, 1);
+	assert.equal(r.tokens, 3);
+});
+
+test('only .jsonl files are read as delta events: a .json session with a numeric kind keeps its requests', () => {
+	const doc = JSON.stringify({ kind: 0, v: {}, requests: [{ message: { text: 'abc' }, result: { promptTokens: 20, outputTokens: 30 } }] });
+	assert.deepEqual(parseSessionFileContent('s.json', doc, len), {
+		tokens: 3, interactions: 1, thinkingTokens: 0, actualTokens: 50,
+		modelUsage: { unknown: { inputTokens: 3, outputTokens: 0, sessions: 0 } },
+	});
+	assert.deepEqual(parseSessionFileContent('s.jsonl', doc, len), {
+		tokens: 0, interactions: 0, thinkingTokens: 0, actualTokens: 0, modelUsage: {},
+	});
 });
 
 test('tokens total = input + output + thinking and JSON sessions report actualTokens', () => {
