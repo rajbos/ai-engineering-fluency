@@ -74,6 +74,7 @@ test('safeStringifyError handles string/primitive/object error shapes', () => {
 	assert.equal(safeStringifyError('boom'), 'boom');
 	assert.ok(safeStringifyError(123).includes('123'));
 	assert.equal(safeStringifyError({ error: 'bad' } as any), 'bad');
+	assert.equal(safeStringifyError({ message: 'first', error: 'second' } as any), 'first');
 	assert.equal(typeof safeStringifyError(undefined), 'string');
 
 	const err = new Error('msg');
@@ -336,6 +337,7 @@ assert.equal(getErrorStatusCode(null), undefined);
 assert.equal(getErrorStatusCode(undefined), undefined);
 assert.equal(getErrorStatusCode('string error'), undefined);
 assert.equal(getErrorStatusCode(42), undefined);
+assert.equal(getErrorStatusCode(Object.assign(() => undefined, { statusCode: 404 })), undefined);
 });
 
 test('getErrorStatusCode: returns undefined when statusCode is absent', () => {
@@ -360,6 +362,7 @@ assert.equal(getErrorCode(null), undefined);
 assert.equal(getErrorCode(undefined), undefined);
 assert.equal(getErrorCode('string'), undefined);
 assert.equal(getErrorCode(42), undefined);
+assert.equal(getErrorCode(Object.assign(() => undefined, { code: 'ENOENT' })), undefined);
 });
 
 test('getErrorCode: returns undefined when code is absent', () => {
