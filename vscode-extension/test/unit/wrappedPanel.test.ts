@@ -57,9 +57,10 @@ test('wrappedCutoffMs: in January the previous year is the earliest window', () 
 	assert.equal(wrappedCutoffMs(new Date(2027, 0, 20, 8, 0, 0)), new Date(2026, 0, 1).getTime());
 });
 
-test('wrappedCutoffMs: early in the year the rolling 90 days reach back further than January 1', () => {
-	// February 10: the year starts January 1, but 90 days back is in the previous November.
-	assert.equal(wrappedCutoffMs(new Date(2026, 1, 10, 8, 0, 0)), new Date(2025, 10, 13).getTime());
+test('wrappedCutoffMs: until December the year that ended is the earliest window, even next to the rolling 90 days', () => {
+	for (const now of [new Date(2027, 1, 10, 8, 0, 0), new Date(2027, 10, 30, 8, 0, 0)]) {
+		assert.equal(wrappedCutoffMs(now), new Date(2026, 0, 1).getTime());
+	}
 });
 
 test('wrappedSessionInputs: analyses each file and maps it with its editor and file, in order', async () => {

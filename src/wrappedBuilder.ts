@@ -29,7 +29,7 @@ import { lookupKnownToolName } from './utils/toolUtils';
 import { getBundledModelDisplayName } from './modelDisplayNames';
 import { getModelLookupCandidates } from './webview/shared/modelUtils';
 import { getRepoDisplayName } from './workspaceHelpers';
-import { WRAPPED_PERIOD_IDS } from './wrappedData';
+import { WRAPPED_PERIOD_IDS, wrappedReviewYear } from './wrappedData';
 import { getEditorProduct, getModelFamily, groupRepositories } from './wrappedGroups';
 import type {
 	WrappedArchetype, WrappedArchetypeId, WrappedChronotype, WrappedData, WrappedHabits, WrappedJourneyPoint, WrappedPeriodData,
@@ -704,15 +704,14 @@ interface PeriodWindow {
 }
 
 /**
- * The windows Wrapped reports. `year` is the calendar year of `now`, except in January, when
- * the year that just ended is the one worth reviewing.
+ * The windows Wrapped reports. `year` is the calendar year {@link wrappedReviewYear} picks: the
+ * running year, up to today, in December, and otherwise the year that ended last, in full.
  */
 export function wrappedPeriodWindows(now: Date): PeriodWindow[] {
 	const today = toLocalDayKey(now);
-	const reviewLastYear = now.getMonth() === 0;
-	const year = reviewLastYear ? now.getFullYear() - 1 : now.getFullYear();
+	const year = wrappedReviewYear(now);
 	return [
-		{ id: 'year', year, startDay: `${year}-01-01`, endDay: reviewLastYear ? `${year}-12-31` : today },
+		{ id: 'year', year, startDay: `${year}-01-01`, endDay: year < now.getFullYear() ? `${year}-12-31` : today },
 		{ id: 'last90', startDay: addDaysUtc(today, -89), endDay: today },
 		{ id: 'last30', startDay: addDaysUtc(today, -29), endDay: today },
 	];
