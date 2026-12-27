@@ -4,6 +4,8 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
 ### Features
 - New `sync` command: uploads this machine's usage to a private GitHub repository you own, so usage from containers, codespaces and other machines is kept in one place. One row per session and day with tokens, cost, models and repository; never prompts, file names or local paths. It refuses repositories that are not private, uses the credential git already has (or `AI_ENGINEERING_FLUENCY_SYNC_TOKEN`) without saving it, and has `--quiet`, `--now` and `--detach` for hooks. It only uploads for now: a combined view comes later
 - This month's GitHub Copilot cost now includes the usage GitHub counted that is not in this machine's sessions (other devices, web chat, code review, cloud agent), in `usage`, `all`, `serve`, `budget` and `segment`. It comes from the newest stored quota reading of the month, taken by the VS Code extension or the `credit-ledger` command; without one nothing changes. The JSON has the added part as `month.untrackedCopilotCostUsd`
@@ -11,8 +13,18 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `credit-ledger` reads what each agent session on your repositories' pull requests cost, from the agent task it belongs to: Copilot code review above all, which is most of what the quota reports beyond this machine. Each day now shows the reported part of the gap and the unexplained rest, per repository too, and in the CSV (`agent_credits`, `unexplained_credits`). Rate-limited requests are retried, and a repository whose credits cannot be read keeps the stored ones
 - `credit-ledger` holds a lock file while it updates the ledger, shared with the VS Code extension's new daily collection, so two runs never overwrite each other; a run that finds the lock held says so and exits
 - `efficiency --json` prints the Efficiency view payload (cost and behavior per model, editor and week), built by the same shared code as the VS Code extension. The Visual Studio extension uses it for its new Efficiency view
+- `all` and `usage-analysis` accept `--workspace <path>` (repeatable) to name the project folder to look at for MCP servers, skills and customization files, instead of the current folder (#3155)
+- Prices and token estimates for Claude Opus 5.6, Claude Sonnet 5.6, Mistral 5 Nano, Mistral 5 Flash, Kimi K3.1 Pro and Gemini Helium. These models showed a cost of $0 before (#3143, #3169, #3174, #3226)
+
+### Changed
+- The data folder is now `~/.ai-engineering-fluency` instead of `~/.copilot-token-tracker`. Your settings and caches are copied over on first use, and the old folder is left in place (#3186)
+- The first run after this update parses your session files again, which can take several minutes on a long history. Later runs use the cache
 
 ### Bug Fixes
+- Security: on Linux and macOS, the settings file, caches and search index can only be read by your own account (#3081)
+- Security (CWE-73): on Windows, folders named in session logs or workspace files are no longer looked up when they are on a network share, which could send your Windows credentials to that server. This also applies to a `\\server\share` folder passed with `--workspace`; a mapped drive still works (#3116, #3262)
+- Security: names in session files such as `__proto__` or `constructor` can no longer change the CLI's own objects or corrupt counts (#3056, #3115)
+- Security: crafted session files can no longer keep the parser busy for minutes or use up its memory (#3057)
 - Security (CWE-400): Visual Studio Copilot Chat session files are read with a 100 MB size limit and decoded with a limit on the number of messages and values, attached context included. A crafted file in a repository's `.vs` folder could use up the memory of the CLI; it is now skipped. Sessions are re-parsed once after the update
 - Security (CWE-1236): the CSV export of `cost-by-repo` writes repository, folder, bucket and model names that start like a spreadsheet formula as plain text. Numbers are unchanged
 - `cost-by-repo --csv -` writes only the CSV to stdout. The progress lines and the summary table were mixed into it
