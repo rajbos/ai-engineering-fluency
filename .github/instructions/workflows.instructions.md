@@ -182,3 +182,12 @@ workflow with secrets and a writable token on behalf of outside input. Prefer
 comment from a `pull_request` run's artifact), add the file to `ALLOWLIST` in
 `.github/workflows/scripts/check-privileged-triggers.mjs` with the reason, and never
 check out or fetch the PR head in it. `privileged-triggers.yml` enforces both.
+
+# Stored Secrets Need an Environment
+
+A job that reads a secret other than `GITHUB_TOKEN` declares `environment:`, and a workflow
+with a `pull_request` trigger holds no environment secret or `id-token: write`.
+`check-secret-scope.mjs` (run by `privileged-triggers.yml`) enforces both; its exception lists
+need a reason and never take a publish token. Publish workflows also keep dependency caching
+off (`package-manager-cache: false`). See
+[the CI-05 review](../../docs/security/CI-05-publish-secrets.md).

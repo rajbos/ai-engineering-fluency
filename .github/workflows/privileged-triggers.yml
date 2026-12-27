@@ -4,7 +4,9 @@ name: Privileged triggers gate
 # `issue_comment` run with secrets and a writable token on behalf of outside
 # input, so each use must be listed with a reason in
 # .github/workflows/scripts/check-privileged-triggers.mjs and must never check
-# out or fetch the PR's own code. Dependency-free Node; no network needed.
+# out or fetch the PR's own code. Also CI-05: stored secrets stay behind an
+# environment, and PR-triggered workflows hold no publishing credential
+# (check-secret-scope.mjs). Dependency-free Node; no network needed.
 
 on:
   push:
@@ -46,3 +48,9 @@ jobs:
 
       - name: Check workflows
         run: node .github/workflows/scripts/check-privileged-triggers.mjs
+
+      - name: Test the secret scope gate
+        run: node --test .github/workflows/scripts/check-secret-scope.test.mjs
+
+      - name: Check secret scope
+        run: node .github/workflows/scripts/check-secret-scope.mjs
