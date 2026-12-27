@@ -16,6 +16,7 @@ import {
 } from '../../src/budgets';
 import { detectDayAnomaly, detectSessionAnomaly, type DayAnomaly, type SessionAnomaly } from '../../src/anomalyDetection';
 import { toUtcDayKey } from '../../src/utils/dayKeys';
+import { escapeMarkdownText } from '../../src/utils/markdownText';
 import type { DailyTokenStats, DetailedStats, TodaySessionSummary } from '../../src/types';
 
 const CONFIG_SECTION = 'aiEngineeringFluency';
@@ -120,7 +121,8 @@ export function budgetTooltipLine(status: BudgetStatus | null, t: BudgetTranslat
 /**
  * Anomaly lines for the status-bar tooltip: the day anomaly first, then per-session
  * anomalies. Empty when alerts are disabled or nothing is anomalous. `formatCompact`
- * renders token counts (host-supplied).
+ * renders token counts (host-supplied). The lines are Markdown: titles and paths come from
+ * session logs, so they are escaped.
  */
 export function anomalyTooltipLines(
 	daily: DailyTokenStats[] | undefined,
@@ -139,7 +141,7 @@ export function anomalyTooltipLines(
 		for (const entry of sessionAnomaliesFromRecentSessions(recentSessions)) {
 			lines.push(t(
 				'tooltip.anomalySession',
-				entry.session.title ?? entry.session.filePath,
+				escapeMarkdownText(entry.session.title ?? entry.session.filePath),
 				entry.anomaly.ratio,
 				t(entry.anomaly.kind === 'burn-rate' ? 'budget.anomaly.burnRate' : 'budget.anomaly.total')
 			));

@@ -4,6 +4,7 @@
  */
 import { type StatusBarDisplaySetting, sumBillingGroupCosts } from '../../src/statusBarText';
 import type { DetailedStats, PeriodStats } from '../../src/types';
+import { escapeMarkdownText } from '../../src/utils/markdownText';
 import { t as l10nT } from './l10n';
 
 const l10n = { t: l10nT };
@@ -169,7 +170,7 @@ export function formatProviderCostTable(
 	}
 	for (const provider of providers) {
 		const cost = monthCosts[provider] ?? 0;
-		markdown += `| ${pad(provider)} | ${pad(`$${cost.toFixed(2)}`)} | ${shareBarCell(totalCost > 0 ? cost / totalCost : 0)} |\n`;
+		markdown += `| ${pad(escapeMarkdownText(provider))} | ${pad(`$${cost.toFixed(2)}`)} | ${shareBarCell(totalCost > 0 ? cost / totalCost : 0)} |\n`;
 	}
 	return markdown;
 }
