@@ -2,15 +2,19 @@
 import { COPILOT, mapLimited } from './github.mjs';
 import { reviewChoice } from './review.mjs';
 import { scriptCheck } from './scripts.mjs';
-import { mergeModels, parseModel, parseUsageArtifact, parseUsageLog, round, sessionCredits, unzip } from './usage.mjs';
+import { parseModel, parseUsageArtifact, parseUsageLog, round, sessionCredits, unzip } from './usage.mjs';
 import { calledNoModel, executedSteps, looksLikeAiWorkflow, neverStarted, safeSteps } from './workflow.mjs';
 
 const CONCURRENCY = 6;
-/** Runs sampled to see whether an auto-detected workflow reports its cost at all. */
-const SAMPLE = 10;
 const NO_MODEL_CALL = { aic: 0, models: [], costSource: 'no-model-call', reason: null };
 const reportsCost = record => record.aic !== null && record.costSource !== 'no-model-call';
 const DAY_MS = 86_400_000;
+/** Which check a stored record had for a model call; raise it to look at the jobs of runs without a cost once more. */
+const MODEL_CALL_CHECK = 2;
+/** All steps of a run of GitHub Code Quality that only does static analysis. A run with any other step stays unknown. */
+const CODEQL_STEPS = new Set(['Checkout repository', 'Setup proxy for registries', 'Initialize CodeQL', 'Perform CodeQL Analysis', 'Record Successful outcome']);
+/** Runs that belong to an agent session. */
+const SESSION_KINDS = ['code-review', 'cloud-agent', 'other-agent', 'security-agent'];
 
 const DYNAMIC_KINDS = [
 	[/^dynamic\/agents\/copilot-pull-request-reviewer$/, 'code-review'],
@@ -226,6 +230,42 @@ async function collectSessions({ repo, userClient, pulls: allPulls, since, now, 
 	return { records: [...kept.map(r => ({ ...r })), ...records], complete: !failed && !unread.size };
 }
 
+/**
+ * Usage of a run whose session is not listed with a pull request, by the session that its log names. The log can
+ * hold text from others, so only a session that GitHub says belongs to this run counts. Null when there is none.
+ */
+async function usageFromSession(userClient, run, log) {
+	const ids = [...new Set([...log.matchAll(/\bCOPILOT_AGENT_SESSION_ID: ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/g)].map(m => m[1]))].slice(0, 5);
+	const read = async path => {
+		try {
+			return await userClient.json(`${COPILOT}/agents/${path}`);
+		} catch (error) {
+			if (error.status === 404) return null;
+			throw error;
+		}
+	};
+	try {
+		const sessions = (await Promise.all(ids.map(id => read(`sessions/${id}`)))).filter(s => s?.workflow_run_id === run.id);
+		if (sessions.length === 0) return null;
+		const details = await Promise.all(sessions.map(async session => {
+			const task = session.task_id ? await read(`tasks/${encodeURIComponent(session.task_id)}`) : null;
+			return task?.sessions?.find(s => s.id === session.id) ?? null;
+		}));
+		const credits = details.map(sessionCredits);
+		const known = credits.every(aic => aic !== null);
+		const models = sessions.map((session, i) => ({ ...parseModel(details[i]?.model ?? session.model), aic: credits[i] ?? 0 })).filter(m => m.model !== 'unknown');
+		return {
+			aic: known ? round(credits.reduce((sum, aic) => sum + aic, 0)) : null,
+			models,
+			costSource: known ? 'agent-task' : 'none',
+			reason: known ? null : 'not-in-api',
+			session: sessions[0],
+		};
+	} catch {
+		return { aic: null, models: [], costSource: 'none', reason: 'read-failed' };
+	}
+}
+
 async function usageFromArtifact(rest, repo, runId) {
 	const artifacts = await rest.all(`/repos/${repo}/actions/runs/${runId}/artifacts`, 'artifacts', 3);
 	const artifact = artifacts.find(a => a.name === 'usage' || a.name.endsWith('-usage'));
@@ -253,7 +293,7 @@ async function usageFromLogs(rest, repo, jobs) {
 		}
 		if (!found) expired = true;
 	}
-	return { usage: parseUsageLog(log), expired };
+	return { usage: parseUsageLog(log), expired, log };
 }
 
 /** The jobs of an agentic workflow that call a model, also in a matrix (`agent (linux)`) or a called workflow (`x / agent`). */
@@ -261,9 +301,9 @@ const MODEL_JOB = /(?:^|\/ )(?:agent|detection)(?: \(.*\))?$/;
 
 /**
  * AI Credits, models, where they were read and, when missing, why. `isFree` judges a run by its steps; a cost in
- * the log is better evidence than that, so the log goes first.
+ * the log is better evidence than that, so the log goes first. `fromSession` finds the cost by the session in the log.
  */
-async function runUsage(rest, repo, kind, run, jobs, isFree = async () => false) {
+async function runUsage(rest, repo, kind, run, jobs, { isFree = async () => false, fromSession = async () => null } = {}) {
 	let expired = false;
 	if (kind === 'agentic-workflow') {
 		const modelJobs = jobs.filter(j => MODEL_JOB.test(j.name));
@@ -279,6 +319,8 @@ async function runUsage(rest, repo, kind, run, jobs, isFree = async () => false)
 		expired = artifact.expired;
 	}
 	const logs = await usageFromLogs(rest, repo, jobs);
+	const bySession = logs.usage ? null : await fromSession(logs.log);
+	if (bySession) return bySession;
 	// Without the log of every job the sum may be too low, and that is not a known cost.
 	if (!logs.usage?.aic && await isFree()) return NO_MODEL_CALL;
 	if (logs.usage && !logs.expired) return { ...logs.usage, costSource: 'usage-log', reason: null };
@@ -294,11 +336,11 @@ const sourceOf = (rest, repo, path, ref) => rest.text(
  * Judges whether a run of `workflow` called no model, by the workflow file from the time of the run: a step
  * that is harmless today may have called a model back then. GitHub does not say which version ran. It is
  * the one of the run's commit or, for events such as `pull_request_target`, of the default branch, so both
- * have to agree, and so do the scripts that its steps started. Today's file goes first, because that takes no
- * calls for runs that did call a model.
+ * have to agree, and so do the scripts that its steps started. Today's file says nothing about older runs: its
+ * steps can have other names. The default branch goes first: its few versions are read once, so runs that did call
+ * a model take no calls of their own.
  */
 function freeRunCheck(rest, repo, workflow, scriptsMayCallModel) {
-	const today = workflow.source ? safeSteps(workflow.source) : null;
 	const versions = new Map();
 	const stepsAt = sha => {
 		if (!versions.has(sha)) {
@@ -316,12 +358,11 @@ function freeRunCheck(rest, repo, workflow, scriptsMayCallModel) {
 	let commits;
 	return async (run, jobs) => {
 		if (calledNoModel(jobs, null)) return true;
-		if (!today || !calledNoModel(jobs, today)) return false;
-		if (!await freeAt(jobs, run.head_sha)) return false;
+		if (!workflow.source) return false;
 		commits ??= rest.all(`/repos/${repo}/commits?path=${encodeURIComponent(workflow.path)}`, undefined, 3);
 		// Newest first. None means that the file was not on the default branch yet.
 		const onDefault = (await commits).find(c => Date.parse(c.commit.committer.date) <= Date.parse(run.created_at));
-		return !onDefault || freeAt(jobs, onDefault.sha);
+		return (!onDefault || await freeAt(jobs, onDefault.sha)) && freeAt(jobs, run.head_sha);
 	};
 }
 
@@ -352,7 +393,7 @@ async function findWorkflows(rest, repo, configured, onlyConfigured, warn) {
 	return targets;
 }
 
-async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRecords, configured, onlyConfigured, hasUserToken, warn, log }) {
+async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRecords, configured, onlyConfigured, userClient, warn, log }) {
 	const sessionsByRun = new Map();
 	for (const record of sessionRecords) {
 		if (record.runId && !sessionsByRun.has(record.runId)) sessionsByRun.set(record.runId, record);
@@ -369,13 +410,16 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 		const attempt = run.run_attempt ?? 1;
 		const cached = previous.get(session?.id ?? id);
 		const settled = cached?.attempt === attempt && isSettled(cached, now);
-		const own = workflow.kind === 'custom-workflow' && !session;
-		// Stored before runs were checked for a model call: look at the jobs once, the logs were already read.
-		const unchecked = settled && own && cached.aic === null && !cached.modelCallChecked && workflow.source !== null;
-		if (settled && !unchecked) return session ? null : cached;
+		const judged = ['custom-workflow', 'code-quality'].includes(workflow.kind) && !session;
+		const bySession = userClient && SESSION_KINDS.includes(workflow.kind) && !session;
+		// Stored before this check for a model call existed: look at the jobs once, the logs were already read.
+		const unchecked = settled && judged && workflow.source !== null && cached.aic === null && cached.modelCallChecked !== MODEL_CALL_CHECK;
+		// Stored before sessions were looked up by the log: read the run once more.
+		const unsearched = settled && bySession && cached.aic === null && !cached.sessionChecked;
+		if (settled && !unchecked && !unsearched) return session ? null : cached;
 
 		const jobs = await rest.all(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=all`, 'jobs', 3);
-		if (unchecked) return { ...cached, ...(await isFree(run, jobs) ? NO_MODEL_CALL : {}), modelCallChecked: true };
+		if (unchecked) return { ...cached, ...(await isFree(run, jobs) ? NO_MODEL_CALL : {}), modelCallChecked: MODEL_CALL_CHECK };
 		const shared = { workflow: workflow.name, event: run.event, attempt, ...jobMinutes(jobs), url: run.html_url };
 		if (session) {
 			// Runs behind a session never print a usage block, so their logs are not worth a download.
@@ -383,10 +427,13 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 			return null;
 		}
 		// Reviews and agents report their cost through sessions, which need a user token, not in their logs.
-		const usage = !hasUserToken && ['code-review', 'cloud-agent', 'other-agent'].includes(workflow.kind)
+		const { session: found, ...usage } = !userClient && ['code-review', 'cloud-agent', 'other-agent'].includes(workflow.kind)
 			? { aic: null, models: [], costSource: 'none', reason: 'no-user-token' }
-			: await runUsage(rest, repo, workflow.kind, run, jobs, own ? () => isFree(run, jobs) : undefined);
-		const pr = attributePullRequest(run, pulls);
+			: await runUsage(rest, repo, workflow.kind, run, jobs, {
+				...(judged ? { isFree: () => isFree(run, jobs) } : {}),
+				...(bySession ? { fromSession: text => usageFromSession(userClient, run, text) } : {}),
+			});
+		const pr = found?.resource_type === 'pull' && found.resource_number ? found.resource_number : attributePullRequest(run, pulls);
 		return {
 			id,
 			repo,
@@ -397,14 +444,17 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 			createdAt: run.created_at,
 			status: run.conclusion,
 			...usage,
-			models: mergeModels(usage.models),
+			...(found && workflow.kind === 'code-review' ? { review: reviewChoice(found) } : {}),
 			...shared,
-			...(own && workflow.source !== null ? { modelCallChecked: true } : {}),
+			...(judged && workflow.source !== null ? { modelCallChecked: MODEL_CALL_CHECK } : {}),
+			...(bySession ? { sessionChecked: true } : {}),
 		};
 	}
 
 	async function readRuns(workflow, runs) {
-		const isFree = freeRunCheck(rest, repo, workflow, scriptsMayCallModel);
+		const isFree = workflow.kind === 'code-quality'
+			? async (_, jobs) => calledNoModel(jobs, CODEQL_STEPS)
+			: freeRunCheck(rest, repo, workflow, scriptsMayCallModel);
 		const out = await mapLimited(runs, CONCURRENCY, async run => {
 			try {
 				return await readRun(workflow, run, isFree);
@@ -421,10 +471,11 @@ async function collectRuns({ rest, repo, pulls, since, now, previous, sessionRec
 			.filter(run => run.status === 'completed' && run.conclusion !== 'skipped')
 			.sort((a, b) => b.created_at.localeCompare(a.created_at));
 		log(`  ${workflow.name} (${workflow.kind}): ${runs.length} run(s)`);
-		if (!workflow.detected) { records.push(...await readRuns(workflow, runs)); continue; }
-		const sample = await readRuns(workflow, runs.slice(0, SAMPLE));
-		if (sample.some(reportsCost)) {
-			records.push(...sample, ...await readRuns(workflow, runs.slice(SAMPLE)));
+		const found = await readRuns(workflow, runs);
+		// A detected workflow may only look like it calls a model, so without any cost it is named instead of
+		// counted. That takes all of its runs: the only one with a cost can be an old one.
+		if (!workflow.detected || found.some(reportsCost)) {
+			records.push(...found);
 		} else if (runs.length > 0) {
 			blindSpots.push({ workflow: workflow.name, path: workflow.path, runs: runs.length });
 		}
@@ -475,7 +526,7 @@ export async function collectRepo({
 	const sessionsRead = complete ? { at: new Date(now).toISOString(), since } : lastRead;
 	log(`  ${sessions.length} agent session(s)`);
 	const { records, blindSpots } = await collectRuns({
-		rest, repo, pulls, since, now, previous, sessionRecords: sessions, configured, onlyConfigured, hasUserToken: Boolean(userClient), warn, log,
+		rest, repo, pulls, since, now, previous, sessionRecords: sessions, configured, onlyConfigured, userClient, warn, log,
 	});
 	log(`  ${records.length} workflow run(s) without a session`);
 	return {

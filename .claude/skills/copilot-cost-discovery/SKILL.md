@@ -32,10 +32,10 @@ login of the `gh` CLI. It pushes to that branch, so use `--dry-run` unless the u
 
 | Kind | Source |
 |---|---|
-| `code-review`, `cloud-agent`, `other-agent`, `security-agent` | Agent sessions per pull request (`api.githubcopilot.com/agents/sessions/resource/pull/{id}`), then `usage` of the task (`api.githubcopilot.com/agents/tasks/{id}`). OAuth user tokens only: no PAT, no App installation token |
+| `code-review`, `cloud-agent`, `other-agent`, `security-agent` | Agent sessions per pull request (`api.githubcopilot.com/agents/sessions/resource/pull/{id}`), then `usage` of the task (`api.githubcopilot.com/agents/tasks/{id}`). OAuth user tokens only: no PAT, no App installation token. A run without a pull request is found by the session ID in its job log |
 | `agentic-workflow` | `usage` artifact of runs of `*.lock.yml`: `agent/token_usage.jsonl` and `detection/token_usage.jsonl` |
 | `ai-security-scan`, `custom-workflow` | The `Copilot usage:` block in the job log |
-| `code-quality` | Runs and Actions minutes; AI Credits only when a log has the block |
+| `code-quality` | Runs and Actions minutes; AI Credits only when a log has the block. Runs with only the known CodeQL steps are `no-model-call` |
 
 With a GitHub App configured, the user token is only used for `api.githubcopilot.com`; the App reads the rest.
 
@@ -48,7 +48,7 @@ a pull request.
 - `site/rollups.json` has the totals per month, week, repository, source, model and pull request, and
   the forecast. `data/cost-data.json` has one record per run or review.
 - `aic: null` means the cost is unknown, and `reason` says why. Say so. Never present it as zero.
-- `costSource: "no-model-call"` with `aic: 0` is a run that ended before it could call a model. `rollups.json`
+- `costSource: "no-model-call"` with `aic: 0` is a run that called no model, for example because it ended before that step. `rollups.json`
   counts those as `idle`, apart from `known` and `unknown`.
 - `review` on a `code-review` record is what GitHub recorded about that review: `level` (`lite`, `balanced`,
   `max`), `adaptive` (Copilot picked the level itself), `reviewers` (models, effort and how many of each) and
@@ -69,6 +69,7 @@ Copilot usage:
 ```
 
 Runs whose log has no cost, and whose jobs, steps and scripts show no use of Copilot, are recorded as `no-model-call`.
+Each run is judged by the workflow file from the time of that run.
 A script that names Copilot or cannot be read leaves the cost unknown.
 That works when the token is set on named steps, not on the whole job.
 

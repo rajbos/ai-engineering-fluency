@@ -1,6 +1,6 @@
 /* Browser code of the report. Inlined after rollup.mjs, whose functions it uses.
    Names and titles come from repositories, so they only reach the page through textContent. */
-/* global FINDING_MIN, REVIEW_LEVELS, TIMELINE_ORDERS, average, axisCut, byModel, compareRepos, effortSequence, filtersFromQuery, findings, forecast, group, isIdle, legendSources, linearTrend, missingCost, modelLabel, pricedPrs, prKey, queryFromFilters, recordCost, repoLabels, reviewChoices, reviewTimeline, reviewersLabel, weekStart, weekly */
+/* global DEFAULT_PERIOD, FINDING_MIN, REVIEW_LEVELS, TIMELINE_ORDERS, average, axisCut, byModel, compareRepos, effortSequence, filtersFromQuery, findings, forecast, group, isIdle, legendSources, linearTrend, missingCost, modelLabel, pricedPrs, prKey, queryFromFilters, recordCost, repoLabels, reviewChoices, reviewTimeline, reviewersLabel, silentWorkflows, weekStart, weekly */
 const data = JSON.parse(document.getElementById('data').textContent);
 const now = Date.parse(data.generatedAt);
 const DAY_MS = 86_400_000;
@@ -43,7 +43,9 @@ function svg(tag, attrs = {}, text) {
 	if (text !== undefined) node.textContent = text;
 	return node;
 }
-const link = (text, href) => /^https:\/\/github\.com\//.test(href ?? '') ? el('a', { href, textContent: text }) : el('span', { textContent: text });
+/** Links to GitHub open in a new tab, so the report keeps its filters and scroll position. */
+const newTab = href => ({ href, target: '_blank', rel: 'noopener' });
+const link = (text, href) => /^https:\/\/github\.com\//.test(href ?? '') ? el('a', { ...newTab(href), textContent: text }) : el('span', { textContent: text });
 const prLink = (repo, pr, text) => link(text, `https://github.com/${repo}/pull/${pr}`);
 
 // ---------------------------------------------------------------- theme
@@ -367,7 +369,7 @@ function choice(label, options, current, pick) {
 
 // ---------------------------------------------------------------- review timeline
 /** What the reader chose in the timeline and the breakdown; kept when a filter redraws the page. */
-const view = { order: 'cost', table: false, allPulls: false, allRepos: false, by: 'month', fullScale: false };
+const view = { order: 'cost', table: false, allPulls: false, allRepos: false, by: null, fullScale: false };
 const PULLS_SHOWN = 12;
 const NO_COST = 'var(--ink-2)';
 
@@ -379,7 +381,7 @@ function reviewDot(review, index, pull, maxAic) {
 	if (known) mark.style.setProperty('--size', maxAic ? Math.sqrt(review.aic / maxAic) : 0);
 	mark.style.setProperty('--level', color);
 	const isLink = /^https:\/\/github\.com\//.test(review.url ?? '');
-	const node = el(isLink ? 'a' : 'span', isLink ? { href: review.url } : {}, mark);
+	const node = el(isLink ? 'a' : 'span', isLink ? newTab(review.url) : {}, mark);
 	const models = reviewersLabel(review.review).replaceAll(', ', '\n') || review.models.map(modelLabel).join('\n');
 	hover(node, `Review ${index + 1} of ${pull.reviews.length}, ${day(review.createdAt)}`, [
 		[known ? color : 'transparent', 'Cost', known ? usd(review.aic * data.creditUsd) : `not known: ${REASONS[review.reason] ?? 'no reason given'}`],
@@ -506,7 +508,7 @@ function repoRow(item, label, scale) {
 		el('div', { className: 'levels' }, ...item.levels.map(l => {
 			const fill = el('i');
 			fill.style.cssText = `width:${scale ? 100 * l.average / scale : 0}%;background:${LEVEL_COLORS[l.level] ?? 'var(--axis)'}`;
-			return el('div', {}, el('span', { textContent: levelName(l.level) }), el('div', {}, fill), el('b', { textContent: usd(l.average) }), el('span', { textContent: `${many(l.known, 'review')}, ${percent(l.share)}` }));
+			return el('div', {}, el('span', { textContent: levelName(l.level) }), el('div', {}, fill), el('b', { textContent: usd(l.average) }), el('span', { textContent: `${many(l.known, 'review')} (${percent(l.share)})` }), el('span', { textContent: l.costShare === null ? '' : `${percent(l.costShare)} of cost` }));
 		})));
 }
 
@@ -525,17 +527,20 @@ function repoSection(records, add) {
 	};
 	draw();
 	const without = new Set(records.filter(r => r.kind === 'code-review').map(r => r.repo)).size - repos.length;
-	add('repositories', 'Repositories side by side', `Copilot code reviews with a known cost, highest average first. The bars show the average cost per effort level, all on one scale, with the number of reviews and their share in the repository. An average of a few reviews says little. Choose a repository to filter the rest of the page.${without ? ` Left out, because no review has a known cost: ${num(without)} ${without === 1 ? 'repository' : 'repositories'}.` : ''}`, list, more);
+	add('repositories', 'Repositories side by side', `Copilot code reviews with a known cost, highest average first. The bars show the average cost per effort level, all on one scale, followed by how often the repository got that level and which part of its review cost that was. An average of a few reviews says little. Choose a repository to filter the rest of the page.${without ? ` Left out, because no review has a known cost: ${num(without)} ${without === 1 ? 'repository' : 'repositories'}.` : ''}`, list, more);
 }
 
 // ---------------------------------------------------------------- filters
+const thisMonth = data.generatedAt.slice(0, 7);
+const lastMonth = new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+/** The first one is the default, so Reset goes back to it. */
 const PERIODS = [
-	['all', 'Everything collected', () => true],
+	[DEFAULT_PERIOD, 'This month', (t, iso) => iso.slice(0, 7) === thisMonth],
+	['all', 'All data', () => true],
 	['7', 'Last 7 days', t => t >= now - 7 * DAY_MS],
 	['30', 'Last 30 days', t => t >= now - 30 * DAY_MS],
 	['90', 'Last 90 days', t => t >= now - 90 * DAY_MS],
-	['month', 'This month', (t, iso) => iso.slice(0, 7) === data.generatedAt.slice(0, 7)],
-	['last', 'Last month', (t, iso) => iso.slice(0, 7) === new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 1)).toISOString().slice(0, 7)],
+	['last', 'Last month', (t, iso) => iso.slice(0, 7) === lastMonth],
 ];
 const inputs = {};
 const MANY = 'many';
@@ -574,8 +579,27 @@ const inPeriod = records => {
 	const test = PERIODS.find(p => p[0] === inputs.period.value)[2];
 	return records.filter(r => test(Date.parse(r.createdAt), r.createdAt));
 };
-/** Number of filters that are set. */
-const filtered = () => (inputs.period.value === 'all' ? 0 : 1) + (inputs.repo.value ? 1 : 0) + (chosen.size ? 1 : 0) + (inputs.model.value ? 1 : 0);
+/** Number of filters that differ from how the page opens. */
+const filtered = () => (inputs.period.value === DEFAULT_PERIOD ? 0 : 1) + (inputs.repo.value ? 1 : 0) + (chosen.size ? 1 : 0) + (inputs.model.value ? 1 : 0);
+
+/** The two main periods, always in view on top. It sets the Period filter, which has the other ones too. */
+const periodSwitch = choice('Period', [[DEFAULT_PERIOD, 'This month'], ['all', 'All data']], shared.period, value => setPeriod(value));
+const periodText = el('span', { className: 'sub' });
+function setPeriod(value) {
+	inputs.period.value = value;
+	render();
+}
+/** Names the chosen period; "this month" is the month the data was collected in. */
+function periodName() {
+	const period = inputs.period.value;
+	if (period === DEFAULT_PERIOD) return `${monthName(thisMonth)}, so far`;
+	if (period === 'last') return monthName(lastMonth);
+	return period === 'all' ? 'Everything collected' : PERIODS.find(p => p[0] === period)[1];
+}
+function showPeriod() {
+	[DEFAULT_PERIOD, 'all'].forEach((value, i) => periodSwitch.children[i].setAttribute('aria-pressed', inputs.period.value === value));
+	periodText.textContent = periodName();
+}
 
 /** Keeps the filters in the address, so a copied link opens the same view. */
 function share() {
@@ -610,7 +634,7 @@ filterButton.setAttribute('aria-expanded', 'false');
 filterButton.setAttribute('aria-controls', 'filters');
 const bar = el('div', { className: 'bar' }, nav, filterButton, panel);
 const output = el('div');
-document.getElementById('app').append(bar, output);
+document.getElementById('app').append(bar, el('div', { className: 'period' }, periodSwitch, periodText), output);
 /** Links to a section stop below the bar, however high it is. */
 const measureBar = () => { if (!bar.classList.contains('open')) root.style.setProperty('--bar', `${bar.offsetHeight + 24}px`); };
 measureBar();
@@ -658,7 +682,9 @@ function findingsSection(records, total) {
 		? found.map(({ parts, pull }) => el('p', {}, ...parts.map((part, i) => (i % 2 ? el('b', { textContent: part }) : pull && i === 0 ? prStart(part, pull) : part))))
 		: [el('p', {}, known < FINDING_MIN ? 'There is too little cost data here to say what stands out.' : 'Nothing stands out in these costs.')];
 	const missing = all - known;
-	const basis = el('p', { className: 'sub' }, `Based on ${missing ? `the ${num(known)} of ${num(all)}` : `all ${num(known)}`} ${noun} with a known cost${filtered() ? ', for the filters you set' : ''}. `,
+	// "All data" differs from how the page opens, but leaves nothing out.
+	const narrowed = filtered() > (inputs.period.value === 'all' ? 1 : 0);
+	const basis = el('p', { className: 'sub' }, `Based on ${all === 1 && !missing ? `1 ${noun.slice(0, -1)}` : `${missing ? `the ${num(known)} of ${num(all)}` : `all ${num(known)}`} ${noun}`} with a known cost${narrowed ? ', for the filters you set' : ''}. `,
 		missing ? el('a', { href: '#missing', textContent: `Why ${missing === 1 ? '1 is' : `${num(missing)} are`} missing` }) : null);
 	return [el('div', { className: 'lead' }, ...lines), basis];
 }
@@ -696,13 +722,12 @@ function breakdownSection(records, add) {
 	const body = el('div', { id: 'breakdown-panel', tabIndex: 0 });
 	body.setAttribute('role', 'tabpanel');
 	const tabs = Object.entries(TABS).map(([id, [label]]) => {
-		const tab = el('button', { id: `by-${id}`, textContent: label, onclick: () => show(id) });
+		const tab = el('button', { id: `by-${id}`, textContent: label, onclick: () => { view.by = id; show(id); } });
 		tab.setAttribute('role', 'tab');
 		tab.setAttribute('aria-controls', body.id);
 		return tab;
 	});
 	const show = id => {
-		view.by = id;
 		for (const tab of tabs) {
 			const on = tab.id === `by-${id}`;
 			tab.setAttribute('aria-selected', on);
@@ -722,7 +747,8 @@ function breakdownSection(records, add) {
 	list.setAttribute('role', 'tablist');
 	list.setAttribute('aria-label', 'Costs per');
 	add('breakdown', 'Where the money went', null, list, body);
-	show(view.by);
+	// One month in a table per month says nothing.
+	show(view.by ?? (new Set(records.map(r => r.createdAt.slice(0, 7))).size > 1 ? 'month' : 'week'));
 }
 
 function timeSection(records, all, outlook, pulls, sourceItems, add) {
@@ -801,12 +827,28 @@ function render() {
 	manyOption.textContent = `${chosen.size} sources`;
 	inputs.kind.value = chosen.size > 1 ? MANY : [...chosen][0] ?? '';
 	filterButton.textContent = filtered() ? `Filters (${filtered()})` : 'Filters';
+	showPeriod();
 	share();
 	output.replaceChildren(...content());
 	for (const a of nav.children) a.hidden = !document.getElementById(a.hash.slice(1));
 	const after = before && document.getElementById(before.id);
 	if (after) scrollBy({ top: after.getBoundingClientRect().top - before.top, behavior: 'instant' });
 	markSection();
+}
+
+/** Says why there is nothing to show. When only the period is to blame, it offers all data. `all` ignores the period. */
+function emptyMessage(all) {
+	const others = inputs.repo.value || chosen.size || inputs.model.value;
+	const when = { [DEFAULT_PERIOD]: ` in ${monthName(thisMonth)} yet`, last: ` in ${monthName(lastMonth)}`, all: '' }[inputs.period.value] ?? ` in the ${periodName().toLowerCase()}`;
+	const text = !data.records.length ? 'No AI activity found yet.'
+		: all.length ? `No AI activity found${when}${others ? ', for the filters you set' : ''}.`
+			: 'No AI activity found for these filters.';
+	const offer = all.length ? el('button', { textContent: `Show all data (${num(all.length)} ${all.length === 1 ? 'run' : 'runs'})`, onclick: () => {
+		setPeriod('all');
+		// This button is gone now.
+		periodSwitch.children[1].focus({ preventScroll: true });
+	} }) : null;
+	return [el('div', { className: 'lead' }, el('p', { textContent: text })), offer].filter(Boolean);
 }
 
 /** The sections for the current filters. */
@@ -817,8 +859,9 @@ function content() {
 	const add = (id, title, sub, ...children) => nodes.push(el('section', { id }, el('h2', { textContent: title }), sub ? el('p', { className: 'sub', textContent: sub }) : null, ...children));
 	const sourceItems = legendSources(inPeriod(scoped(new Set())), data, Object.keys(KINDS), chosen);
 	if (records.length === 0) {
-		nodes.push(el('section', { id: 'findings' }, el('div', { className: 'lead' }, el('p', {}, data.records.length ? 'No AI activity found for these filters.' : 'No AI activity found yet.')), sourceItems.length ? legend(sourceItems) : ''));
+		nodes.push(el('section', { id: 'findings' }, ...emptyMessage(all), sourceItems.length ? legend(sourceItems) : ''));
 		repoSection(inPeriod(scoped(chosen, '')), add);
+		if (silent().length) missingSection(records, { idle: 0 }, add);
 		return nodes;
 	}
 
@@ -856,17 +899,26 @@ function content() {
 	return nodes;
 }
 
+const silent = () => silentWorkflows(data.repos, { repo: inputs.repo.value, sources: chosen, model: inputs.model.value });
+
+/** GitHub reports the cost of a code review since about this day: the last one without is from October 27, the first one with is from November 5, 2026. */
+const REVIEW_COSTS_SINCE = '2026-11-05';
+
 /** Which costs are not in the numbers, and why, from what the collector actually saw. */
 function missingSection(records, total, add) {
 	const missing = missingCost(records);
+	const unreported = silent();
 	const why = new Map(missing.map(m => [m.kind, m.reasons]));
 	const reason = m => `${m.reasons.length > 1 ? 'mostly: ' : ''}${REASONS[m.reasons[0][0]] ?? 'unknown'}`;
+	const early = records.filter(r => r.kind === 'code-review' && r.reason === 'not-in-api' && r.createdAt < REVIEW_COSTS_SINCE).length;
 	const lines = [
 		...missing.map(m => `${kindName(m.kind)}: ${num(m.runs)} without a known cost (${reason(m)})`),
+		...(early ? [`GitHub reports the cost of code reviews only since early November 2026: ${num(early)} of the reviews without a known cost ${early === 1 ? 'is' : 'are'} older`] : []),
+		...unreported.map(w => `${w.workflow} in ${w.repo}: looks like it uses Copilot, but none of its ${num(w.runs)} run${w.runs === 1 ? '' : 's'} in the whole scan reported a cost. Not included in the numbers`),
 		...(total.idle ? [`${num(total.idle)} runs ended before calling a model, so they have no AI cost`] : []),
 	];
 	const repos = data.repos.filter(r => !inputs.repo.value || r.name === inputs.repo.value);
-	add('missing', 'What is missing from these numbers', missing.length ? 'A run without a known cost is never counted as free. The real total is the same or higher.' : 'Every run here reports its cost.',
+	add('missing', 'What is missing from these numbers', missing.length || unreported.length ? 'A run without a known cost is never counted as free. The real total is the same or higher.' : 'Every run here reports its cost.',
 		lines.length ? el('ul', {}, ...lines.map(textContent => el('li', { textContent }))) : null,
 		el('details', {}, el('summary', { textContent: 'Coverage per source and repository' }),
 			el('p', { className: 'sub', textContent: 'How many runs reported a cost, and why the rest did not. Runs that ended before calling a model are left out of the percentage.' }),
