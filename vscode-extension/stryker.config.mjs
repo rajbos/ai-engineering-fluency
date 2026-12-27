@@ -11,6 +11,10 @@ export default {
       '--require ./out/vscode-extension/test/unit/vscode-shim-register.js',
       '--test',
       '--test-force-exit',
+      // Stryker keeps the full test output of every killed mutant in its report. The
+      // default reporter prints every passing test, which made the report too long for
+      // one JavaScript string: Stryker then saved no report and still exited 0.
+      '--test-reporter=dot',
       'out/src/test/tokenEstimation.test.js',
       'out/src/test/tokenEstimationBoundaries.test.js',
       'out/src/test/tokenEstimationBoundaries2.test.js',

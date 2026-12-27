@@ -8,6 +8,7 @@ on:
   push:
     paths:
       - '.github/workflows/mutation-benchmark.yml'
+      - '.github/workflows/scripts/mutation-report.mjs'
       - '.github/prompts/improve-mutation-score.prompt.md'
       - 'vscode-extension/stryker.config.mjs'
 
@@ -117,59 +118,32 @@ jobs:
         exit "$status"
       timeout-minutes: 120
 
-    - name: Publish mutation summary
-      if: always() && steps.gate.outputs.should_run == 'true'
-      working-directory: vscode-extension
+    # Fails the run when Stryker left no report: Stryker only logs a reporter that
+    # could not write its file, and still exits 0. Runs whenever Stryker ran, so a
+    # skipped mutation run (no relevant changes) stays green.
+    - name: Check the mutation report and list the survivors
+      if: "!cancelled() && steps.mutation.outcome != 'skipped'"
       shell: bash
       env:
         ELAPSED: ${{ steps.mutation.outputs.elapsed }}
+        STRYKER_OUTCOME: ${{ steps.mutation.outcome }}
       run: |
-        if [ -f "reports/mutation/mutation.json" ]; then
-          node -e "
-            const fs = require('fs');
-            const r = JSON.parse(fs.readFileSync('reports/mutation/mutation.json', 'utf8'));
-            let killed=0, survived=0, timedOut=0, noCoverage=0, total=0;
-            for (const f of Object.values(r.files || {})) {
-              for (const m of (f.mutants || [])) {
-                total++;
-                if (m.status === 'Killed') killed++;
-                else if (m.status === 'Survived') survived++;
-                else if (m.status === 'Timeout') timedOut++;
-                else if (m.status === 'NoCoverage') noCoverage++;
-              }
-            }
-            const elapsedSec = parseInt(process.env.ELAPSED || '0', 10);
-            const mins = Math.floor(elapsedSec / 60);
-            const secs = elapsedSec % 60;
-            const wallTime = mins > 0 ? \`\${mins}m \${secs}s\` : \`\${secs}s\`;
-            const denominator = killed + survived + timedOut;
-            const score = denominator > 0 ? ((killed / denominator) * 100).toFixed(1) : '0.0';
-            const lines = [
-              '## 🧬 Daily Mutation Test',
-              '',
-              '| Metric | Value |',
-              '|--------|-------|',
-              \`| ⏱️ Wall time | \${wallTime} |\`,
-              \`| 📊 Score | \${score}% |\`,
-              \`| ✅ Killed | \${killed} |\`,
-              \`| ⚠️ Survived | \${survived} |\`,
-              \`| 🕐 Timeout | \${timedOut} |\`,
-              \`| 🙈 NoCoverage | \${noCoverage} |\`,
-              \`| Σ Total | \${total} |\`,
-            ].join('\n');
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines + '\n');
-          "
-        else
-          printf '## 🧬 Daily Mutation Test\n\n⚠️ Report not generated (Stryker timed out or errored).\n' >> "$GITHUB_STEP_SUMMARY"
-        fi
+        node .github/workflows/scripts/mutation-report.mjs \
+          --report vscode-extension/reports/mutation/mutation.json \
+          --out vscode-extension/reports/mutation/survivors.md \
+          --project-root vscode-extension \
+          --repo-root . \
+          --summary "$GITHUB_STEP_SUMMARY" \
+          --stryker-outcome "$STRYKER_OUTCOME" \
+          --elapsed "$ELAPSED"
 
     - name: Upload mutation report
-      if: always() && steps.gate.outputs.should_run == 'true'
+      if: "!cancelled() && steps.mutation.outcome != 'skipped'"
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: mutation-report
         path: vscode-extension/reports/mutation/
-        if-no-files-found: ignore
+        if-no-files-found: error
         retention-days: 30
 
     # ----- Copilot CLI: produce an improvement issue from the report -----
@@ -214,10 +188,10 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        REPORT_PATH="${GITHUB_WORKSPACE}/vscode-extension/reports/mutation/mutation.json"
-        if [ ! -f "$REPORT_PATH" ]; then
-          echo "No mutation report at $REPORT_PATH — skipping Copilot CLI step."
-          exit 0
+        SURVIVORS_PATH="${GITHUB_WORKSPACE}/vscode-extension/reports/mutation/survivors.md"
+        if [ ! -s "$SURVIVORS_PATH" ]; then
+          echo "::error title=Mutation report::No survivors list at $SURVIVORS_PATH, so Copilot has nothing to work from."
+          exit 1
         fi
 
         PROMPT=$(cat .github/prompts/improve-mutation-score.prompt.md)
@@ -226,7 +200,7 @@ jobs:
           echo ""
           echo "## Context Paths"
           echo ""
-          echo "- Mutation report (JSON): ${REPORT_PATH}"
+          echo "- Survivors list: ${SURVIVORS_PATH}"
           echo "- Repository root: ${GITHUB_WORKSPACE}"
           echo "- Workflow run URL: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           echo ""
@@ -240,7 +214,7 @@ jobs:
         echo ""
         echo "=== Copilot CLI output ==="
 
-        # Least privilege: the prompt only reads the mutation report and source
+        # Least privilege: the prompt only reads the survivors list and source
         # files, then runs `gh issue list|create|comment` and `gh label create`.
         # So the model gets the read-only file tools plus a shell restricted to
         # those two gh command groups, no temp dir and no built-in MCP servers.
