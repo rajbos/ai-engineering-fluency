@@ -102,6 +102,8 @@ jobs:
               - '.github/workflows/scripts/visual-diff-comment*'
               # The usage block pr-risk-review prints: ui-checks unit-tests it.
               - '.github/workflows/scripts/copilot-usage-block*'
+              # The mutation report check in mutation-benchmark.yml: ui-checks unit-tests it.
+              - '.github/workflows/scripts/mutation-report*'
             # Gates test-coverage-check only: the production-source trees that
             # check-test-coverage.sh's is_source_file() recognises. cli/src is
             # here and NOT in ci-relevant, because the coverage guard must see
@@ -739,6 +741,9 @@ jobs:
 
     - name: Test the Copilot usage block script
       run: node --test .github/workflows/scripts/copilot-usage-block.test.mjs
+
+    - name: Test the mutation report script
+      run: node --test .github/workflows/scripts/mutation-report.test.mjs
 
     - name: Install dependencies
       if: needs.check-changes.outputs.ci-relevant == 'true' || needs.check-changes.outputs.desktop-relevant == 'true'
