@@ -5,7 +5,7 @@ import type * as fs from 'fs';
 import { DailyRollupBuilder } from '../teamServer/dailyRollupBuilder';
 import { buildTeamServerEntries, canonicalTeamServerUrl, practiceGetForRollup } from '../teamServer/teamServerEntries';
 import { buildFluencyScorePayload } from '../teamServer/fluencyScorePayload';
-import { computeBackendSharingPolicy, hashMachineIdForTeam, hashWorkspaceIdForTeam } from '../teamServer/sharingProfile';
+import { computeBackendSharingPolicy, hashWorkspaceIdForTeam, teamServerMachineId } from '../teamServer/sharingProfile';
 import { buildPracticeInsightsLookup, practiceLookupKey } from '../teamInsights';
 import type { CorrectionCounts, SessionFileCache, SessionUsageAnalysis } from '../types';
 
@@ -103,7 +103,7 @@ test('buildTeamServerEntries: team profiles hash workspace/machine IDs and omit 
 	});
 	assert.equal(entries.length, 1);
 	assert.equal(entries[0].workspaceId, hashWorkspaceIdForTeam({ datasetId: 'ds', workspaceId: 'ws-raw' }));
-	assert.equal(entries[0].machineId, hashMachineIdForTeam({ datasetId: 'ds', machineId: 'm-raw' }));
+	assert.equal(entries[0].machineId, teamServerMachineId({ datasetId: 'ds' }));
 	assert.equal(entries[0].workspaceName, undefined);
 	assert.equal(entries[0].machineName, undefined);
 	assert.equal(entries[0].clientVersion, 'desktop-1.0.0');
@@ -246,4 +246,76 @@ test('buildFluencyScorePayload: sends stages, labels and tips but never the per-
 		categories: [{ category: 'Agentic', icon: 'A', stage: 3, tips: ['try plan mode'] }],
 		computedAt: '2026-11-17T10:00:00.000Z',
 	});
+});
+
+test('teamServerMachineId: one id per hostname and dataset, never the hostname itself', () => {
+	const laptop = teamServerMachineId({ datasetId: 'ds', hostname: 'My-Laptop' });
+	assert.match(laptop, /^host-[0-9a-f]{16}$/, 'the server recognises this format');
+	assert.equal(laptop, teamServerMachineId({ datasetId: 'ds', hostname: 'my-laptop' }));
+	assert.notEqual(laptop, teamServerMachineId({ datasetId: 'ds', hostname: '3f2a9c1b77de' }), 'a container differs from its host');
+	assert.notEqual(laptop, teamServerMachineId({ datasetId: 'other', hostname: 'my-laptop' }));
+	assert.equal(teamServerMachineId({ datasetId: '', hostname: 'h' }), teamServerMachineId({ datasetId: 'default', hostname: 'h' }));
+});
+
+test('buildTeamServerEntries: apps with their own machine ids upload one shared id for the computer', () => {
+	const machineIds = ['vscode-machine-id', 'desktop-uuid'].map(machineId => {
+		const rollups = rollupsFixture();
+		rollups.get('k')!.key.machineId = machineId;
+		return buildTeamServerEntries(rollups, {
+			datasetId: 'ds', hostname: 'my-laptop',
+			sharingPolicy: computeBackendSharingPolicy({ enabled: true, profile: 'soloFull', shareWorkspaceMachineNames: false }),
+			workspaceNamesById: {}, machineNamesById: { [machineId]: 'my-laptop' }, pricing: {}, getDefaultEditor: () => 'Unknown',
+		})[0];
+	});
+	assert.equal(machineIds[0].machineId, machineIds[1].machineId);
+	assert.equal(machineIds[1].machineName, 'my-laptop', 'the name is still found under the app\'s own id');
+});
+
+const CLAUDE_FILE = '/home/u/.claude/projects/a/s1.jsonl';
+const COPILOT_CLI_FILE = '/home/u/.copilot/session-state/s2/events.jsonl';
+const VSCODE_FILE = '/home/u/.config/Code/User/workspaceStorage/abc123/chatSessions/s3.json';
+
+async function workspacesOf(remotes: Record<string, string | undefined | Error>, linkRepositories: boolean | undefined) {
+	const asked: string[] = [];
+	const one = () => cacheFor({ [today]: { input: 1, output: 1, interactions: 1 } });
+	const files: Record<string, SessionFileCache> = Object.fromEntries(Object.keys(remotes).map(file => [file, one()]));
+	const builder = new DailyRollupBuilder({
+		logger: silent,
+		sessionHandlers: {
+			getCopilotSessionFiles: async () => Object.keys(files),
+			estimateTokensFromText: () => 0,
+			getModelFromRequest: () => 'gpt-4o',
+			statSessionFile: async () => ({ mtimeMs: Date.now(), size: 10 } as fs.Stats),
+			getSessionFileDataCached: async (file: string) => files[file],
+		},
+		getSessionRepository: async (file) => {
+			asked.push(file);
+			const remote = remotes[file];
+			if (remote instanceof Error) { throw remote; }
+			return remote;
+		},
+	});
+	const { rollups, workspaceNamesById, filesFailed } = await builder.computeRollups({ lookbackDays: 7, linkRepositories });
+	assert.equal(filesFailed, 0);
+	return { ids: [...rollups.values()].map(r => r.key.workspaceId).sort(), interactions: [...rollups.values()].reduce((sum, r) => sum + r.value.interactions, 0), workspaceNamesById, asked };
+}
+
+test('DailyRollupBuilder: linkRepositories files CLI sessions under their repository', async () => {
+	const linked = await workspacesOf({
+		[CLAUDE_FILE]: 'https://github.com/Acme/Widget.git',
+		[COPILOT_CLI_FILE]: 'git@github.com:acme/widget.git',
+		[VSCODE_FILE]: 'https://github.com/acme/other',
+	}, true);
+	assert.deepEqual(linked.ids, ['abc123', 'github.com/acme/widget'], 'both CLIs share the repository; VS Code keeps its workspace');
+	assert.equal(linked.interactions, 3);
+	assert.equal(linked.workspaceNamesById['github.com/acme/widget'], 'widget');
+	assert.ok(!linked.asked.includes(VSCODE_FILE));
+});
+
+test('DailyRollupBuilder: sessions stay unlinked by default, without a remote, and when the lookup fails', async () => {
+	const off = await workspacesOf({ [CLAUDE_FILE]: 'https://github.com/acme/widget' }, undefined);
+	assert.deepEqual([off.ids, off.asked], [['unknown'], []], 'Azure sync does not ask for repositories');
+	const none = await workspacesOf({ [CLAUDE_FILE]: undefined, [COPILOT_CLI_FILE]: new Error('unreadable') }, true);
+	assert.deepEqual(none.ids, ['copilot-cli', 'unknown']);
+	assert.equal(none.interactions, 2, 'a failed lookup drops no usage');
 });

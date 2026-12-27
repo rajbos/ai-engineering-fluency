@@ -1,4 +1,5 @@
 import { createHmac } from 'crypto';
+import * as os from 'os';
 
 export type BackendSharingProfile = 'off' | 'soloFull' | 'teamAnonymized' | 'teamPseudonymous' | 'teamIdentified';
 
@@ -69,4 +70,25 @@ export function hashWorkspaceIdForTeam(args: { datasetId: string; workspaceId: s
 export function hashMachineIdForTeam(args: { datasetId: string; machineId: string }): string {
 	const datasetKey = (args.datasetId ?? '').trim() || 'default';
 	return hmacHexTruncated({ key: datasetKey, input: `machine:${args.machineId}`, hexChars: 16 });
+}
+
+/**
+ * Prefix of the machine IDs uploaded to a team server. The server relies on it to tell these IDs
+ * from the per-app IDs of older clients (`deleteUploadsForDays` in sharing-server/src/db.ts).
+ */
+export const TEAM_SERVER_HOST_ID_PREFIX = 'host-';
+
+/**
+ * The machine ID every host uploads to a team server, derived from the computer's hostname.
+ *
+ * The server replaces a machine's days on each upload, so this ID must be the same for all apps
+ * on one computer (the extension and the desktop app read the same sessions and would otherwise
+ * be counted twice) and different for each container, which has its own hostname. VS Code's own
+ * machine ID fails both: the desktop app cannot read it, and a dev container reports the ID of
+ * the computer it was opened from.
+ */
+export function teamServerMachineId(args: { datasetId: string; hostname?: string }): string {
+	const datasetKey = (args.datasetId ?? '').trim() || 'default';
+	const host = (args.hostname ?? os.hostname()).trim().toLowerCase();
+	return TEAM_SERVER_HOST_ID_PREFIX + hmacHexTruncated({ key: datasetKey, input: `host:${host}`, hexChars: 16 });
 }

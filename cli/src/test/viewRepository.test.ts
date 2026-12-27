@@ -12,7 +12,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 
-import { calculateDailyStats, calculateViewStats } from '../helpers';
+import { calculateDailyStats, calculateViewStats, getSessionRepositoryForRollups } from '../helpers';
+import { createSessionAttributesCache } from '../../../src/sessionRepository';
 import { getCached } from '../cliCache';
 import { buildChartPayload } from '../analysis';
 
@@ -135,4 +136,19 @@ test('an old session without a workspace or referenced files stays Unknown and i
 	assert.ok(dailyStats.some(d => d.repositoryUsage.Unknown?.tokens > 0));
 	const stats = fs.statSync(sessionFile);
 	assert.equal(getCached(sessionFile, stats.mtimeMs, stats.size)?.repositoryResolved, true);
+});
+
+test('a Copilot CLI session whose worktree was deleted uploads under the repository it recorded', async () => {
+	// Not under a `session-state` folder: that name makes the CLI consult the real session-store.db.
+	const sessionDir = path.join(fixtureRoot, 'deleted-worktree-session');
+	fs.mkdirSync(sessionDir, { recursive: true });
+	const events = path.join(sessionDir, 'events.jsonl');
+	const timestamp = new Date().toISOString();
+	fs.writeFileSync(events, [
+		{ type: 'session.start', data: { sessionId: '99999999-9999-4999-8999-999999999999' }, id: 'e1', timestamp, parentId: null },
+		{ type: 'user.message', data: { content: 'Fix the widget' }, id: 'e2', timestamp, parentId: null },
+		{ type: 'assistant.message', data: { content: 'Done.', messageId: 'm1' }, id: 'e3', timestamp, parentId: null },
+	].map(e => JSON.stringify(e)).join('\n') + '\n');
+	fs.writeFileSync(path.join(sessionDir, 'workspace.yaml'), 'cwd: /nonexistent-worktree/widgets\nrepository: octo/widgets\n');
+	assert.equal(await getSessionRepositoryForRollups(events, createSessionAttributesCache()), 'octo/widgets');
 });

@@ -585,6 +585,17 @@ export function getRepoDisplayName(repoUrl: string): string {
 }
 
 /**
+ * A remote from a git config, with a bare relative folder (`clients/acme`) written as
+ * `./clients/acme`. Git reads an address without a scheme, and without a colon before its first
+ * slash, as a local path. Elsewhere a bare `owner/name` is a GitHub repository, so it would be
+ * taken for one: a folder name would be shown and shared, and unrelated clones grouped.
+ */
+function markLocalRemote(url: string): string {
+	const isBare = !/^[/\\~.]/.test(url) && !/^[^/]*:/.test(url);
+	return isBare ? `./${url}` : url;
+}
+
+/**
  * Parse the remote origin URL from a .git/config file content.
  * Looks for [remote "origin"] section and extracts the url value.
  * @param gitConfigContent The content of a .git/config file
@@ -614,7 +625,7 @@ export function parseGitRemoteUrl(gitConfigContent: string): string | undefined 
 		if (inOriginSection) {
 			const urlMatch = trimmed.match(/^url\s*=\s*(.+)$/i);
 			if (urlMatch) {
-				return urlMatch[1].trim();
+				return markLocalRemote(urlMatch[1].trim());
 			}
 		}
 	}

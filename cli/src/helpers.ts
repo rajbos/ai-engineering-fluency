@@ -23,6 +23,7 @@ import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, sortedDailyStats, sessionLocFromUsageAnalysis, isEventOnlyRollup, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
+import { repositoryOrRecorded } from '../../src/workItemCollector';
 import { createSessionAttributesCache, resolveSessionAttributes, resolveSessionRepository, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
 import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionAnalysis, toEfficiencySessionInput } from '../../src/efficiencyViewBuilder';
@@ -636,6 +637,26 @@ export async function getSessionFileCacheForRollups(filePath: string, mtime: num
 		dailyRollups,
 		...(failed ? {} : { usageAnalysis: analysis }),
 	};
+}
+
+/**
+ * The git remote of the repository a session worked in, for the shared team-server rollup
+ * builder. Served from the session cache once resolved; else what the session itself recorded.
+ */
+export async function getSessionRepositoryForRollups(filePath: string, walkCache: SessionAttributesCache): Promise<string | undefined> {
+	const resolved = (await processSessionFileWithRepository(filePath, false, walkCache))?.repository;
+	return repositoryOrRecorded(resolved, getEcosystems(), filePath);
+}
+
+/**
+ * A session's parse and its repository from one read, as {@link getSessionRepositoryForRollups}
+ * after {@link processSessionFile} parses twice when the session cache is off. A failed repository
+ * lookup leaves it out.
+ */
+export async function processSessionFileAndRepository(filePath: string, walkCache: SessionAttributesCache): Promise<{ data: SessionData; repository?: string } | null> {
+	const data = await processSessionFileWithRepository(filePath, false, walkCache);
+	if (!data) { return null; }
+	return { data, repository: await repositoryOrRecorded(data.repository, getEcosystems(), filePath).catch(() => undefined) };
 }
 
 /** What {@link importExtensionSessionCache} did. */

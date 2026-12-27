@@ -3,6 +3,7 @@
  */
 import * as vscode from 'vscode';
 import type { CrushDataAccess } from '../../../src/crush';
+import type { IEcosystemAdapter } from '../../../src/ecosystemAdapter';
 import type { OpenCodeDataAccess } from '../../../src/opencode';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import type { ModelUsage, SessionFileCache } from '../../../src/types';
@@ -17,6 +18,7 @@ import type { StatsRefresher } from '../services/statsRefresher';
 
 /** What this module needs from the extension; `CopilotTokenTracker` provides it. */
 export interface BackendSetupHost {
+	readonly ecosystems: readonly IEcosystemAdapter[];
 	readonly openCode: OpenCodeDataAccess;
 	readonly crush: CrushDataAccess;
 	readonly visualStudio: VisualStudioDataAccess;
@@ -52,6 +54,7 @@ function createBackendFacade(context: vscode.ExtensionContext, tokenTracker: Bac
       tokenTracker.getSessionFileDataCached(p, m, s),
     statSessionFile: (sessionFile: string) =>
       tokenTracker.statSessionFile(sessionFile),
+    getEcosystems: () => tokenTracker.ecosystems,
     isOpenCodeSession: (sessionFile: string) =>
       tokenTracker.openCode.isOpenCodeSessionFile(sessionFile),
     getOpenCodeSessionData: (sessionFile: string) =>

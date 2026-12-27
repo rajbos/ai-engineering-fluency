@@ -9,6 +9,7 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 - **The Compose file now passes `ADMIN_GITHUB_LOGINS` and `ADMIN_GITHUB_IDS` to the container.** If your `.env` already lists admins, that list takes effect when you update the Compose file, and admins it does not name lose the role
 - **Behind a reverse proxy? Set `TRUSTED_PROXY_HOPS`** (usually `1`). `x-forwarded-for` is no longer trusted by default, so without it all clients behind your proxy share one address in the per-IP limits. Azure Container Apps is detected and needs no change. Also make sure clients cannot reach the server's port directly
 - **Everyone signs in to the dashboard once more.** On HTTPS the session cookie is now `__Host-sharing-session`. Downstream servers that read the cookie with `getCookie(c, COOKIE_NAME)` must use `getSessionUserFromRequest(c)` or `sessionCookieName()` instead. A `BASE_URL` of `http://localhost` (or `127.0.0.1`, `[::1]`) keeps the unprefixed names
+- **Update the server before or together with the clients.** Clients now send one machine ID per computer, derived from its hostname. Until every client on a computer is updated, its recent days can be counted twice; this corrects itself for the days the updated clients upload again. Renaming a computer, or rebuilding a container that keeps its session files, starts a new machine ID and leaves the old rows in place, so give such a container a fixed hostname. Usage from CLI sessions moves from "copilot-cli" and "unknown" to the repository it belongs to
 
 ### Security
 - Removing the last admin from `ADMIN_GITHUB_LOGINS` / `ADMIN_GITHUB_IDS` now revokes the role. An empty list used to be ignored, so the removed admin kept access to the admin dashboard
@@ -17,6 +18,9 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 - The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly
 - **Container image:** base image moved to Node 24.24.0, Debian security updates are applied at build time, and the unused npm, npx, corepack and yarn are removed from the runtime image. This clears the open Grype findings on the published image: OS packages, the Node binary and npm's bundled dependencies such as `tar`
 - The weekly image secret scan also recognizes GitHub's stateless App installation tokens (`ghs_<APPID>_<JWT>`), which its token pattern missed
+
+### Bug Fixes
+- **Uploads from a second machine no longer erase the first one's days.** An upload replaced everything the user had stored for each uploaded day, so a laptop and a container that shared a dataset kept overwriting each other. It now replaces only what that machine uploaded before. This needs both the updated server and updated clients: rows from older clients are still replaced by any of the user's uploads, so one computer is not counted twice
 
 ## [0.5.1] - 2026-12-15
 

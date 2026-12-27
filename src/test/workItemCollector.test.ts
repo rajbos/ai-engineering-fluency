@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { IEcosystemAdapter } from '../ecosystemAdapter';
 import { CopilotCliAdapter } from '../adapters/copilotCliAdapter';
-import { collectSessionWorkSignals, collectWorkItemReport } from '../workItemCollector';
+import { collectSessionWorkSignals, collectWorkItemReport, repositoryOrRecorded } from '../workItemCollector';
 import { workSignalsFromClaudeCodeEvents } from '../workItems';
 
 const REPO_ID = 'github.com/acme/widget';
@@ -99,6 +99,16 @@ test('CopilotCliAdapter.getWorkSignalsForDiscoveredPath: reads branch and reposi
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test('repositoryOrRecorded: a resolved remote wins; otherwise the repository the session recorded', async () => {
+	const cli = adapter({ discovered: async () => ({ repository: 'acme/widget' }) });
+	const remote = 'https://github.com/acme/fork.git';
+	assert.equal(await repositoryOrRecorded(remote, [cli], 'events.jsonl'), remote);
+	for (const unresolved of [undefined, '', 'widget']) {
+		assert.equal(await repositoryOrRecorded(unresolved, [cli], 'events.jsonl'), 'acme/widget', `resolved: ${unresolved}`);
+	}
+	assert.equal(await repositoryOrRecorded('', [adapter({})], 'events.jsonl'), undefined);
 });
 
 test('workSignalsFromClaudeCodeEvents: parsed events, non-objects ignored', () => {

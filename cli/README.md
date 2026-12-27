@@ -32,6 +32,7 @@ Requires **Node.js 22.14 or later**.
 | `memory-files` | Copilot agent memory-file hygiene; `--server` for the repository's server-side memories |
 | `skill-suggestions` | Tasks you keep prompting for by hand — candidates for a reusable skill or prompt file |
 | `segment` | Cached one-line summary for shell prompts (oh-my-posh) |
+| `sync` | Upload this machine's usage to a private GitHub repository you own, to keep usage from containers and codespaces — see the [command reference](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#sync--sync-to-a-private-repository) |
 | `chart`, `usage-analysis`, `all` | JSON payloads for integrations |
 | `serve` | Localhost HTTP API serving those payloads as JSON (bearer-token auth) for widgets, dashboards and CI — see [LOCAL-API.md](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/features/LOCAL-API.md) |
 | `compare` | Compare editors, CLIs and desktop apps (cost per turn, cost per 1K lines, one-shot rate, skills, tool failures); `--scope` (editor or kind), `--window`, `--json` |
@@ -63,7 +64,7 @@ Details: [Configuration](https://github.com/rajbos/ai-engineering-fluency/blob/m
 
 ## Privacy
 
-Everything runs locally. The CLI reads session files and writes only its cache. The one network call is the opt-in `memory-files --server`, which uses your GitHub CLI sign-in to read the repository's Copilot memories from GitHub's Copilot API (read-only).
+Everything runs locally unless you opt in. The CLI reads session files and writes only its cache. `sync` uploads per-session numbers, never prompts or paths, to the private GitHub repository you set up for it. `memory-files --server` uses your GitHub CLI sign-in to read the repository's Copilot memories from GitHub's Copilot API (read-only).
 
 ## Also available as
 

@@ -33,7 +33,7 @@ are the [data separation contract](../../sharing-server/AGENTS.md).
 | `day`, `inputTokens`, `outputTokens`, `interactions` | existing | Numeric totals | Per-peer unnamed rows, team totals, own series | Yes | Named |
 | `model` | existing | Vendor model id, not personal | **Team aggregate by model over time + own mix** | Yes | Named per user |
 | `editor` | existing | Product name (VS Code, Copilot CLI, Claude Code, ...) | **Team aggregate by editor over time + own mix** | Yes | Named per user |
-| `workspaceId`, `machineId` | existing | HMAC-hashed in team profiles; opaque IDs | Never | Yes | Named |
+| `workspaceId`, `machineId` | existing | Workspace ID: HMAC-hashed in team profiles; for CLI sessions it is derived from the repository's git remote. Machine ID: always an HMAC of the hostname (`host-…`). Both are keyed by the dataset ID, so someone who knows it can test a guessed name | Never | Yes | Named |
 | `workspaceName` (repository folder) | existing, opt-in via *share readable names* | Teams share repositories | **Team aggregate per repository (tokens, uploader count) + own marker** | Yes | Named per user |
 | `machineName` | existing, opt-in | Device identity, not work context | Never | Yes | Named |
 | `datasetId` | existing | Deployment tag | Never | Yes | Named |

@@ -10,6 +10,7 @@
  * log), so hosts should pass the sessions of the window they show, not all of history.
  */
 import type { IEcosystemAdapter } from './ecosystemAdapter';
+import { repositoryIdentity } from './workspaceGrouping';
 import { buildWorkItems, extractWorkRefsFromText, type SessionWorkSignals, type WorkItemOptions, type WorkItemReport, type WorkRef } from './workItems';
 
 /** What the host already has for a session, typically from its session cache. */
@@ -56,6 +57,15 @@ async function readAdapterSignals(ecosystems: readonly IEcosystemAdapter[], sess
 		} catch { /* adapter failed; try the next */ }
 	}
 	return {};
+}
+
+/**
+ * `resolved` when it names a repository, else the one the session itself recorded. The host
+ * resolves a remote from the session's folder, which finds nothing once a worktree or clone has
+ * been deleted; Copilot CLI wrote the repository down when the session started.
+ */
+export async function repositoryOrRecorded(resolved: string | undefined, ecosystems: readonly IEcosystemAdapter[], sessionFile: string): Promise<string | undefined> {
+	return repositoryIdentity(resolved) ? resolved : (await readAdapterSignals(ecosystems, sessionFile)).repository;
 }
 
 /**

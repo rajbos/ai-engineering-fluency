@@ -1,6 +1,8 @@
 ﻿import * as vscode from "vscode";
 import type { Stats } from "fs";
 
+import type { IEcosystemAdapter } from "../../../src/ecosystemAdapter";
+import { repositoryOrRecorded } from "../../../src/workItemCollector";
 import { safeStringifyError, isAuthError, isNotFoundError, isNetworkError } from "../../../src/utils/errors";
 import {
   BackendConfigPanel,
@@ -88,6 +90,8 @@ export interface BackendFacadeDeps {
   isVSSessionFile?: (sessionFile: string) => boolean;
   /** Resolves session-specific labels such as Copilot App. */
   getEditorLabel?: (sessionFile: string) => string;
+  /** The session adapters, to read the repository a session recorded itself. */
+  getEcosystems?: () => readonly IEcosystemAdapter[];
   /** Returns the current GitHub OAuth access token, or undefined if not authenticated. */
   getGithubToken?: () => string | undefined;
 }
@@ -152,6 +156,12 @@ export class BackendFacade {
         getGithubToken: deps.getGithubToken,
         onTeamSkillCandidateMatches: deps.context ? createTeamSkillCandidatePrompt(deps.context, deps.warn) : undefined,
         getEditorLabel: deps.getEditorLabel,
+        getSessionRepository: async (sessionFile) => {
+          if (!deps.getSessionFileDataCached) { return undefined; }
+          const { mtimeMs, size } = await deps.statSessionFile(sessionFile);
+          const { repository } = await deps.getSessionFileDataCached(sessionFile, mtimeMs, size);
+          return repositoryOrRecorded(repository, deps.getEcosystems?.() ?? [], sessionFile);
+        },
       },
       this.credentialService,
       this.dataPlaneService,

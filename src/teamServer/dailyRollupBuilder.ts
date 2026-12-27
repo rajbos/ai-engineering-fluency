@@ -20,6 +20,7 @@ import { BackendUtility } from './utility';
 import { isCopilotFusionAutoSession, resolveCopilotRouterModel } from '../hydrafusion';
 import { isJsonlContent } from '../tokenEstimation';
 import { getEditorTypeFromPath, refineEditorLabelForInteractionModeSplitAsync } from '../workspaceHelpers';
+import { repositoryIdentity } from '../workspaceGrouping';
 
 /** Ecosystem session per-model usage entry (input, output, optional interactions). */
 export type ModelUsageEntry = { inputTokens: number; outputTokens: number; interactions?: number };
@@ -107,6 +108,11 @@ export interface DailyRollupBuilderDeps {
 	/** Resolves the session-specific editor label supplied by an ecosystem adapter. */
 	getEditorLabel?: (sessionFile: string) => string;
 	/**
+	 * The git remote of the repository a session worked in, if any. Only called when a scan asks
+	 * for `linkRepositories`, for sessions whose path does not name a workspace.
+	 */
+	getSessionRepository?: (sessionFile: string) => Promise<string | undefined>;
+	/**
 	 * Stable id for this machine, used as the rollup machine dimension (hashed per dataset for
 	 * team profiles before upload). Hosts without their own id may omit it; see getMachineId().
 	 */
@@ -139,7 +145,10 @@ export interface ComputedDailyRollups {
 }
 
 /** Arguments shared across per-session rollup helper methods. */
-type SessionRollupArgs = { machineId: string; userId: string | undefined; editorForFile: string | undefined; workspaceNamesById: Record<string, string>; rollups: DailyRollupMap; startMs: number };
+type SessionRollupArgs = { machineId: string; userId: string | undefined; editorForFile: string | undefined; workspaceNamesById: Record<string, string>; rollups: DailyRollupMap; startMs: number; linkRepositories?: boolean };
+
+/** Workspace ids that only say "some CLI session": the session path names no workspace. */
+const UNLINKED_WORKSPACE_IDS: ReadonlySet<string> = new Set(['unknown', 'copilot-cli']);
 
 export class DailyRollupBuilder {
 	constructor(
@@ -525,7 +534,7 @@ upsertDailyRollup(rollups, key, { inputTokens, outputTokens, interactions, fluen
 protected async processOpenCodeSession(
 sessionFile: string,
 fileMtimeMs: number,
-args: { machineId: string; userId: string | undefined; editorForFile: string | undefined; workspaceNamesById: Record<string, string>; rollups: Map<string, { key: DailyRollupKey; value: DailyRollupValue }>; startMs: number }
+args: SessionRollupArgs
 ): Promise<boolean> {
 if (!this.deps.editorHandlers?.getOpenCodeSessionData) { return false; }
 const getOpenCodeSessionData = this.deps.editorHandlers.getOpenCodeSessionData;
@@ -540,7 +549,7 @@ return this.addModelUsageSessionToRollups(sessionFile, fileMtimeMs, args, await 
 protected async processCrushSession(
 sessionFile: string,
 fileMtimeMs: number,
-args: { machineId: string; userId: string | undefined; editorForFile: string | undefined; workspaceNamesById: Record<string, string>; rollups: Map<string, { key: DailyRollupKey; value: DailyRollupValue }>; startMs: number }
+args: SessionRollupArgs
 ): Promise<boolean> {
 if (!this.deps.editorHandlers?.getCrushSessionData) { return false; }
 const getCrushSessionData = this.deps.editorHandlers.getCrushSessionData;
@@ -555,14 +564,13 @@ return this.addModelUsageSessionToRollups(sessionFile, fileMtimeMs, args, await 
 protected async addModelUsageSessionToRollups(
 sessionFile: string,
 fileMtimeMs: number,
-args: { machineId: string; userId: string | undefined; editorForFile: string | undefined; workspaceNamesById: Record<string, string>; rollups: Map<string, { key: DailyRollupKey; value: DailyRollupValue }>; startMs: number },
+args: SessionRollupArgs,
 data: { modelUsage: Record<string, ModelUsageEntry>; timestamp: number }
 ): Promise<boolean> {
 const eventMs = data.timestamp || fileMtimeMs;
 if (!eventMs || eventMs < args.startMs) { return false; }
 const dayKey = this.utility.toUtcDayKey(new Date(eventMs));
-const workspaceId = this.utility.extractWorkspaceIdFromSessionPath(sessionFile);
-await this.ensureWorkspaceNameResolved(workspaceId, sessionFile, args.workspaceNamesById);
+const workspaceId = await this.resolveWorkspace(sessionFile, args.workspaceNamesById, args.linkRepositories);
 for (const [model, usage] of Object.entries(data.modelUsage)) {
 const key: DailyRollupKey = { day: dayKey, model, workspaceId, machineId: args.machineId, userId: args.userId, editor: args.editorForFile };
 upsertDailyRollup(args.rollups, key, {
@@ -841,6 +849,35 @@ return this.buildDayModelInteractionsFromJson(content, fileMtimeMs, startMs, ses
 			if (resolved) {
 				workspaceNamesById[workspaceId] = resolved;
 			}
+		}
+	}
+
+	/**
+	 * The workspace id of a session, recording its display name. With `linkRepositories`, a
+	 * session whose path names no workspace (Copilot CLI, Claude Code, ...) gets its repository's
+	 * normalized remote as id, which is the same in every clone, worktree and container.
+	 */
+	protected async resolveWorkspace(sessionFile: string, workspaceNamesById: Record<string, string>, linkRepositories = false): Promise<string> {
+		const workspaceId = this.utility.extractWorkspaceIdFromSessionPath(sessionFile);
+		if (linkRepositories && UNLINKED_WORKSPACE_IDS.has(workspaceId)) {
+			const repositoryId = await this.lookUpRepositoryId(sessionFile);
+			if (repositoryId) {
+				const name = this.utility.normalizeNameForStorage(repositoryId.slice(repositoryId.lastIndexOf('/') + 1));
+				if (name) { workspaceNamesById[repositoryId] = name; }
+				return repositoryId;
+			}
+		}
+		await this.ensureWorkspaceNameResolved(workspaceId, sessionFile, workspaceNamesById);
+		return workspaceId;
+	}
+
+	/** A failed lookup leaves the session unlinked; it never drops its usage. */
+	private async lookUpRepositoryId(sessionFile: string): Promise<string | undefined> {
+		try {
+			return repositoryIdentity(await this.deps.getSessionRepository?.(sessionFile));
+		} catch (e) {
+			this.deps.logger.warn(`Backend sync: could not resolve the repository of ${sessionFile}: ${e}`);
+			return undefined;
 		}
 	}
 
@@ -1173,8 +1210,13 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 	/**
 	 * Compute daily rollups from local session files.
 	 * Uses cached session data when available to avoid re-parsing files.
+	 *
+	 * `linkRepositories` files CLI sessions under their git repository instead of one shared
+	 * "copilot-cli" / "unknown" workspace. Only for targets that replace whole days (the team
+	 * server): Azure rows are upserted by key, so a changed workspace id would leave the old
+	 * row behind and count the usage twice.
 	 */
-	protected async computeDailyRollupsFromLocalSessions(args: { lookbackDays: number; userId?: string; sessionFiles?: string[]; skipMtimeFilter?: boolean; includeEditorDimension?: boolean; collectEditorType?: boolean; onProgress?: (processed: number, total: number, daysFound: number) => void }): Promise<{
+	protected async computeDailyRollupsFromLocalSessions(args: { lookbackDays: number; userId?: string; sessionFiles?: string[]; skipMtimeFilter?: boolean; includeEditorDimension?: boolean; collectEditorType?: boolean; linkRepositories?: boolean; onProgress?: (processed: number, total: number, daysFound: number) => void }): Promise<{
 		rollups: Map<string, { key: DailyRollupKey; value: DailyRollupValue }>;
 		workspaceNamesById: Record<string, string>;
 		machineNamesById: Record<string, string>;
@@ -1224,7 +1266,8 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 				skipMtimeFilter, startMs, now, machineId, userId,
 				includeEditorDimension, useCachedData, rollups,
 				workspaceNamesById, totalFiles, onProgress, progress,
-				editorTypeByFile, collectEditorType, practiceSources
+				editorTypeByFile, collectEditorType, practiceSources,
+				linkRepositories: args.linkRepositories
 			});
 		}
 
@@ -1268,6 +1311,7 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 			collectEditorType: boolean;
 			/** Collected per-session practice-insight sources (issue #2799), when the caller wants them. */
 			practiceSources?: PracticeInsightSessionSource[];
+			linkRepositories?: boolean;
 		}
 	): Promise<void> {
 		// Classify the editor type before the lookback filter so that every
@@ -1287,13 +1331,12 @@ upsertDailyRollup(ctx.rollups, key, { inputTokens, outputTokens, interactions: 1
 		if (fileMtimeMs === undefined) { return; }
 		const editorForRollup = ctx.includeEditorDimension ? editorForFile : undefined;
 		if (this.isVSSessionFileType(sessionFile)) { ctx.progress.filesSkipped++; return; }
-		const sessionArgs = this.makeSessionRollupArgs(ctx.machineId, ctx.userId, editorForRollup, ctx.workspaceNamesById, ctx.rollups, ctx.startMs);
+		const sessionArgs: SessionRollupArgs = { ...this.makeSessionRollupArgs(ctx.machineId, ctx.userId, editorForRollup, ctx.workspaceNamesById, ctx.rollups, ctx.startMs), linkRepositories: ctx.linkRepositories };
 		const skipped = { count: 0 };
 		const failed = { count: 0 };
 		if (await this.tryProcessSpecialSession(sessionFile, fileMtimeMs, sessionArgs, this.isOpenCodeSessionType.bind(this), this.processOpenCodeSession.bind(this), skipped, failed)) { ctx.progress.filesSkipped += skipped.count; ctx.progress.filesFailed += failed.count; return; }
 		if (await this.tryProcessSpecialSession(sessionFile, fileMtimeMs, sessionArgs, this.isCrushSessionType.bind(this), this.processCrushSession.bind(this), skipped, failed)) { ctx.progress.filesSkipped += skipped.count; ctx.progress.filesFailed += failed.count; return; }
-		const workspaceId = this.utility.extractWorkspaceIdFromSessionPath(sessionFile);
-		await this.ensureWorkspaceNameResolved(workspaceId, sessionFile, ctx.workspaceNamesById);
+		const workspaceId = await this.resolveWorkspace(sessionFile, ctx.workspaceNamesById, ctx.linkRepositories);
 		if (ctx.useCachedData) {
 			const fileStat = await this.deps.sessionHandlers.statSessionFile(sessionFile);
 			const cacheSuccess = await this.processCachedSessionFile(sessionFile, fileMtimeMs, fileStat.size, workspaceId, ctx.machineId, ctx.userId, ctx.rollups, ctx.startMs, ctx.now, editorForRollup, ctx.practiceSources);

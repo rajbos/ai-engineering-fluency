@@ -710,6 +710,7 @@ export class SyncService extends DailyRollupBuilder {
 				lookbackDays: settings.lookbackDays,
 				userId: resolvedIdentity.userId,
 				includeEditorDimension: true,
+				linkRepositories: true,
 			});
 
 		if (rollups.size === 0) {
@@ -778,8 +779,8 @@ export class SyncService extends DailyRollupBuilder {
 	 * Build the Team Server upload payload for a set of daily rollups.
 	 *
 	 * Split out of syncToSharingServer purely to keep that method readable; it must
-	 * stay in lockstep with buildEntitiesForSync so no sharing profile leaks raw
-	 * workspace/machine IDs to one target while hashing them for the other.
+	 * follow the same sharing policy as buildEntitiesForSync for workspace IDs and names.
+	 * The machine ID differs from Azure's on purpose, see buildTeamServerEntries().
 	 */
 	private buildSharingServerEntries(
 		rollups: Map<string, { key: DailyRollupKey; value: DailyRollupValue }>,

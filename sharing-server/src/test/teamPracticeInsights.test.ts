@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
-import { getDb, upsertUpload, upsertUserFluencyScore, type UploadEntry } from '../db.js';
+import { getAdminPracticeRows, getDb, upsertUpload, upsertUserFluencyScore, type UploadEntry } from '../db.js';
 import { getTeamInsights, type TeamInsights } from '../teamInsights.js';
 import { computeAdminPracticeInsights, computeTeamPracticeInsightsFromRows } from '../teamPracticeInsights.js';
 import { renderAdminBreakdown } from '../routes/adminBreakdown.js';
@@ -90,6 +90,30 @@ describe('team practice insights projection', () => {
 		assert.equal(result.practice.fluency.scoredMembers, 0);
 		assert.equal(result.practice.fluency.selfOverallStage, null);
 		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+	});
+
+	test('two machines of one user add up in the team, admin and delta totals, without exposing the machine', () => {
+		const viewer = user();
+		for (const machineId of [`${SENTINEL}-laptop`, `${SENTINEL}-container`]) {
+			// Sibling model rows of one machine still count once.
+			upload(viewer.id, { machineId, practice: practice() });
+			upload(viewer.id, { machineId, model: 'other-model', practice: practice() });
+		}
+		const result = getTeamInsights(viewer.id, 7);
+		assertPracticeAllowlist(result.practice);
+		const corrections = { moments: 8, userCorrections: 4, sessions: 18, sessionsWithCorrections: 6 };
+		assert.deepEqual(result.practice.corrections.team, { ...corrections, uploaders: 1 });
+		assert.deepEqual(result.practice.corrections.self, corrections);
+		assert.deepEqual(result.practice.skills, [{ name: 'pdf', calls: 4, activeUsers: 1, ownCalls: 4 }]);
+		assert.deepEqual(result.practice.skillCandidates, [{ id: CANDIDATE_A, sessions: 6, uploaders: 1, ownSessions: 6 }]);
+		assert.equal(result.practice.deltas.skillCandidateSessions.team, 6);
+		assert.ok(!JSON.stringify(result).includes(SENTINEL));
+
+		// SQLite's date('now') ignores the mocked clock, so use a window that always covers TODAY.
+		const [admin] = computeAdminPracticeInsights(getAdminPracticeRows(100_000));
+		assert.deepEqual(admin.corrections, corrections);
+		assert.equal(admin.skillCandidateSessions, 6);
+		assert.deepEqual(admin.topSkills, [{ name: 'pdf', calls: 4 }]);
 	});
 
 	test('skill candidates group across uploaders by hash and dedup sibling rows of one (user, day)', () => {
@@ -212,8 +236,8 @@ describe('practice insights from injected rows (pure form)', () => {
 	test('ignores malformed practice/activity JSON and non-positive counts instead of crashing', () => {
 		const viewer = user();
 		const rows = [
-			{ id: 1, user_id: viewer.id, dataset_id: 'default', day: TODAY, workspace_id: 'ws', workspace_name: 'shared-repo', practice_json: 'not json', activity_json: '{broken' },
-			{ id: 2, user_id: viewer.id, dataset_id: 'default', day: TODAY, workspace_id: 'ws', workspace_name: 'shared-repo', practice_json: JSON.stringify({ corrections: { moments: -5, sessions: 2 }, skillCandidates: [{ id: 'zz', sessions: 1 }, { id: CANDIDATE_A, sessions: 0 }], skillsByName: { '': 3, pdf: -1 } }), activity_json: JSON.stringify({ mcpByServer: { github: 0 } }) },
+			{ id: 1, user_id: viewer.id, dataset_id: 'default', day: TODAY, workspace_id: 'ws', workspace_name: 'shared-repo', machine_id: 'm', practice_json: 'not json', activity_json: '{broken' },
+			{ id: 2, user_id: viewer.id, dataset_id: 'default', day: TODAY, workspace_id: 'ws', workspace_name: 'shared-repo', machine_id: 'm', practice_json: JSON.stringify({ corrections: { moments: -5, sessions: 2 }, skillCandidates: [{ id: 'zz', sessions: 1 }, { id: CANDIDATE_A, sessions: 0 }], skillsByName: { '': 3, pdf: -1 } }), activity_json: JSON.stringify({ mcpByServer: { github: 0 } }) },
 		];
 		const result = computeTeamPracticeInsightsFromRows(rows, [], viewer.id, [TODAY], [viewer.id]);
 		assertPracticeAllowlist(result);
@@ -510,10 +534,10 @@ describe('per-repository correction trends (issue #3047)', () => {
 describe('admin named practice view', () => {
 	test('computeAdminPracticeInsights rolls practice rows up per login with sibling-row dedup', () => {
 		const rows = [
-			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', practice_json: JSON.stringify(practice()), github_login: 'alice' },
+			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', machine_id: 'm', practice_json: JSON.stringify(practice()), github_login: 'alice' },
 			// A second model row of the same (user, dataset, day, workspace): deduplicated, not summed.
-			{ id: 2, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', practice_json: JSON.stringify(practice()), github_login: 'alice' },
-			{ id: 3, user_id: 2, dataset_id: 'default', day: TODAY, workspace_id: 'ws2', workspace_name: 'repo-b', practice_json: JSON.stringify(practice({ skillCandidates: [{ id: CANDIDATE_B, sessions: 4 }], corrections: { moments: 7, userCorrections: 3, sessions: 8, sessionsWithCorrections: 5 }, skillsByName: { review: 9, pdf: 1 } })), github_login: 'bob' },
+			{ id: 2, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', machine_id: 'm', practice_json: JSON.stringify(practice()), github_login: 'alice' },
+			{ id: 3, user_id: 2, dataset_id: 'default', day: TODAY, workspace_id: 'ws2', workspace_name: 'repo-b', machine_id: 'm', practice_json: JSON.stringify(practice({ skillCandidates: [{ id: CANDIDATE_B, sessions: 4 }], corrections: { moments: 7, userCorrections: 3, sessions: 8, sessionsWithCorrections: 5 }, skillsByName: { review: 9, pdf: 1 } })), github_login: 'bob' },
 		];
 		const users = computeAdminPracticeInsights(rows as never[]);
 		assert.equal(users.length, 2);
@@ -529,9 +553,22 @@ describe('admin named practice view', () => {
 		assert.deepEqual(bob.topSkills, [{ name: 'review', calls: 9 }, { name: 'pdf', calls: 1 }]);
 	});
 
+	test('computeAdminPracticeInsights counts a day\'s skill candidates once, however many repositories it spans', () => {
+		// Clients attach the same day-level candidate list to every workspace of the day.
+		const row = (id: number, workspaceId: string, machineId = 'm', day = TODAY) => ({
+			id, user_id: 1, dataset_id: 'default', day, workspace_id: workspaceId, workspace_name: workspaceId,
+			machine_id: machineId, practice_json: JSON.stringify(practice()), github_login: 'alice',
+		});
+		const [oneDay] = computeAdminPracticeInsights([row(1, 'ws1'), row(2, 'ws2')]);
+		assert.equal(oneDay.skillCandidateSessions, 3);
+		assert.equal(oneDay.corrections.moments, 8, 'corrections are per repository and still add up');
+		const [more] = computeAdminPracticeInsights([row(1, 'ws1'), row(2, 'ws2'), row(3, 'ws1', 'other-machine'), row(4, 'ws1', 'm', '2026-02-28')]);
+		assert.equal(more.skillCandidateSessions, 9, 'another machine and another day each count');
+	});
+
 	test('renderAdminBreakdown renders the named practice table; empty state without rows', () => {
 		const rows = [
-			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', practice_json: JSON.stringify(practice()), github_login: `${SENTINEL}-alice` },
+			{ id: 1, user_id: 1, dataset_id: 'default', day: TODAY, workspace_id: 'ws1', workspace_name: 'repo-a', machine_id: 'm', practice_json: JSON.stringify(practice()), github_login: `${SENTINEL}-alice` },
 		];
 		const withRows = renderAdminBreakdown([], 30, [TODAY], 'nonce', rows as never[]);
 		assert.ok(withRows.html.includes('id="admin-practice-table"'));
