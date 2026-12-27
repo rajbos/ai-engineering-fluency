@@ -16,6 +16,8 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 - The session and OAuth state cookies carry the `__Host-` prefix, so a sibling subdomain can no longer plant one and sign a visitor in to someone else's account (login CSRF)
 - The dashboard escapes the category icon of an uploaded fluency score like every other field
 - The per-IP limits can no longer be bypassed by forging `x-forwarded-for` on a server that clients reach directly
+- With `ALLOW_GITHUB_TOKEN_UPLOADS=true`, a GitHub token is no longer accepted unchecked while the server's budget of GitHub identity checks is used up. A token GitHub accepted in the last 24 hours is now re-checked from a reserved budget that unknown tokens cannot spend, so members still keep working during a flood, and a revoked token or a removed organization member is refused within 10 minutes
+- Concurrent requests from one user share a single GitHub organization-membership or token check instead of each starting their own with the server's `GITHUB_ORG_CHECK_TOKEN`
 - **Container image:** base image moved to Node 24.24.0, Debian security updates are applied at build time, and the unused npm, npx, corepack and yarn are removed from the runtime image. This clears the open Grype findings on the published image: OS packages, the Node binary and npm's bundled dependencies such as `tar`
 - The weekly image secret scan also recognizes GitHub's stateless App installation tokens (`ghs_<APPID>_<JWT>`), which its token pattern missed
 

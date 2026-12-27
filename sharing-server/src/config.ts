@@ -45,32 +45,41 @@ export const IP_RATE_WINDOW_MS = 60 * 1000; // 1 minute
  * - GITHUB_CHECK_OAUTH_RATE_MAX: OAuth sign-in callbacks (dashboard sign-in).
  *
  * Together they bound outbound GitHub calls during an unauthenticated flood from any number of
- * addresses. Tokens that are cached, or recently validated (KNOWN_TOKEN_TTL_MS), are not
- * counted, so members keep working while the bearer budget is exhausted; only unknown tokens
- * get 429. Malformed tokens never reach the budget (see tokenFormat.ts).
+ * addresses. Cached tokens are not counted. Recently validated tokens (KNOWN_TOKEN_TTL_MS) can
+ * be re-checked from their own reserve (GITHUB_CHECK_KNOWN_BEARER_RATE_MAX), so members keep
+ * working while the bearer budget is exhausted; unknown tokens get 429. Malformed tokens never reach the budget (see tokenFormat.ts).
  */
 export const GITHUB_CHECK_BEARER_RATE_MAX = 60;
+
+/**
+ * Reserve for re-checking known bearer tokens (KNOWN_TOKEN_TTL_MS) once the ordinary bearer
+ * budget, or the client's share of it, is used up. Only tokens GitHub accepted recently can
+ * spend it, so a flood of unknown tokens cannot. A re-checked token is cached for
+ * TOKEN_CACHE_TTL_MS, so 60 per minute covers about 600 active members during a flood.
+ */
+export const GITHUB_CHECK_KNOWN_BEARER_RATE_MAX = 60;
 
 /** Reserved sign-in share of the GitHub identity-check budget; see GITHUB_CHECK_BEARER_RATE_MAX. */
 export const GITHUB_CHECK_OAUTH_RATE_MAX = 60;
 
-/** Total GitHub identity checks per window across both paths. */
-export const GITHUB_CHECK_RATE_MAX = GITHUB_CHECK_BEARER_RATE_MAX + GITHUB_CHECK_OAUTH_RATE_MAX;
+/** Total GitHub identity checks per window across all paths. */
+export const GITHUB_CHECK_RATE_MAX = GITHUB_CHECK_BEARER_RATE_MAX + GITHUB_CHECK_KNOWN_BEARER_RATE_MAX + GITHUB_CHECK_OAUTH_RATE_MAX;
 
 /** Duration (ms) of the global GitHub identity-check windows. */
 export const GITHUB_CHECK_RATE_WINDOW_MS = 60 * 1000; // 1 minute
 
 /**
  * Maximum GitHub identity checks one client address may spend per GITHUB_CHECK_RATE_WINDOW_MS
- * on each path. Kept well below either global budget, so a single address can never exhaust
- * one on its own; cached and recently validated tokens do not count against it.
+ * on each path. Kept well below every global budget, so a single address can never exhaust
+ * one on its own; cached tokens do not count against it.
  */
 export const IP_GITHUB_CHECK_RATE_MAX = 20;
 
 /**
- * How long (ms) a token GitHub accepted stays "known": while the GitHub-check budget is
- * exhausted, a known token is still accepted (without revalidation) instead of getting 429.
- * Only SHA-256 hashes are stored, never tokens. A token GitHub rejects is dropped at once.
+ * How long (ms) a token GitHub accepted stays "known": while the bearer budget is exhausted, a
+ * known token is re-checked with GitHub from a reserved budget instead of getting 429. It is
+ * never accepted without that check, so this is not a period of validity. Only SHA-256 hashes
+ * are stored, never tokens. A token GitHub rejects is dropped at once.
  */
 export const KNOWN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 

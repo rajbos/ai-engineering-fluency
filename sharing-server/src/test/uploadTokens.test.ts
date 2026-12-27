@@ -19,7 +19,7 @@ import { createApp } from '../app.js';
 import { closeDb, getDb, getRecentAuditLog, getUploadsForUser, upsertUser, type UserRow } from '../db.js';
 import { COOKIE_NAME, csrfTokenForSession, encodeSession, makeClaims } from '../session.js';
 import { createUploadToken, hashUploadToken, isUploadTokenFormat, listUploadTokens, markOrgVerified } from '../uploadTokens.js';
-import { MAX_UPLOAD_TOKENS_PER_USER, UPLOAD_RATE_MAX } from '../config.js';
+import { IP_GITHUB_CHECK_RATE_MAX, MAX_UPLOAD_TOKENS_PER_USER, UPLOAD_RATE_MAX } from '../config.js';
 import { classifyBearerToken } from '../tokenFormat.js';
 
 const ENV_KEYS = [
@@ -35,6 +35,8 @@ let ipSeq = 0;
 let fetchCalls: string[] = [];
 const githubUsers = new Map<string, { id: number; login: string; name: string | null; avatar_url: string }>();
 const orgMembers = new Set<string>();
+/** When set, GitHub's answers wait for it, so requests can pile up behind a running check. */
+let githubGate: Promise<void> | undefined;
 
 let alice: UserRow;
 let bob: UserRow;
@@ -110,6 +112,7 @@ before(() => {
 	globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
 		const url = String(input);
 		fetchCalls.push(url);
+		await githubGate;
 		if (url === 'https://api.github.com/user') {
 			const user = githubUsers.get((init?.headers?.Authorization ?? '').replace(/^Bearer /, ''));
 			return user
@@ -403,6 +406,29 @@ describe('org membership applies to upload tokens', () => {
 		fetchCalls = [];
 		assert.equal((await apiMe(memberToken.token)).status, 200);
 		assert.deepEqual(fetchCalls, []);
+	});
+
+	test('concurrent requests from one user share one membership check, whether it passes or not', async (t) => {
+		t.after(() => { githubGate = undefined; });
+		process.env.ALLOWED_GITHUB_ORG = 'ut-org';
+		process.env.GITHUB_ORG_CHECK_TOKEN = 'server-pat';
+		const member = upsertUser(940022, 'ut_concurrent', null, 'https://example.invalid/c.png');
+		const removed = upsertUser(940023, 'ut_concurrent_removed', null, 'https://example.invalid/d.png');
+		orgMembers.add(member.github_login);
+		for (const [user, expected] of [[member, 200], [removed, 401]] as const) {
+			const created = createUploadToken(user.id, 'c', null);
+			assert.ok(!('error' in created));
+			fetchCalls = [];
+			let release!: () => void;
+			githubGate = new Promise((resolve) => { release = resolve; });
+			// One address and more requests than its share of checks: only the shared check is charged.
+			const headers = { Authorization: `Bearer ${created.token}`, 'x-forwarded-for': `203.0.113.${user.id}` };
+			const pending = Array.from({ length: IP_GITHUB_CHECK_RATE_MAX + 5 }, () => app.request('/api/me', { headers }));
+			await new Promise((resolve) => setImmediate(resolve));
+			release();
+			assert.deepEqual([...new Set((await Promise.all(pending)).map((r) => r.status))], [expected]);
+			assert.deepEqual(fetchCalls, [`https://api.github.com/orgs/ut-org/members/${user.github_login}`]);
+		}
 	});
 
 	test('without GITHUB_ORG_CHECK_TOKEN: only a recent confirmed sign-in counts', async () => {

@@ -8,7 +8,9 @@
  *    keyed on the trusted-hop `x-forwarded-for` entry (spoofed prefixes are ignored);
  *  - the bearer path and the OAuth sign-in path have separate server-wide budgets;
  *  - while the bearer budget is exhausted, a token GitHub accepted within KNOWN_TOKEN_TTL_MS
- *    still works, and a token GitHub rejects drops out of that set at once.
+ *    is re-checked from a reserved budget and never accepted unchecked (CWE-863), and a token
+ *    GitHub rejects drops out of that set at once;
+ *  - concurrent requests with one token share one check (CWE-770).
  *
  * GitHub is stubbed (fetch is replaced), the clock is mocked, and the SQLite database is an
  * isolated temporary directory.
@@ -25,6 +27,7 @@ import { clientIp, requireBearerAuth, validateGitHubToken, resetForwardedForWarn
 import { isPlausibleGitHubToken } from '../tokenFormat.js';
 import {
 	GITHUB_CHECK_BEARER_RATE_MAX,
+	GITHUB_CHECK_KNOWN_BEARER_RATE_MAX,
 	GITHUB_CHECK_OAUTH_RATE_MAX,
 	GITHUB_CHECK_RATE_WINDOW_MS,
 	IP_GITHUB_CHECK_RATE_MAX,
@@ -43,6 +46,12 @@ let dashboardApp: Hono;
 let githubCalls = 0;
 /** Tokens GitHub accepts; any other token gets a 401. */
 const validTokens = new Map<string, number>();
+/** Logins in ALLOWED_GITHUB_ORG, for the tests that set it. */
+const orgMembers = new Set<string>();
+/** When set, GitHub answers every /user call with this status (a rate limit or an outage). */
+let userStatus: number | undefined;
+/** When set, GitHub's answers wait for it, so requests can pile up behind a running check. */
+let githubGate: Promise<void> | undefined;
 
 const api = new Hono<{ Variables: AuthVariables }>();
 api.use('*', requireBearerAuth);
@@ -104,10 +113,14 @@ before(async () => {
 	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 		githubCalls++;
 		const url = String(input instanceof Request ? input.url : input);
+		await githubGate;
 		if (url === 'https://github.com/login/oauth/access_token') {
 			return new Response(JSON.stringify({ access_token: 'gho_oauth_stub' }), { headers: { 'Content-Type': 'application/json' } });
 		}
+		const org = url.match(/^https:\/\/api\.github\.com\/orgs\/abuse-org\/members\/([^/]+)$/);
+		if (org) return new Response(null, { status: orgMembers.has(org[1]) ? 204 : 404 });
 		if (url === 'https://api.github.com/user') {
+			if (userStatus !== undefined) return new Response(null, { status: userStatus });
 			const auth = new Headers(init?.headers).get('Authorization') ?? '';
 			const token = auth.replace(/^Bearer /, '');
 			const id = token === 'gho_oauth_stub' ? 950001 : validTokens.get(token);
@@ -134,6 +147,9 @@ after(() => {
 beforeEach(() => {
 	advance();
 	githubCalls = 0;
+	userStatus = undefined;
+	githubGate = undefined;
+	delete process.env.ALLOWED_GITHUB_ORG;
 	process.env.TRUSTED_PROXY_HOPS = '1';
 });
 
@@ -246,13 +262,15 @@ describe('global GitHub identity-check budget (bearer auth)', () => {
 		const res = await apiRequest(ghToken('known_member'));
 		assert.equal(res.status, 200, 'known token accepted instead of 429');
 		assert.deepEqual(await res.json(), { login: 'user-960003' });
-		assert.equal(githubCalls, callsBefore, 'no GitHub call while throttled');
+		assert.equal(githubCalls, callsBefore + 1, 're-checked with GitHub from the reserved budget');
+		assert.equal((await apiRequest(ghToken('known_member'))).status, 200);
+		assert.equal(githubCalls, callsBefore + 1, 'and cached again');
 
 		validTokens.set(ghToken('never_seen_member'), 960004);
 		assert.equal((await apiRequest(ghToken('never_seen_member'))).status, 429, 'an unknown token is still throttled');
 	});
 
-	test('the known-token grace ends after KNOWN_TOKEN_TTL_MS', async () => {
+	test('the claim on the reserved budget ends after KNOWN_TOKEN_TTL_MS', async () => {
 		validTokens.set(ghToken('stale_member'), 960005);
 		assert.equal((await apiRequest(ghToken('stale_member'))).status, 200);
 
@@ -272,6 +290,102 @@ describe('global GitHub identity-check budget (bearer auth)', () => {
 		advance(NEGATIVE_CACHE_TTL_MS + 1);
 		await exhaustBearerBudget('flood_revoked');
 		assert.equal((await apiRequest(ghToken('revoked_member'))).status, 429, 'not served from the known set any more');
+	});
+
+	/** Uses up one client address's own share of the bearer budget. */
+	async function exhaustClientShare(ip: string, label: string): Promise<void> {
+		for (let i = 0; i < IP_GITHUB_CHECK_RATE_MAX; i++) {
+			assert.equal((await apiRequestFrom(ip, ghToken(`${label}_${i}`))).status, 401);
+		}
+		assert.equal((await apiRequestFrom(ip, ghToken(`${label}_over`))).status, 429);
+	}
+
+	test('a revoked token is refused when its client has used up its own share', async () => {
+		const ip = '198.51.100.60';
+		const token = ghToken('revoked_own_share');
+		validTokens.set(token, 960020);
+		assert.equal((await apiRequestFrom(ip, token)).status, 200);
+
+		validTokens.delete(token); // revoked on GitHub
+		advance(TOKEN_CACHE_TTL_MS + 1);
+		await exhaustClientShare(ip, 'own_share');
+		assert.equal((await apiRequestFrom(ip, token)).status, 401);
+	});
+
+	test('a revoked token is refused when the server-wide budget is exhausted', async () => {
+		const token = ghToken('revoked_server_wide');
+		validTokens.set(token, 960021);
+		assert.equal((await apiRequest(token)).status, 200);
+
+		validTokens.delete(token);
+		advance(TOKEN_CACHE_TTL_MS + 1);
+		await exhaustBearerBudget('flood_revoked_server_wide');
+		assert.equal((await apiRequest(token)).status, 401);
+	});
+
+	test('a user removed from the organization is refused while either budget is exhausted', async () => {
+		process.env.ALLOWED_GITHUB_ORG = 'abuse-org';
+		const ip = '198.51.100.61';
+		const tokens = [ghToken('leaver_a'), ghToken('leaver_b')];
+		for (const [i, token] of tokens.entries()) {
+			validTokens.set(token, 960022 + i);
+			orgMembers.add(`user-${960022 + i}`);
+			assert.equal((await apiRequestFrom(ip, token)).status, 200);
+		}
+
+		orgMembers.clear();
+		advance(TOKEN_CACHE_TTL_MS + 1);
+		await exhaustClientShare(ip, 'leaver_share');
+		assert.equal((await apiRequestFrom(ip, tokens[0])).status, 401, 'own share used up');
+		await exhaustBearerBudget('flood_leaver');
+		assert.equal((await apiRequest(tokens[1])).status, 401, 'server-wide budget used up');
+	});
+
+	test('no token is accepted unchecked when the reserve is exhausted too', async () => {
+		const tokens = Array.from({ length: GITHUB_CHECK_KNOWN_BEARER_RATE_MAX + 1 }, (_, i) => ghToken(`reserve_${i}`));
+		for (const [i, token] of tokens.entries()) {
+			if (i === GITHUB_CHECK_BEARER_RATE_MAX) advance(); // they do not all fit in one window
+			validTokens.set(token, 961000 + i);
+			assert.equal((await apiRequest(token)).status, 200);
+		}
+
+		advance(TOKEN_CACHE_TTL_MS + 1);
+		await exhaustBearerBudget('flood_reserve');
+		const last = tokens.pop()!;
+		for (const token of tokens) assert.equal((await apiRequest(token)).status, 200, 'every member in the reserve keeps working');
+		validTokens.delete(last);
+		const callsBefore = githubCalls;
+		const res = await apiRequest(last);
+		assert.equal(res.status, 429);
+		assert.ok(Number(res.headers.get('Retry-After')) >= 1);
+		assert.equal(githubCalls, callsBefore);
+	});
+
+	test('a GitHub outage does not cost a member their claim on the reserved budget', async () => {
+		const token = ghToken('outage_member');
+		validTokens.set(token, 960025);
+		assert.equal((await apiRequest(token)).status, 200);
+
+		advance(TOKEN_CACHE_TTL_MS + 1);
+		userStatus = 503;
+		assert.equal((await apiRequest(token)).status, 401, 'an inconclusive check does not let the token in');
+
+		userStatus = undefined;
+		advance(NEGATIVE_CACHE_TTL_MS + 1);
+		await exhaustBearerBudget('flood_outage');
+		assert.equal((await apiRequest(token)).status, 200);
+	});
+
+	test('concurrent requests with one token share one GitHub check and one unit of budget', async () => {
+		const token = ghToken('concurrent_member');
+		validTokens.set(token, 960026);
+		let release!: () => void;
+		githubGate = new Promise((resolve) => { release = resolve; });
+		const pending = Array.from({ length: IP_GITHUB_CHECK_RATE_MAX + 5 }, () => apiRequestFrom('198.51.100.62', token));
+		await new Promise((resolve) => setImmediate(resolve));
+		release();
+		assert.deepEqual([...new Set((await Promise.all(pending)).map((r) => r.status))], [200]);
+		assert.equal(githubCalls, 1);
 	});
 
 	test('a throttled token is not cached as invalid: it validates once the window resets', async () => {

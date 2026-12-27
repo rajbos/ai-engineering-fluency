@@ -424,6 +424,7 @@ There are no stable member aliases or peer-specific daily rows.
 | Per IP (GitHub identity checks, each of bearer tokens and sign-ins) | 20 / minute |
 | Per user (uploads) | 100 upload requests / hour |
 | Whole server (GitHub identity checks for uncached bearer tokens) | 60 / minute |
+| Whole server (GitHub identity re-checks for recently accepted bearer tokens, once the budget above is used up) | 60 / minute |
 | Whole server (GitHub identity checks for OAuth sign-ins) | 60 / minute |
 
 A GitHub identity check is a call to GitHub to validate a bearer token the server has not
@@ -437,13 +438,16 @@ from locking members out by using up those checks:
 - **Per-path budgets.** Bearer tokens and sign-ins have separate server-wide budgets, so a
   flood of fake upload tokens cannot block sign-in, and the reverse.
 - **Per-address share.** One client address may spend at most 20 checks per minute on
-  each path, well below either server-wide budget.
+  each path, well below any server-wide budget.
 - **Known members keep working.** Tokens in the 10-minute cache are not counted. While the
-  bearer budget is exhausted, a token GitHub accepted in the last 24 hours is still
-  accepted (the server keeps only SHA-256 hashes, never tokens); unknown tokens get `429`
-  with `Retry-After`. A token GitHub rejects is dropped from that set at once; a token
-  revoked on GitHub in the last 24 hours keeps working only while the budget is exhausted,
-  and is refused at its next successful check.
+  bearer budget is exhausted, a token GitHub accepted in the last 24 hours is re-checked
+  from a reserved budget that unknown tokens cannot spend (the server keeps only SHA-256
+  hashes, never tokens); unknown tokens get `429` with `Retry-After`. No token is accepted
+  without a check because a budget ran out, so a token revoked on GitHub, or whose owner
+  left `ALLOWED_GITHUB_ORG`, stops working within 10 minutes during a flood too.
+- **Concurrent requests share one check.** Requests that arrive together with the same
+  token, or from the same signed-in user, wait for one GitHub check instead of each
+  starting their own.
 
 ### Client address behind a proxy
 

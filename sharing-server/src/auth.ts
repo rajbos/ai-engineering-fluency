@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import type { Context, Next } from 'hono';
 import { getUserById, upsertUser, type UserRow } from './db.js';
+import { singleFlight } from './singleFlight.js';
 import { classifyBearerToken, isPlausibleGitHubToken } from './tokenFormat.js';
 import {
 	findActiveUploadToken,
@@ -18,6 +19,7 @@ import {
 	AUTH_MAP_MAX_ENTRIES,
 	AUTH_MAP_SWEEP_INTERVAL_MS,
 	GITHUB_CHECK_BEARER_RATE_MAX,
+	GITHUB_CHECK_KNOWN_BEARER_RATE_MAX,
 	GITHUB_CHECK_OAUTH_RATE_MAX,
 	GITHUB_CHECK_RATE_WINDOW_MS,
 	IP_GITHUB_CHECK_RATE_MAX,
@@ -74,24 +76,36 @@ const ipRateMap = new Map<string, { count: number; resetAt: number }>();
 // Org-membership re-checks for upload-token owners: users.id → { member, expiresAt }
 const orgCheckCache = new Map<number, { member: boolean; expiresAt: number }>();
 
-// Recently validated tokens: SHA-256(token) → { userId, expiresAt }. Accepted while the
-// GitHub-check budget is exhausted, so a flood of unknown tokens cannot lock members out.
-const knownTokens = new Map<string, { userId: number; expiresAt: number }>();
+// Upload-token org re-checks in progress: users.id → whether the user is a member
+const orgChecksInFlight = new Map<number, Promise<boolean>>();
+
+// GitHub token validations in progress: SHA-256(token) → the resolved user
+const tokenChecksInFlight = new Map<string, Promise<UserRow | null>>();
+
+// Recently validated tokens: SHA-256(token) → { expiresAt }. Being known never authenticates
+// a request; it only lets the token be re-checked with GitHub from a reserved budget, so a
+// flood of unknown tokens cannot lock members out.
+const knownTokens = new Map<string, { expiresAt: number }>();
 
 /** What clientIp() returns when the request carries no usable client address. */
 const UNKNOWN_CLIENT = 'unknown';
 
-/** The two GitHub identity-check paths; each has its own budget so neither can starve the other. */
-export type GitHubCheckPath = 'bearer' | 'oauth';
+/**
+ * The GitHub identity-check paths; each has its own budget so none can starve another.
+ * `known-bearer` is the reserve for re-checking bearer tokens GitHub accepted recently.
+ */
+export type GitHubCheckPath = 'bearer' | 'known-bearer' | 'oauth';
 
 const GITHUB_CHECK_PATH_MAX: Record<GitHubCheckPath, number> = {
 	bearer: GITHUB_CHECK_BEARER_RATE_MAX,
+	'known-bearer': GITHUB_CHECK_KNOWN_BEARER_RATE_MAX,
 	oauth: GITHUB_CHECK_OAUTH_RATE_MAX,
 };
 
 // Global (not per-IP) budgets of GitHub identity checks, one per path: the backstop for many addresses.
 const githubCheckWindows: Record<GitHubCheckPath, { count: number; resetAt: number }> = {
 	bearer: { count: 0, resetAt: 0 },
+	'known-bearer': { count: 0, resetAt: 0 },
 	oauth: { count: 0, resetAt: 0 },
 };
 
@@ -102,8 +116,8 @@ const ipGithubCheckMap = new Map<string, { count: number; resetAt: number }>();
  * Spends one unit of the GitHub identity-check budget for `path`, charged to both the
  * client's own share (IP_GITHUB_CHECK_RATE_MAX) and the server-wide budget for that path.
  * Returns false when either is used up: the caller must then refuse the request without
- * calling GitHub. A single client cannot exhaust a server-wide budget, and the bearer and
- * sign-in paths cannot starve each other. `clientKey` should come from `clientIp(c)`;
+ * calling GitHub. A single client cannot exhaust a server-wide budget, and the paths cannot
+ * starve each other. `clientKey` should come from `clientIp(c)`;
  * without one (or with 'unknown') only the server-wide budget applies.
  */
 export function checkGitHubCheckBudget(path: GitHubCheckPath, client?: string): boolean {
@@ -186,10 +200,11 @@ setInterval(sweepExpiredAuthEntries, AUTH_MAP_SWEEP_INTERVAL_MS).unref();
  * Results are cached for 10 minutes (positive) or 1 minute (negative) to reduce
  * outbound GitHub API calls. A string that cannot be a GitHub token (see tokenFormat.ts)
  * is rejected without any lookup. Also returns null, without caching, when the GitHub
- * identity-check budget is exhausted (see GITHUB_CHECK_BEARER_RATE_MAX) and the token was
- * not validated within KNOWN_TOKEN_TTL_MS. Pass `clientKey` (from `clientIp(c)`) to also
- * apply the per-client share of that budget (IP_GITHUB_CHECK_RATE_MAX), as
- * requireBearerAuth does; omitted, only the server-wide budget applies.
+ * identity-check budget is exhausted (see GITHUB_CHECK_BEARER_RATE_MAX) and the token has no
+ * claim on the reserve for known tokens (GITHUB_CHECK_KNOWN_BEARER_RATE_MAX). Pass
+ * `clientKey` (from `clientIp(c)`) to also apply the per-client share of those budgets
+ * (IP_GITHUB_CHECK_RATE_MAX), as requireBearerAuth does; omitted, only the server-wide
+ * budgets apply.
  */
 export async function validateGitHubToken(token: string, clientKey?: string): Promise<UserRow | null> {
 	const result = await resolveGitHubToken(token, clientKey);
@@ -198,22 +213,29 @@ export async function validateGitHubToken(token: string, clientKey?: string): Pr
 
 const THROTTLED = Symbol('throttled');
 
-/** Forgets every cached acceptance of a token GitHub has just rejected. */
-function forgetToken(cacheKey: string): void {
+/** Refuses a token for NEGATIVE_CACHE_TTL_MS without asking GitHub again. */
+function refuseToken(cacheKey: string): void {
 	tokenCache.delete(cacheKey);
-	knownTokens.delete(cacheKey);
 	ensureMapCapacity(negativeCache);
 	negativeCache.set(cacheKey, { bannedUntil: Date.now() + NEGATIVE_CACHE_TTL_MS });
 }
 
+/** Refuses a token GitHub has definitively rejected, and ends its claim on the reserved budget. */
+function forgetToken(cacheKey: string): void {
+	knownTokens.delete(cacheKey);
+	refuseToken(cacheKey);
+}
+
 /**
- * The user behind a token GitHub accepted within KNOWN_TOKEN_TTL_MS, re-read from the
- * database so a removed user is not served from memory. Used only while throttled.
+ * Spends one GitHub check for a bearer token that missed the caches. When the ordinary budget
+ * is used up, a token GitHub accepted within KNOWN_TOKEN_TTL_MS may draw on the reserve, which
+ * unknown tokens cannot touch. Either way the token is then checked with GitHub: an exhausted
+ * budget never turns into an unchecked acceptance (CWE-863).
  */
-function knownTokenUser(cacheKey: string): UserRow | null {
+function spendTokenCheck(cacheKey: string, clientKey: string | undefined): boolean {
+	if (checkGitHubCheckBudget('bearer', clientKey)) { return true; }
 	const known = knownTokens.get(cacheKey);
-	if (!known || known.expiresAt <= Date.now()) return null;
-	return getUserById(known.userId) ?? null;
+	return known !== undefined && known.expiresAt > Date.now() && checkGitHubCheckBudget('known-bearer', clientKey);
 }
 
 /** validateGitHubToken, but reports an exhausted GitHub-check budget as THROTTLED instead of null. */
@@ -235,12 +257,15 @@ async function resolveGitHubToken(token: string, clientKey: string | undefined):
 		return cached.user;
 	}
 
-	// Cache miss: this would call GitHub. When the budget is spent, a token GitHub accepted
-	// recently is still honoured; an unknown one is throttled (not cached as invalid — it may be fine).
-	if (!checkGitHubCheckBudget('bearer', clientKey)) {
-		return knownTokenUser(cacheKey) ?? THROTTLED;
-	}
+	// Cache miss: this calls GitHub. Concurrent requests with the same token share one check,
+	// and only the request that starts it spends budget. Without budget the token is throttled
+	// (not cached as invalid — it may be fine).
+	if (!tokenChecksInFlight.has(cacheKey) && !spendTokenCheck(cacheKey, clientKey)) { return THROTTLED; }
+	return singleFlight(tokenChecksInFlight, cacheKey, () => checkTokenWithGitHub(token, cacheKey));
+}
 
+/** Asks GitHub who `token` belongs to (and whether they are in ALLOWED_GITHUB_ORG) and caches the answer. */
+async function checkTokenWithGitHub(token: string, cacheKey: string): Promise<UserRow | null> {
 	let response: Response;
 	try {
 		response = await fetch('https://api.github.com/user', {
@@ -257,8 +282,10 @@ async function resolveGitHubToken(token: string, clientKey: string | undefined):
 	}
 
 	if (!response.ok) {
-		// Revoked, expired or bogus: drop it from the known set at once.
-		forgetToken(cacheKey);
+		// 401: revoked, expired or bogus, so it leaves the known set at once. Anything else
+		// (rate limit, outage) refuses this request but says nothing about the token.
+		if (response.status === 401) { forgetToken(cacheKey); }
+		else { refuseToken(cacheKey); }
 		return null;
 	}
 
@@ -281,9 +308,10 @@ async function resolveGitHubToken(token: string, clientKey: string | undefined):
 	// Optional org membership check
 	const allowedOrg = process.env.ALLOWED_GITHUB_ORG;
 	if (allowedOrg) {
-		const isMember = await checkOrgMembership(token, data.login, allowedOrg);
-		if (!isMember) {
-			forgetToken(cacheKey);
+		const membership = await checkOrgMembership(token, data.login, allowedOrg);
+		if (membership !== 'member') {
+			if (membership === 'not-member') { forgetToken(cacheKey); }
+			else { refuseToken(cacheKey); }
 			return null;
 		}
 	}
@@ -295,7 +323,7 @@ async function resolveGitHubToken(token: string, clientKey: string | undefined):
 	tokenCache.set(cacheKey, { user, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS });
 	knownTokens.delete(cacheKey); // re-insert so Map order tracks the latest validation
 	ensureMapCapacity(knownTokens);
-	knownTokens.set(cacheKey, { userId: user.id, expiresAt: Date.now() + KNOWN_TOKEN_TTL_MS });
+	knownTokens.set(cacheKey, { expiresAt: Date.now() + KNOWN_TOKEN_TTL_MS });
 	return user;
 }
 
@@ -310,13 +338,15 @@ async function resolveGitHubToken(token: string, clientKey: string | undefined):
  * Falls back to the user's own token if no server PAT is configured (works for
  * orgs with public membership and no SAML enforcement).
  */
-async function checkOrgMembership(userToken: string, username: string, org: string): Promise<boolean> {
+async function checkOrgMembership(userToken: string, username: string, org: string): Promise<OrgMembership> {
 	// Prefer a server-side PAT (already SSO-authorized) so the user's OAuth token
 	// doesn't need read:org or SAML SSO authorization.
 	const usingServerToken = Boolean(process.env.GITHUB_ORG_CHECK_TOKEN);
 	const checkToken = process.env.GITHUB_ORG_CHECK_TOKEN || userToken;
-	return (await orgMembershipStatus(checkToken, username, org, usingServerToken)) === 'member';
+	return orgMembershipStatus(checkToken, username, org, usingServerToken);
 }
+
+export type OrgMembership = 'member' | 'not-member' | 'unknown';
 
 /**
  * GitHub's answer to "is `username` a member of `org`": `member` (204), `not-member` (404),
@@ -325,7 +355,7 @@ async function checkOrgMembership(userToken: string, username: string, org: stri
  */
 export async function orgMembershipStatus(
 	checkToken: string, username: string, org: string, usingServerToken: boolean,
-): Promise<'member' | 'not-member' | 'unknown'> {
+): Promise<OrgMembership> {
 	try {
 		const res = await fetch(`https://api.github.com/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(username)}`, {
 			headers: {
@@ -441,6 +471,7 @@ async function resolveUploadToken(token: string, clientKey: string | undefined):
  *    per user (a removed member is refused within that window);
  *  - without it, it trusts the last membership GitHub confirmed (at dashboard sign-in) for
  *    ORG_VERIFICATION_MAX_AGE_MS, after which the user must sign in again.
+ * Concurrent requests from one user share one check; only the one that starts it spends budget.
  */
 async function confirmOrgMembership(user: UserRow, org: string, clientKey: string | undefined): Promise<boolean | typeof THROTTLED> {
 	const serverToken = process.env.GITHUB_ORG_CHECK_TOKEN;
@@ -449,8 +480,13 @@ async function confirmOrgMembership(user: UserRow, org: string, clientKey: strin
 	}
 	const cached = orgCheckCache.get(user.id);
 	if (cached && cached.expiresAt > Date.now()) return cached.member;
-	if (!checkGitHubCheckBudget('bearer', clientKey)) return THROTTLED;
-	const member = await checkOrgMembership(serverToken, user.github_login, org);
+	if (!orgChecksInFlight.has(user.id) && !checkGitHubCheckBudget('bearer', clientKey)) { return THROTTLED; }
+	return singleFlight(orgChecksInFlight, user.id, () => checkOwnerMembership(user, serverToken, org));
+}
+
+/** Asks GitHub whether an upload token's owner is in `org` and caches the answer. */
+async function checkOwnerMembership(user: UserRow, serverToken: string, org: string): Promise<boolean> {
+	const member = (await checkOrgMembership(serverToken, user.github_login, org)) === 'member';
 	if (member) markOrgVerified(user.id);
 	ensureMapCapacity(orgCheckCache);
 	orgCheckCache.set(user.id, {

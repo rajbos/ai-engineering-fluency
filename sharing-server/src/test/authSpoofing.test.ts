@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Hono } from 'hono';
+import { NEGATIVE_CACHE_TTL_MS } from '../config.js';
 import { closeDb, getUserById, upsertUser, type UserRow } from '../db.js';
 import { resetOrgRecheckForTests, revokeUserSessions } from '../sessionUser.js';
 import {
@@ -372,9 +373,12 @@ describe('org membership re-check for cookie sessions', () => {
 	const ORG = 'ss01-org';
 	let orgCalls: Array<{ url: string; auth: string | null }> = [];
 	let orgStatus: number | 'network-error' = 204;
+	/** When set, GitHub's answer waits for it, so requests can pile up behind a running check. */
+	let orgGate: Promise<void> | undefined;
 	let stub: typeof fetch;
 
 	beforeEach(() => {
+		orgGate = undefined;
 		stub = globalThis.fetch;
 		orgCalls = [];
 		orgStatus = 204;
@@ -385,6 +389,7 @@ describe('org membership re-check for cookie sessions', () => {
 			const url = String(input instanceof Request ? input.url : input);
 			if (url.startsWith('https://api.github.com/orgs/')) {
 				orgCalls.push({ url, auth: new Headers(init?.headers).get('Authorization') });
+				await orgGate;
 				if (orgStatus === 'network-error') throw new Error('stubbed network failure');
 				return new Response(null, { status: orgStatus });
 			}
@@ -440,6 +445,53 @@ describe('org membership re-check for cookie sessions', () => {
 			assert.equal(orgCalls.length, 1, 'retried only after NEGATIVE_CACHE_TTL_MS');
 		});
 	}
+
+	/** Sends `count` requests that all arrive while the first one's membership check is still running. */
+	async function concurrentStatuses(cookie: string, count = 10): Promise<number[]> {
+		let release!: () => void;
+		orgGate = new Promise((resolve) => { release = resolve; });
+		const pending = Array.from({ length: count }, () => app.request('/team', withSession(cookie)));
+		await new Promise((resolve) => setImmediate(resolve));
+		release();
+		return (await Promise.all(pending)).map((r) => r.status);
+	}
+
+	test('concurrent requests from one user share one check', async (t) => {
+		t.after(teardown);
+		const user = upsertUser(951050, 'ss01-org-concurrent', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		assert.deepEqual(await concurrentStatuses(cookie), Array(10).fill(200));
+		assert.equal(orgCalls.length, 1);
+	});
+
+	test('concurrent requests from a removed member are all refused, after one check and one revocation', async (t) => {
+		t.after(teardown);
+		const user = upsertUser(951051, 'ss01-org-concurrent-leaver', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		orgStatus = 404;
+		assert.deepEqual(await concurrentStatuses(cookie), Array(10).fill(302));
+		assert.equal(orgCalls.length, 1);
+		assert.equal(getUserById(user.id)!.session_epoch, user.session_epoch + 1);
+	});
+
+	test('an inconclusive check shared by concurrent requests keeps the session and is retried after NEGATIVE_CACHE_TTL_MS', async (t) => {
+		t.after(teardown);
+		t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+		const user = upsertUser(951052, 'ss01-org-concurrent-unknown', null, null);
+		const cookie = encodeSession(makeClaims(user.id, user.session_epoch));
+		orgStatus = 'network-error';
+		assert.deepEqual(await concurrentStatuses(cookie), Array(10).fill(200));
+		assert.equal(orgCalls.length, 1);
+
+		t.mock.timers.tick(NEGATIVE_CACHE_TTL_MS - 1);
+		assert.equal((await app.request('/team', withSession(cookie))).status, 200);
+		assert.equal(orgCalls.length, 1, 'not retried early');
+
+		t.mock.timers.tick(2);
+		orgStatus = 404;
+		assert.equal((await app.request('/team', withSession(cookie))).status, 302, 'the retry sees the removal');
+		assert.equal(orgCalls.length, 2);
+	});
 
 	test('without GITHUB_ORG_CHECK_TOKEN no re-check is attempted', async (t) => {
 		t.after(teardown);
