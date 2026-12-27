@@ -359,7 +359,7 @@ test('delta: blank and whitespace-only lines before the first event do not hide 
 	};
 	assert.deepEqual(parseSessionFileContent('s.jsonl', clean, len), expected);
 	assert.deepEqual(parseSessionFileContent('s.jsonl', '\n' + clean, len), expected);
-	assert.deepEqual(parseSessionFileContent('s.jsonl', ' \t \n' + clean.replace('\n', '\n  \n'), len), expected);
+	assert.deepEqual(parseSessionFileContent('s.jsonl', ' \t \n' + clean.split('\n').join('\n  \n'), len), expected);
 });
 
 // ----- response text / thinking -----
