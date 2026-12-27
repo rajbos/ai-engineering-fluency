@@ -6,7 +6,7 @@
  * bootstrap-dependent logic lives in helpers.ts.
  */
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
-import { addModelUsage, accumulateCopilotCost, scaleModelUsage, type CopilotCostAccumulator } from '../../src/statsHelpers';
+import { addEditorUsage, addModelUsage, accumulateCopilotCost, scaleModelUsage, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
 import { normalizePathForComparison, refineEditorLabelForInteractionModeSplit, isJetBrainsCopilotSessionFileSync, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
@@ -338,12 +338,6 @@ function addEditorModelUsage(period: PeriodStats, editor: string, modelUsage: Mo
 	addModelUsage(period.editorModelUsage[editor], modelUsage);
 }
 
-function addEditorUsage(period: PeriodStats, editor: string, tokens: number, countsAsSession: boolean): void {
-	period.editorUsage[editor] ??= { tokens: 0, sessions: 0 };
-	period.editorUsage[editor].tokens += tokens;
-	if (countsAsSession) { period.editorUsage[editor].sessions++; }
-}
-
 /** Folds one counted session's turns into the running average (call after `period.sessions++`). */
 function addSessionInteractions(period: PeriodStats, interactions: number): void {
 	const totalInteractions = period.avgInteractionsPerSession * (period.sessions - 1) + interactions;
@@ -388,7 +382,7 @@ export function aggregateIntoPeriod(period: PeriodStats, data: SessionData, frac
 		addSessionInteractions(period, periodInteractions ?? rollupTotals?.interactions ?? Math.round(data.interactions * fraction));
 	}
 
-	addEditorUsage(period, editor, tokens.display, countsAsSession);
+	addEditorUsage(period.editorUsage, editor, tokens.display, undefined, countsAsSession);
 }
 
 // ── Chart payload ─────────────────────────────────────────────────────────────────────────────────────────
