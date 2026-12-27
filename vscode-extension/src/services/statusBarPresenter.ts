@@ -9,6 +9,7 @@ import { aiuToUsd } from '../../../src/hydrafusion';
 import { hasNothingToShow, statusBarCostValues, type StatusBarDisplaySetting, statusBarTokenValues } from '../../../src/statusBarText';
 import type { DetailedStats } from '../../../src/types';
 import { toUtcDayKey } from '../../../src/utils/dayKeys';
+import { escapeMarkdownParagraphs } from '../../../src/utils/markdownText';
 import {
 	anomalyTooltipLines,
 	budgetProgressText,
@@ -118,7 +119,8 @@ export class StatusBarPresenter {
 			tooltip.isTrusted = false;
 			tooltip.appendMarkdown(`**${l10n.t('aiFluencyInsights')}** — ${label} waiting for you\n\n`);
 			if (this.host.insights._topInsightTitle) {
-				tooltip.appendMarkdown(`${this.host.insights._topInsightTitle}\n\n`);
+				// Can carry an automation's name, which comes from local files.
+				tooltip.appendMarkdown(`${escapeMarkdownParagraphs(this.host.insights._topInsightTitle)}\n\n`);
 			}
 			tooltip.appendMarkdown('Click to open the Insights tab');
 			this.insightsStatusBarItem.tooltip = tooltip;
@@ -167,14 +169,16 @@ export class StatusBarPresenter {
 		const svg = generateLoadingSvg(step, this.host._loadingEditors, percentage, this.host.refresher._prevLoadingPercentage);
 		this.host.refresher._prevLoadingPercentage = percentage ?? this.host.refresher._prevLoadingPercentage;
 		const tooltip = new vscode.MarkdownString(`![Loading](data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)})`);
-		tooltip.isTrusted = true;
+		tooltip.isTrusted = false;
 		tooltip.supportThemeIcons = false;
 		return tooltip;
 	}
 
 	buildTooltipMarkdown(detailedStats: DetailedStats): vscode.MarkdownString {
 		const tooltip = new vscode.MarkdownString();
-		tooltip.isTrusted = true;
+		// No command links here, and inline data: images do not need trust. Keep it off: the text
+		// includes session titles, account names and provider names.
+		tooltip.isTrusted = false;
 		tooltip.supportThemeIcons = false;
 		tooltip.appendMarkdown(`#### ${l10n.t('tooltip.title')}`);
 		tooltip.appendMarkdown('\n---\n');

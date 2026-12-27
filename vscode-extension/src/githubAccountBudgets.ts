@@ -10,6 +10,7 @@
  * Pure of any `vscode` import: the authentication API and plan fetcher are injected, so it is
  * unit-testable in Node.
  */
+import { escapeMarkdownText } from '../../src/utils/markdownText';
 
 /** The slice of `vscode.authentication` this module needs. */
 export interface AccountAuthApi {
@@ -230,7 +231,8 @@ export function shouldListAccountBudgets(
 export function formatAccountBudgetLines(budgets: readonly AccountBudget[], labels: AccountBudgetLabels, gaugeShown = true): string[] {
 	if (!shouldListAccountBudgets(budgets, gaugeShown)) { return []; }
 	return budgets.map((b) => {
-		const plan = b.planName ? ` (${b.planName})` : '';
-		return `- **${b.label}**${plan}: ${describeAccountBudget(b, labels)}`;
+		const plan = b.planName ? ` (${escapeMarkdownText(b.planName)})` : '';
+		const summary = describeAccountBudget({ ...b, detail: b.detail === undefined ? undefined : escapeMarkdownText(b.detail) }, labels);
+		return `- **${escapeMarkdownText(b.label)}**${plan}: ${summary}`;
 	});
 }
