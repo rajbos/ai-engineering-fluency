@@ -175,7 +175,7 @@ After editing `src/toolNames.json`:
 
 ## Upstream Sync Reference
 
-The `sync-toolnames` workflow (`.github/workflows/sync-toolnames.yml`) automatically syncs tool IDs from `microsoft/vscode-copilot-chat` with the deterministic script `.github/scripts/sync_toolnames.py` (no AI agent reads the upstream repo). This covers VS Code built-in and Copilot tools. MCP tool names from user sessions are **not** covered by this sync. They arrive as issues: the `add-toolnames` label runs `.github/scripts/generate_toolnames.py`, which names them with a small local model (Ollama, version pinned in `.github/tooling/ollama/Dockerfile`) and opens a PR.
+The `sync-toolnames` workflow (`.github/workflows/sync-toolnames.yml`) automatically syncs tool IDs from `microsoft/vscode-copilot-chat` with the deterministic script `.github/scripts/sync_toolnames.py` (no AI agent reads the upstream repo). This covers VS Code built-in and Copilot tools. MCP tool names from user sessions are **not** covered by this sync. They arrive as issues: the `add-toolnames` label runs `.github/scripts/generate_toolnames.py`, which names them with a small local model (Ollama, version pinned in `tooling/ollama/Dockerfile`) and opens a PR.
 
 ## Antigravity Tool Names
 

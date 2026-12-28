@@ -193,7 +193,7 @@ jobs:
   # Uses a local SLM (Qwen2.5-1.5B via Ollama) to generate friendly names for
   # tool IDs that are missing from toolNames.json, then opens a PR with the
   # new entries. The logic and its tests are in .github/scripts/generate_toolnames.py;
-  # the Ollama version is pinned in .github/tooling/ollama/Dockerfile. The model is
+  # the Ollama version is pinned in tooling/ollama/Dockerfile. The model is
   # not cached: GitHub denies cache writes to jobs started by an issue event, and
   # the download takes about ten seconds.
   # Trigger: label "add-toolnames"

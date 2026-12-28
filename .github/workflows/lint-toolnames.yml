@@ -23,7 +23,7 @@ on:
       - ".github/scripts/*toolnames*.py"
       - ".github/scripts/toolnames_benchmark.json"
       - ".github/scripts/start_ollama.sh"
-      - ".github/tooling/ollama/Dockerfile"
+      - "tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
   push:
     branches: [main]
@@ -32,7 +32,7 @@ on:
       - ".github/scripts/*toolnames*.py"
       - ".github/scripts/toolnames_benchmark.json"
       - ".github/scripts/start_ollama.sh"
-      - ".github/tooling/ollama/Dockerfile"
+      - "tooling/ollama/Dockerfile"
       - ".github/workflows/lint-toolnames.yml"
   workflow_dispatch:
 
@@ -126,7 +126,7 @@ jobs:
         run: |
           # No base (manual run): always test.
           if [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA" HEAD -- \
-              .github/tooling/ollama/Dockerfile \
+              tooling/ollama/Dockerfile \
               .github/scripts/start_ollama.sh \
               .github/scripts/generate_toolnames.py; then
             echo "Ollama version and generator are unchanged; nothing to test."

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Start the Ollama version pinned in .github/tooling/ollama/Dockerfile and wait
+# Start the Ollama version pinned in tooling/ollama/Dockerfile and wait
 # until its API answers on localhost:11434.
 set -euo pipefail
 
-dockerfile="$(dirname "${BASH_SOURCE[0]}")/../tooling/ollama/Dockerfile"
+dockerfile="$(dirname "${BASH_SOURCE[0]}")/../../tooling/ollama/Dockerfile"
 image="$(sed -n 's/^FROM //p' "$dockerfile")"
 if [[ ! "$image" =~ ^ollama/ollama:[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
   echo "::error::Expected one digest-pinned ollama/ollama image in $dockerfile, got: $image"

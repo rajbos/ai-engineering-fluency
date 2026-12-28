@@ -1,8 +1,14 @@
 version: 2
 updates:
+  # Keep manifests out of /.github when they need version updates: Dependabot
+  # accepts changes there from only a few ecosystems (github-actions, and pip
+  # here), and refuses npm and docker with a 400 "invalid or unauthorized
+  # changes" when it opens the PR (dependabot/dependabot-core#15721). That is
+  # why the CI version pins live in /tooling.
+
   # Enable version updates for npm dependencies
   - package-ecosystem: "npm"
-    directories: ["/vscode-extension", "/sharing-server", "/.github/tooling/pnpm"]
+    directories: ["/vscode-extension", "/sharing-server", "/tooling/pnpm"]
     schedule:
       interval: "weekly"
       day: "monday"
@@ -207,7 +213,7 @@ updates:
   # holds the version: Dependabot does not update `services:` images in workflows.
   # lint-toolnames.yml runs the model against the new version on each bump.
   - package-ecosystem: "docker"
-    directory: "/.github/tooling/ollama"
+    directory: "/tooling/ollama"
     schedule:
       interval: "weekly"
       day: "monday"

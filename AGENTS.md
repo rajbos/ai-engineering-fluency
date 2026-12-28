@@ -32,6 +32,8 @@ Run `ls -a` for the live top level.
 ├── github-action/                ← Distributable GitHub Action: per-PR AI-cost comment + repo
 │                                   AI-spend report (docs/specs/pr-ai-cost-action.md)
 ├── scripts/                     ← Build/release/CI helper scripts
+├── tooling/                     ← CI version pins (Ollama image, pnpm); outside .github/ because
+│                                   Dependabot cannot open npm/docker PRs there
 ├── omp-segment/                 ← Oh My Posh prompt segment showing token usage
 ├── assets/ , docs/              ← Brand assets / shared documentation (docs/README.md is the index)
 ├── .vscode/                     ← Settings, tasks, launch configs for human developers
@@ -133,7 +135,7 @@ model attribution (it is empty for delta-format sessions); call
 
 ## Agent Changes to CI and Agent Configuration Need a Human
 
-`.github/workflows/guard-agent-config.yml` fails a PR that touches `.github/**`,
+`.github/workflows/guard-agent-config.yml` fails a PR that touches `.github/**`, `tooling/**`,
 `.claude/**`, `.devcontainer/**`, `.vscode/**` (terminal auto-approve rules and tasks),
 `AGENTS.md` or `CLAUDE.md` and looks agent-authored (agent branch prefix such as
 `claude/`, `copilot/`, `agent-review/`; a bot author other than dependabot or
