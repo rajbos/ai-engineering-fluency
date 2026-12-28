@@ -4,7 +4,8 @@
 # does: workflows and composite actions, the Copilot- and Claude-side
 # instructions/skills/agents, and the devcontainer (whose `initializeCommand`
 # runs on a developer's own machine), and .vscode/ (whose terminal auto-approve
-# rules and tasks decide what runs there without a prompt).
+# rules and tasks decide what runs there without a prompt), and tooling/ (the
+# version pins of tools that workflows run).
 #
 # This file is deliberately ADVISORY. Do not enable "Require review from Code
 # Owners" in branch protection: with a single owner it would block that owner's
@@ -19,6 +20,7 @@
 # anyone wait on a second reviewer.
 
 /.github/       @rajbos
+/tooling/       @rajbos
 /.claude/       @rajbos
 /AGENTS.md      @rajbos
 /CLAUDE.md      @rajbos

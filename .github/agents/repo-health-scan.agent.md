@@ -129,7 +129,7 @@ Rules for every fix:
 - Change only what the finding needs. No drive-by refactors.
 - Do not change exported/public signatures, message contracts between webviews
   and the extension host, or the sharing-server privacy contract.
-- Never modify `.github/**`, `.claude/**`, `.devcontainer/**`, `.vscode/**`,
+- Never modify `.github/**`, `tooling/**`, `.claude/**`, `.devcontainer/**`, `.vscode/**`,
   `AGENTS.md` or `CLAUDE.md` — those need a human (`guard-agent-config.yml` will fail the PR).
 - Never launch a real editor/IDE (`code .`, F5, `runIde`, `devenv`).
 

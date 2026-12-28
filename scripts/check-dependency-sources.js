@@ -56,7 +56,7 @@ const UNPUBLISHED_INTERNAL_NAMES = Object.freeze([
 	'ai-engineering-fluency-pr-ai-cost-action', // github-action/ (used from the repository, not npm)
 	'release-video', // release-video/ (local tool)
 	'copilot-model-scraper', // .github/scripts/ (CI helper)
-	'ci-pnpm-bootstrap', // .github/tooling/pnpm/ (CI helper)
+	'ci-pnpm-bootstrap', // tooling/pnpm/ (CI helper)
 	'azure-storage-loader', // .github/skills/azure-storage-loader/ (skill helper)
 	'workflow-agent-skills-eval', // .github/workflows/dependencies/agent-skills-eval/ (CI helper)
 	'workflow-playwright', // .github/workflows/dependencies/playwright/ (CI helper)
