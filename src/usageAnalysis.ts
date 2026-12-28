@@ -40,7 +40,7 @@ import { isAnalyzable } from './ecosystemAdapter';
 import { addKeyedCount, isUnsafeObjectKey, ownEntry } from './utils/protoGuard';
 import { APPLY_PATCH_TOOLS, applyPatchText, countApplyPatchLines } from './editScopeFromToolCall';
 import { createLatencyHistogram, recordLatencyMs } from './latencyHistogram';
-import { DeltaSessionState, ParsedSessionJson, ResponseItemRaw, SessionRequestRaw, UsageAnalysisDeps, isParsedSessionJson } from './usageAnalysisTypes';
+import { ClaudeEventRaw, DeltaSessionState, ParsedSessionJson, ResponseItemRaw, SelectionRaw, SessionHeaderRaw, SessionRequestRaw, ToolResultBlockRaw, UsageAnalysisDeps, UsageEventRaw, isParsedSessionJson } from './usageAnalysisTypes';
 import { analyzeContentReferences, analyzeRequestContext, analyzeVariableData, deriveConversationPatterns } from './contextReferences';
 import { applyModelTierClassification, calculateModelSwitching } from './modelSwitching';
 import { normalizeExtension, trackEnhancedMetrics, _asuIsDeltaBased } from './enhancedMetrics';
@@ -568,9 +568,9 @@ function processJsonSessionRequests(
  * Read Claude Code session events from a JSONL file for usage analysis.
  * Lightweight: only used internally by analyzeSessionUsage.
  */
-export async function readClaudeCodeEventsForAnalysis(sessionFilePath: string): Promise<any[]> {
+export async function readClaudeCodeEventsForAnalysis(sessionFilePath: string): Promise<ClaudeEventRaw[]> {
 	try {
-		return await readJsonlEventsCached(sessionFilePath, false, () => fs.promises.readFile(sessionFilePath, 'utf8'));
+		return await readJsonlEventsCached(sessionFilePath, false, () => fs.promises.readFile(sessionFilePath, 'utf8')) as ClaudeEventRaw[];
 	} catch {
 		return [];
 	}
@@ -696,8 +696,9 @@ function _asuReconstructAndProcessDeltaState(
 }
 
 /** Read a VS Code `inputState.permissionLevel` value from a kind-0 (header) or kind-1 (patch) delta event. */
-function _asuReadPermissionLevel(delta: any): string | undefined {
-	if (delta?.kind === 0 && typeof delta.v?.inputState?.permissionLevel === 'string') { return delta.v.inputState.permissionLevel; }
+function _asuReadPermissionLevel(delta: UsageEventRaw | null | undefined): string | undefined {
+	const headerLevel = delta?.kind === 0 ? (delta.v as SessionHeaderRaw | null | undefined)?.inputState?.permissionLevel : undefined;
+	if (typeof headerLevel === 'string') { return headerLevel; }
 	if (delta?.kind === 1 && delta.k?.[0] === 'inputState' && delta.k?.[1] === 'permissionLevel' && typeof delta.v === 'string') { return delta.v; }
 	return undefined;
 }
@@ -705,8 +706,7 @@ function _asuReadPermissionLevel(delta: any): string | undefined {
 /** Check if a selection range represents an actual selection (not just cursor position). */
 function _asuCheckImplicitSelection(selections: unknown[], refs: ContextReferenceUsage): void {
 	for (const sel of selections) {
-		 
-		const s = sel as any;
+		const s = sel as SelectionRaw | null | undefined;
 		if (s && (s.startLineNumber !== s.endLineNumber || s.startColumn !== s.endColumn)) {
 			refs.implicitSelection++;
 			break;
@@ -716,18 +716,20 @@ function _asuCheckImplicitSelection(selections: unknown[], refs: ContextReferenc
 
 /** Handle VS Code incremental format kind=0 (session header) events. */
  
-function _asuHandleKind0Event(event: any, analysis: SessionUsageAnalysis, modeState: AsuModeState): void {
-	if (event.kind !== 0 || !event.v?.inputState?.mode) { return; }
-	modeState.sessionMode = getModeType(event.v.inputState.mode);
-	if (!Array.isArray(event.v?.inputState?.selections)) { return; }
-	_asuCheckImplicitSelection(event.v.inputState.selections, analysis.contextReferences);
+function _asuHandleKind0Event(event: UsageEventRaw, analysis: SessionUsageAnalysis, modeState: AsuModeState): void {
+	if (event.kind !== 0) { return; }
+	const inputState = (event.v as SessionHeaderRaw | null | undefined)?.inputState;
+	if (!inputState?.mode) { return; }
+	modeState.sessionMode = getModeType(inputState.mode);
+	if (!Array.isArray(inputState.selections)) { return; }
+	_asuCheckImplicitSelection(inputState.selections, analysis.contextReferences);
 }
 
 /** Handle VS Code incremental format kind=1 (incremental update) events. */
  
-function _asuHandleKind1Event(event: any, analysis: SessionUsageAnalysis, modeState: AsuModeState): void {
+function _asuHandleKind1Event(event: UsageEventRaw, analysis: SessionUsageAnalysis, modeState: AsuModeState): void {
 	if (event.kind !== 1) { return; }
-	if (event.k?.includes('mode') && event.v) { modeState.sessionMode = getModeType(event.v); }
+	if (event.k?.includes('mode') && event.v) { modeState.sessionMode = getModeType(event.v as Parameters<typeof getModeType>[0]); }
 	if (event.k?.includes('selections') && Array.isArray(event.v)) {
 		_asuCheckImplicitSelection(event.v, analysis.contextReferences);
 	}
@@ -771,7 +773,7 @@ function _asuProcessResponseUpdates(items: unknown[], analysis: SessionUsageAnal
 
 /** Process a single request from a kind=2 requests array. */
  
-function _asuProcessRequest(request: any, analysis: SessionUsageAnalysis, sessionMode: string): void {
+function _asuProcessRequest(request: SessionRequestRaw, analysis: SessionUsageAnalysis, sessionMode: string): void {
 	if (request.requestId) { incrementModeUsage(sessionMode, analysis.modeUsage); }
 	if (request.agent?.id) {
 		analysis.toolCalls.total++;
@@ -779,13 +781,13 @@ function _asuProcessRequest(request: any, analysis: SessionUsageAnalysis, sessio
 	}
 	analyzeRequestContext(request, analysis.contextReferences);
 	if (request.response && Array.isArray(request.response)) {
-		_asuProcessResponseItems(request.response, analysis);
+		_asuProcessResponseItems(request.response as ResponseItemRaw[], analysis);
 	}
 }
 
 /** Handle VS Code incremental format kind=2 (batch add) events. */
  
-function _asuHandleKind2Event(event: any, analysis: SessionUsageAnalysis, modeState: AsuModeState, toolNameMap: { [key: string]: string }): void {
+function _asuHandleKind2Event(event: UsageEventRaw, analysis: SessionUsageAnalysis, modeState: AsuModeState, toolNameMap: { [key: string]: string }): void {
 	if (event.kind !== 2) { return; }
 	if (event.k?.[0] === 'requests' && Array.isArray(event.v)) {
 		for (const request of event.v) {
@@ -843,7 +845,7 @@ export function extractInvokedSkillNameFromPlainText(content: unknown): string |
 	return m ? m[1] : null;
 }
 
-function _asuCorrectionUserMessage(event: any): string | undefined {
+function _asuCorrectionUserMessage(event: UsageEventRaw): string | undefined {
 	const content = event.data?.content;
 	if (typeof content !== 'string') { return undefined; }
 	const source = event.data?.source;
@@ -853,7 +855,7 @@ function _asuCorrectionUserMessage(event: any): string | undefined {
 }
 
 /** Create the efficiency turn for a user.message event (with human text for correction detection). */
-function _asuCreateEfficiencyTurn(event: any, cliState: AsuCliState): EfficiencyTurn {
+function _asuCreateEfficiencyTurn(event: UsageEventRaw, cliState: AsuCliState): EfficiencyTurn {
 	return {
 		model: event.model || cliState.defaultModel,
 		toolCalls: [],
@@ -864,7 +866,7 @@ function _asuCreateEfficiencyTurn(event: any, cliState: AsuCliState): Efficiency
 
 /** Handle Copilot CLI events (session.start, session.model_change, user.message). */
 
-function _asuProcessCliEvents(event: any, cliState: AsuCliState, analysis: SessionUsageAnalysis, jetBrainsMode: JetBrainsMode | null): void {
+function _asuProcessCliEvents(event: UsageEventRaw, cliState: AsuCliState, analysis: SessionUsageAnalysis, jetBrainsMode: JetBrainsMode | null): void {
 	if (event.type === 'session.start' && event.data) { _asuHandleSessionStartEvent(event.data as Record<string, unknown>, cliState); }
 	if (event.type === 'session.model_change' && typeof event.data?.newModel === 'string') { cliState.defaultModel = resolveCopilotRouterModel(event.data.newModel, cliState.fusionAuto); }
 	_asuAccumulateAssistantText(event, cliState);
@@ -895,7 +897,7 @@ function _asuExtendTurnWindow(event: { type?: unknown; timestamp?: unknown; data
 }
 
 /** Accumulate assistant.message response text onto the current turn (correction detection only). */
-function _asuAccumulateAssistantText(event: any, cliState: AsuCliState): void {
+function _asuAccumulateAssistantText(event: UsageEventRaw, cliState: AsuCliState): void {
 	if (event.type !== 'assistant.message') { return; }
 	const content = event.data?.content;
 	const turn = cliState.efficiencyTurns[cliState.efficiencyTurns.length - 1];
@@ -904,7 +906,7 @@ function _asuAccumulateAssistantText(event: any, cliState: AsuCliState): void {
 	}
 }
 
-function _asuExtractCliUserMessageText(event: any): string {
+function _asuExtractCliUserMessageText(event: UsageEventRaw): string {
 	if (typeof event?.data?.content === 'string' && event.data.content.trim()) { return event.data.content; }
 	if (typeof event?.data?.message === 'string' && event.data.message.trim()) { return event.data.message; }
 	if (typeof event?.content === 'string' && event.content.trim()) { return event.content; }
@@ -922,7 +924,7 @@ function _asuExtractShellCommandFromArgs(args: unknown): string | undefined {
 	return undefined;
 }
 
-function _asuCollectTaskTurnFromEvent(event: any, currentTurn: TaskTurnSignal | null, taskTurns: TaskTurnSignal[]): TaskTurnSignal | null {
+function _asuCollectTaskTurnFromEvent(event: UsageEventRaw, currentTurn: TaskTurnSignal | null, taskTurns: TaskTurnSignal[]): TaskTurnSignal | null {
 	let nextTurn = currentTurn;
 	if (event.type === 'user.message') {
 		if (nextTurn) { taskTurns.push(nextTurn); }
@@ -942,7 +944,7 @@ function _asuCollectTaskTurnFromEvent(event: any, currentTurn: TaskTurnSignal | 
 
 /** Handle tool.call / tool.result / tool.execution_start events. */
 
-function _asuHandleToolCallEvent(event: any, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
+function _asuHandleToolCallEvent(event: UsageEventRaw, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
 	if (event.type !== 'tool.call' && event.type !== 'tool.result' && event.type !== 'tool.execution_start') { return; }
 	// Events tagged with an MCP server are counted by _asuHandleMcpToolEvent only — never
 	// here as well, otherwise one MCP call would land in both toolCalls and mcpTools.
@@ -966,7 +968,7 @@ function _asuHandleToolCallEvent(event: any, analysis: SessionUsageAnalysis, too
  * `<server>-<tool>` (e.g. `github-mcp-server-get_file_contents`), which `isMcpTool()`
  * does not recognise — so the server tag is the only reliable MCP signal there.
  */
-function _asuEventMcpServerName(event: any, toolNameMap: { [key: string]: string }): string | undefined {
+function _asuEventMcpServerName(event: UsageEventRaw, toolNameMap: { [key: string]: string }): string | undefined {
 	// First non-empty tag wins: a blank `mcpServer` must not mask a valid `mcpServerName`.
 	for (const candidate of [event?.data?.mcpServer, event?.data?.mcpServerName]) {
 		if (typeof candidate === 'string' && candidate.trim()) {
@@ -979,7 +981,7 @@ function _asuEventMcpServerName(event: any, toolNameMap: { [key: string]: string
 
 /** Handle mcp.tool.call events and events with data.mcpServer / data.mcpServerName set. */
  
-function _asuHandleMcpToolEvent(event: any, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
+function _asuHandleMcpToolEvent(event: UsageEventRaw, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
 	const taggedServer = _asuEventMcpServerName(event, toolNameMap);
 	if (event.type !== 'mcp.tool.call' && !taggedServer) { return; }
 	analysis.mcpTools.total++;
@@ -992,7 +994,7 @@ function _asuHandleMcpToolEvent(event: any, analysis: SessionUsageAnalysis, tool
 
 /** Handle tool.call / tool.result / mcp.tool.call events. */
  
-function _asuHandleToolAndMcpEvents(event: any, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
+function _asuHandleToolAndMcpEvents(event: UsageEventRaw, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
 	_asuHandleToolCallEvent(event, analysis, toolNameMap);
 	_asuHandleMcpToolEvent(event, analysis, toolNameMap);
 }
@@ -1013,7 +1015,7 @@ function _asuEnsureEditScope(analysis: SessionUsageAnalysis): void {
 }
 
 /** Handle tool.execution_start — stores pending tool call info for all tools (LOC + output token tracking). */
-function _asuHandleToolStart(event: any, cliState: AsuCliState, toolNameMap: { [key: string]: string }): void {
+function _asuHandleToolStart(event: UsageEventRaw, cliState: AsuCliState, toolNameMap: { [key: string]: string }): void {
 	const { toolCallId, toolName, arguments: args } = event.data ?? {};
 	if (toolCallId && toolName) {
 		const effCall = _asuAppendEfficiencyToolCall(cliState, toolName, args);
@@ -1027,13 +1029,13 @@ function _asuHandleToolStart(event: any, cliState: AsuCliState, toolNameMap: { [
 }
 
 /** Parse an event's ISO timestamp to epoch ms, or undefined when absent/invalid. */
-function _asuEventEpochMs(event: any): number | undefined {
+function _asuEventEpochMs(event: UsageEventRaw): number | undefined {
 	const ts = typeof event?.timestamp === 'string' ? Date.parse(event.timestamp) : NaN;
 	return Number.isNaN(ts) ? undefined : ts;
 }
 
 /** Observed start→complete duration for a pending call, or undefined when either timestamp is missing. */
-function _asuToolDurationMs(pending: AsuPendingToolCall, completeEvent: any): number | undefined {
+function _asuToolDurationMs(pending: AsuPendingToolCall, completeEvent: UsageEventRaw): number | undefined {
 	const completedAt = _asuEventEpochMs(completeEvent);
 	if (pending.startedAt === undefined || completedAt === undefined) { return undefined; }
 	const delta = completedAt - pending.startedAt;
@@ -1087,9 +1089,9 @@ export function extractToolResultText(content: unknown): string {
 	if (typeof content === 'string') { return content; }
 	if (Array.isArray(content)) {
 		// Claude / Copilot CLI blocks carry `text`; JetBrains result blocks carry `value`.
-		return content
-			.filter((b: any) => b?.type === 'text' && (typeof b.text === 'string' || typeof b.value === 'string'))
-			.map((b: any) => (typeof b.text === 'string' ? b.text : b.value) as string)
+		return (content as (ToolResultBlockRaw | null | undefined)[])
+			.filter(b => b?.type === 'text' && (typeof b.text === 'string' || typeof b.value === 'string'))
+			.map(b => (typeof b?.text === 'string' ? b.text : b?.value) as string)
 			.join('');
 	}
 	return '';
@@ -1111,7 +1113,7 @@ export function extractToolExecutionResultText(result: unknown): string {
 }
 
 /** Handle tool.execution_complete — applies LOC tracking for edit/create/apply_patch and counts output tokens for all non-MCP tools. */
-function _asuHandleToolComplete(event: any, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
+function _asuHandleToolComplete(event: UsageEventRaw, cliState: AsuCliState, analysis: SessionUsageAnalysis): void {
 	const { toolCallId, success, result } = event.data ?? {};
 	const pending = toolCallId ? cliState.pendingToolCalls.get(toolCallId) : undefined;
 	if (toolCallId) { cliState.pendingToolCalls.delete(toolCallId); }
@@ -1137,7 +1139,7 @@ function _asuMarkEffCallError(pending: AsuPendingToolCall, success: unknown): vo
 }
 
 /** Handle tool.execution_start / tool.execution_complete for CLI LOC tracking. */
-function _asuHandleCliLocEvent(event: any, cliState: AsuCliState, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
+function _asuHandleCliLocEvent(event: UsageEventRaw, cliState: AsuCliState, analysis: SessionUsageAnalysis, toolNameMap: { [key: string]: string }): void {
 	if (event.type === 'tool.execution_start') { _asuHandleToolStart(event, cliState, toolNameMap); }
 	else if (event.type === 'tool.execution_complete') { _asuHandleToolComplete(event, cliState, analysis); }
 }
@@ -1154,7 +1156,7 @@ function _asuApplyCliLocToEditScope(cliState: AsuCliState, analysis: SessionUsag
 
 /** Dispatch a single JSONL event to the appropriate event handlers. */
  
-function _asuProcessJsonlEvent(event: any, analysis: SessionUsageAnalysis, modeState: AsuModeState, cliState: AsuCliState, jetBrainsMode: JetBrainsMode | null, toolNameMap: { [key: string]: string }): void {
+function _asuProcessJsonlEvent(event: UsageEventRaw, analysis: SessionUsageAnalysis, modeState: AsuModeState, cliState: AsuCliState, jetBrainsMode: JetBrainsMode | null, toolNameMap: { [key: string]: string }): void {
 	_asuHandleKind0Event(event, analysis, modeState);
 	_asuHandleKind1Event(event, analysis, modeState);
 	_asuHandleKind2Event(event, analysis, modeState, toolNameMap);
