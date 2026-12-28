@@ -4,6 +4,8 @@
 
 Track your AI Engineering Fluency — daily and monthly token usage, cost estimates, and productivity insights directly inside VS Code. Reads local session logs and displays today's and monthly usage in the status bar, with rich detail views and optional cloud sync.
 
+Beyond those logs, the extension also reads from GitHub: when VS Code is already signed in to GitHub (for example by GitHub Copilot), the extension reuses that session without prompting and reads your Copilot plan and this month's AI Credit quota from GitHub's API (`copilot_internal/user`), so Copilot usage that never reached this machine's logs (other machines, github.com chat, code review, the cloud agent) still counts toward the month's Copilot cost. Usage Analysis → GitHub uses the same session to list your pull requests and cloud agent sessions. These requests only read from GitHub and send none of your session data. Run **AI Engineering Fluency: Disconnect GitHub** to stop them.
+
 ## Install
 
 [![VS Code Marketplace](https://badgen.net/vs-marketplace/v/RobBos.ai-engineering-fluency)](https://marketplace.visualstudio.com/items?itemName=RobBos.ai-engineering-fluency)
@@ -78,13 +80,25 @@ Supported editors shown in the chart:
 - `Code - Exploration` — Exploration/pre-release builds
 - `VSCodium` — Community-built VS Code distribution
 - `Cursor` — Cursor editor
+- `Copilot CLI` — GitHub Copilot CLI
+- `JetBrains` — JetBrains IDEs with GitHub Copilot
+- `Eclipse` — Eclipse IDE with GitHub Copilot
+- `Continue` — Continue extension
+- `Cline` — Cline extension
+- `Kilo Code` — Kilo Code extension and CLI
 - `OpenCode` — Terminal-based coding agent
 - `Crush` — Terminal-based coding agent
 - `Pi` — Pi CLI coding agent (actual token counts from session JSONL)
 - `Claude Code` — Anthropic CLI/IDE extension (actual API token counts, no estimation)
 - `Gemini CLI` — Google's CLI coding agent (actual token counts from session JSONL)
+- `Antigravity` — Google's agentic IDE and its CLI
+- `Claude Desktop Cowork` — Anthropic's Claude Desktop Cowork sessions
+- `Codex CLI` — OpenAI's terminal coding agent
+- `Mistral Vibe` — Mistral's terminal coding agent
 - `Kiro` — AWS's agentic IDE (tokens estimated from agent execution records; Kiro meters credits, not tokens)
 - `Kiro CLI` — AWS's terminal coding agent (tokens estimated from the session message log)
+- `Devin CLI` — Cognition's terminal coding agent
+- `Hermes` — Hermes Agent
 - `Windsurf` — Windsurf editor (running sessions discovered via Windsurf integration; file fallback available from local Cascade data)
 - `Visual Studio` — Visual Studio IDE (2022+); token counts are **estimated** from prompt and response text length
 
@@ -270,7 +284,7 @@ The extension uses intelligent caching to improve performance:
 
 - Numbers shown use **actual token counts** from the LLM API when available (e.g. Copilot Chat JSONL sessions, OpenCode sessions, and Pi CLI sessions). When actual token data is not available, the extension falls back to **estimates** computed from text in the session logs.
 - If you use multiple machines (or multiple VS Code profiles/windows), local-only mode will only reflect what's on the current machine. The cloud backend improves cross-device coverage.
-- Premium Requests are not tracked.
+- Premium requests (AI Credits) used outside this machine's session logs, such as on other machines, github.com chat, code review or the cloud agent, are known only as one monthly total from GitHub's quota API. They are added to the month's Copilot cost as untracked usage, not attributed to a session or model; the credit ledger on Usage Analysis → GitHub → Billing can split them per day.
 - Dev Containers: Copilot Chat session logs are written to the host machine's user profile (outside the container). The extension currently does not read from host paths, so token tracking will not work inside a Dev Container. Run VS Code locally (outside the container) or mount the host user data directories into the container at the expected locations.
 - Windows with WSL: On Windows the extension also reads Claude Code, Codex CLI, Copilot CLI and Mistral Vibe session files (including Agent of Empires sandbox stores under `~/.vibe/sandbox-v2/`) from WSL distros that are **already running**, via `\wsl.localhost\<distro>`. A stopped distro is never started or read; start it (or run any command in it) and refresh. Docker Desktop's internal distros are skipped. Turn this off with the `aiEngineeringFluency.wsl.scanRunningDistros` setting (or set the `AI_ENGINEERING_FLUENCY_WSL=0` environment variable). Other tools (VS Code Chat, OpenCode, ...) are only seen when they run in the same environment as the VS Code host. For those, either run VS Code from within WSL using the [Remote - WSL extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-wsl) (recommended), or run all tools natively on Windows. See the [VS Code WSL documentation](https://code.visualstudio.com/docs/remote/wsl) for setup instructions.
 - Windsurf sessions are surfaced as virtual `windsurf://trajectory/...` entries. Their underlying `.pb` Cascade files are binary protobuf data, so the text log viewer reveals the backing file instead of rendering the session as plain text.

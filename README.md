@@ -3,7 +3,7 @@
 (Previously known as the "GitHub Copilot Token Tracker")
 ![AI Engineering Fluency](https://raw.githubusercontent.com/rajbos/ai-engineering-fluency/main/assets/AI%20Engineering%20Fluency%20-%20Transparent.png)
 
-Track your GitHub Copilot token usage and AI Fluency across VS Code, Visual Studio, the GitHub Copilot app, and the command line. All data is read from local session logs — nothing leaves your machine unless you opt in to cloud sync, or ask an agent in the GitHub Copilot app about your stats (the numbers it reads are then sent to the model like any other tool result; see [what the agent sees](docs/copilot-app/README.md#what-you-get)).
+Track your GitHub Copilot token usage and AI Fluency across VS Code, Visual Studio, JetBrains IDEs, the GitHub Copilot app, a Windows desktop app, and the command line. Usage is read from local session logs, with one exception for GitHub: when VS Code is already signed in to GitHub (for example by GitHub Copilot), the VS Code extension reuses that session without prompting and reads your Copilot plan and this month's AI Credit quota from GitHub's API (`copilot_internal/user`), so Copilot usage that never reached this machine's logs (other machines, github.com chat, code review, the cloud agent) still counts toward the month's Copilot cost. Usage Analysis → GitHub uses the same session to list your pull requests and cloud agent sessions. These requests only read from GitHub and send none of your session data; the reading is stored in `~/.ai-engineering-fluency/`, where the CLI and the desktop app pick it up without a network call of their own. Run **AI Engineering Fluency: Disconnect GitHub** to stop it. Apart from that, nothing leaves your machine unless you opt in to cloud sync, or ask an agent in the GitHub Copilot app about your stats (the numbers it reads are then sent to the model like any other tool result; see [what the agent sees](docs/copilot-app/README.md#what-you-get)).
 
 [![Build](https://github.com/rajbos/ai-engineering-fluency/actions/workflows/ci.yml/badge.svg)](https://github.com/rajbos/ai-engineering-fluency/actions/workflows/ci.yml) [![Watch the Explainer Video](https://img.shields.io/badge/Watch-Explainer%20Video-FF0000?logo=youtube)](https://youtu.be/Odm3wNursCY)
 
@@ -13,15 +13,22 @@ Track your GitHub Copilot token usage and AI Fluency across VS Code, Visual Stud
 - VSCodium / Cursor
 - GitHub Copilot CLI
 - JetBrains IDEs + GitHub Copilot
+- Eclipse + GitHub Copilot
 - Continue
+- Cline
+- Kilo Code
 - OpenCode
 - Crush
 - Pi CLI (pi.dev)
 - Claude Code (Anthropic)
 - Gemini CLI (Google)
+- Antigravity (Google)
 - Claude Desktop Cowork (Anthropic)
+- Codex CLI (OpenAI)
 - Mistral Vibe
 - Kiro IDE + Kiro CLI (AWS)
+- Devin CLI (Cognition)
+- Hermes Agent
 - Visual Studio + GitHub Copilot
 
 <p align="left">
@@ -33,13 +40,38 @@ Track your GitHub Copilot token usage and AI Fluency across VS Code, Visual Stud
     <img src="assets/tool-logos/github-copilot.svg" alt="GitHub Copilot" title="GitHub Copilot" height="30" />
   </picture>&nbsp;
   <img src="assets/tool-logos/jetbrains.png" alt="JetBrains" title="JetBrains" height="30" />&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tool-logos/eclipse-dark.svg" />
+    <img src="assets/tool-logos/eclipse.svg" alt="Eclipse" title="Eclipse" height="30" />
+  </picture>&nbsp;
   <img src="assets/tool-logos/continue.png" alt="Continue" title="Continue" height="30" />&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tool-logos/cline-dark.svg" />
+    <img src="assets/tool-logos/cline.svg" alt="Cline" title="Cline" height="30" />
+  </picture>&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tool-logos/kilo-dark.svg" />
+    <img src="assets/tool-logos/kilo.svg" alt="Kilo Code" title="Kilo Code" height="30" />
+  </picture>&nbsp;
   <img src="assets/tool-logos/opencode.png" alt="OpenCode" title="OpenCode" height="30" />&nbsp;
   <img src="assets/tool-logos/crush.svg" alt="Crush" title="Crush" height="26" />&nbsp;
   <img src="assets/tool-logos/claude.png" alt="Claude" title="Claude" height="30" />&nbsp;
   <img src="assets/tool-logos/gemini.svg" alt="Gemini" title="Gemini" height="30" />&nbsp;
+  <img src="assets/tool-logos/antigravity.svg" alt="Antigravity" title="Antigravity" height="30" />&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tool-logos/openai-dark.svg" />
+    <img src="assets/tool-logos/openai.svg" alt="OpenAI Codex CLI" title="OpenAI Codex CLI" height="30" />
+  </picture>&nbsp;
   <img src="assets/tool-logos/mistral.png" alt="Mistral" title="Mistral" height="30" />&nbsp;
   <img src="assets/tool-logos/kiro.svg" alt="Kiro" title="Kiro" height="30" />&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tool-logos/devin-dark.svg" />
+    <img src="assets/tool-logos/devin.svg" alt="Devin CLI" title="Devin CLI" height="30" />
+  </picture>&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tool-logos/hermes-dark.svg" />
+    <img src="assets/tool-logos/hermes.svg" alt="Hermes Agent" title="Hermes Agent" height="30" />
+  </picture>&nbsp;
   <img src="assets/tool-logos/visual-studio.svg" alt="Visual Studio" title="Visual Studio" height="30" />
 </p>
 
@@ -109,6 +141,14 @@ Token usage tracking inside Visual Studio 2022+, reading Copilot Chat session fi
 [![Visual Studio Marketplace Installs](https://badgen.net/vs-marketplace/i/RobBos.AIEngineeringFluency)](https://marketplace.visualstudio.com/items?itemName=RobBos.AIEngineeringFluency)
 
 📖 [Full Visual Studio extension documentation](docs/visual-studio/README.md)
+
+---
+
+### 🪟 Desktop App (Windows)
+
+A system-tray app with the same dashboards as the VS Code extension (Details, Token Usage Chart, Usage Analysis, Fluency Score, Diagnostics and more), for when you don't want to open VS Code. Built with Electron, it reuses the extension's webview bundles and the shared session parsing. Windows x64 only for now; download the installer from the newest **Desktop App** release on the [releases page](https://github.com/rajbos/ai-engineering-fluency/releases).
+
+📖 [Desktop app documentation](desktop/README.md)
 
 ---
 
