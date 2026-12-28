@@ -40,6 +40,7 @@ import type { GitHubAccountService } from '../services/githubAccountService';
 import type { InsightsService } from '../services/insightsService';
 import type { LocalViewRegressionRunner } from '../services/localViewRegressionRunner';
 import { StartupNotices } from '../services/startupNotices';
+import type { SyncedUsageService } from '../services/syncedUsageService';
 import type { StatusBarPresenter } from '../services/statusBarPresenter';
 import type { WorktreeService } from '../services/worktreeService';
 import { TtftScanResultCache } from '../ttftAnalysisCache';
@@ -96,6 +97,8 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'checkWebviewSessionFile'>;
 	/** The plain-text diagnostic report. */
 	readonly diagnosticReport: Pick<DiagnosticReportBuilder, 'generateDiagnosticReport'>;
+	/** Usage of other environments, from the user's private repository; off without its setting. */
+	readonly syncedUsage: Pick<SyncedUsageService, 'isEnabled' | 'load'>;
 	readonly backend: BackendFacade | undefined;
 	getRepositoryUrl(): string;
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
@@ -232,9 +235,19 @@ export class DiagnosticsPanel {
       pickFolder: () => this.host.dispatch('pickFolder:diagnostics', () => this.diagHandlePickFolder()),
       analyzeFolder: () => this.host.dispatch('analyzeFolder:diagnostics', () => this.diagHandleAnalyzeFolder(message)),
       analyzeModelUsage: () => this.diagHandleAnalyzeModelUsage(message),
+      // Not behind dispatch(): its in-flight guard would drop the click that allows access while a load runs.
+      loadSyncedUsage: () => this.host.syncedUsage.load(message.signIn === true),
     };
     if (simpleCommands[message.command]) { await simpleCommands[message.command](); return; }
     await this.handleDiagnosticConditionalCommand(message);
+  }
+
+  /** The Environments tab comes and goes with its setting, and an open tab must not keep another repository's usage. */
+  rerenderForSettingChange(): void {
+    const panel = this.host.panels.diagnostics;
+    if (!panel) { return; }
+    panel.webview.html = this.getDiagnosticReportHtml(panel.webview, "Loading...", [], [], [], null);
+    void this.loadDiagnosticDataInBackground(panel);
   }
 
   private async refreshDiagnosticsPanel(): Promise<void> {
@@ -1011,6 +1024,7 @@ export class DiagnosticsPanel {
       // The GitHub Auth tab's first paint. Without it the tab said "Not Authenticated" until the
       // whole diagnostics load finished, even with a session already restored.
       githubAuth: this.host.github.getGitHubAuthStatus(),
+      syncedUsageEnabled: this.host.syncedUsage.isEnabled(),
       ...this.host.navigation.buildAboutGroupData(),
       ...this.host.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");

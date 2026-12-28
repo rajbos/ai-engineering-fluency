@@ -888,6 +888,29 @@
           "expect": "#tab-sessions"
         },
         {
+          "id": "environments",
+          "title": "Environments tab",
+          "steps": [
+            { "click": ".tab[data-tab=\"environments\"]" },
+            { "post": { "command": "syncedUsage", "view": {
+              "checkedAt": "2026-10-15T09:30:00.000Z",
+              "report": {
+                "since": "2026-09-16",
+                "total": { "sessions": 9, "interactions": 212, "tokens": 5310000, "costUsd": 14.2 },
+                "environments": [
+                  { "id": "example-laptop-1", "name": "example-laptop", "type": "local", "thisMachine": true, "sessions": 6, "interactions": 150, "tokens": 3900000, "costUsd": 10.1 },
+                  { "id": "example-vm-1", "name": "example-vm", "type": "container", "thisMachine": false, "sessions": 3, "interactions": 62, "tokens": 1410000, "costUsd": 4.1 }
+                ],
+                "sessions": [
+                  { "environment": "example-vm", "environmentId": "example-vm-1", "thisMachine": false, "session": "abcdef123456789012345678", "title": "Add retry to the example client", "editor": "Claude Code", "repository": "github.com/example/app", "models": ["claude-opus-4.7"], "lastActivity": "2026-10-14T16:20:00.000Z", "interactions": 41, "tokens": 980000, "costUsd": 3.2, "subAgents": 2 },
+                  { "environment": "example-vm", "environmentId": "example-vm-1", "thisMachine": false, "session": "0123456789abcdef01234567", "editor": "Copilot CLI", "models": ["gpt-5.4"], "lastActivity": "2026-10-12", "interactions": 21, "tokens": 430000, "costUsd": 0.9, "subAgents": 0 }
+                ]
+              }
+            } } }
+          ],
+          "expect": "#tab-environments"
+        },
+        {
           "id": "cache",
           "title": "Cache tab",
           "steps": [{ "click": ".tab[data-tab=\"cache\"]" }],

@@ -17,6 +17,7 @@ import { getWindowData } from "../../../../src/webview/shared/dataLoader";
 import { registerMessageHandler } from "../shared/messageHandler";
 import { localize, localizeFormat } from "../shared/localization";
 import type { AccountBudgetView } from "../usage/billingStatsSanitizer";
+import type { SyncedUsageView } from "../../syncedUsageView";
 import { applyWebviewLocale } from "../shared/webviewLocale";
 import { installSurfaceNavigation } from "../shared/surfaceNavigation";
 import {
@@ -28,6 +29,7 @@ import type {
   BackendStorageInfo, CopilotCliOtelComparison, DiagnosticsData, DiagnosticsViewState, GitHubAuthStatus, GlobalStateCounters,
   ModelUsageRow, OtelDeltaPeriod, QuotaEntitlements, SessionFileDetails, SessionFolder, SkippedSessionFileRow,
 } from "./diagnosticsTypes";
+import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
 import { renderFolderAnalysisResults, renderFolderAnalyzerTab } from "./pathAnalyzerTab";
 import { editorCountsFromFiles, renderModelUsageEditorOptions, renderModelUsageResults, renderModelUsageTab } from "./pricingCheckTab";
 import {
@@ -105,6 +107,9 @@ let currentGithubAuth: GitHubAuthStatus | undefined;
 // so activateTab() below can silently no-op on first arrival. Applied once renderLayout() runs.
 let pendingSwitchTabTo: string | undefined;
 let currentModelUsageTimeRange = "all";
+let currentSyncedUsage: SyncedUsageView | undefined;
+/** The Environments tab was opened, so its numbers are kept current. */
+let syncedUsageRequested = false;
 
 function removeSessionFilesSection(reportText: string): string {
   return reportText.replace(SESSION_FILES_SECTION_REGEX, "");
@@ -514,6 +519,7 @@ function activateTab(tabId: string): boolean {
       const resultsDiv = document.getElementById("model-usage-results");
       if (resultsDiv && !resultsDiv.innerHTML.trim()) { triggerModelUsageAnalysis(); }
     }
+    if (tabId === "environments" && !syncedUsageRequested) { requestSyncedUsage(); }
     return true;
   }
   return false;
@@ -524,7 +530,7 @@ const TAB_GROUPS: Record<string, string[]> = {
   // Keep in step with the leaf-tab bars in renderTabBars: a tab rendered in a bar but missing
   // here can never be picked by firstAvailableTabInGroup, and groupOfTab only resolves it by
   // falling through to the "diagnostics" default rather than by actually knowing its group.
-  diagnostics: ["report", "sessions", "cache", "path-analyzer", "model-usage", "otel-delta"],
+  diagnostics: ["report", "sessions", "environments", "cache", "path-analyzer", "model-usage", "otel-delta"],
   settings: ["display", "backend", "github", "debug"],
   about: [...ABOUT_TABS],
 };
@@ -969,6 +975,10 @@ function handleGlobalClickEvent(event: MouseEvent): void {
   if (target.id === "btn-clear-cache" || target.id === "btn-clear-cache-tab") {
     handleClearCacheClick(target);
   }
+  if (target.id === ENVIRONMENTS_CHECK_BUTTON || target.id === ENVIRONMENTS_ACCESS_BUTTON) {
+    // Only the access button may bring up VS Code's sign-in prompt.
+    requestSyncedUsage(target.id === ENVIRONMENTS_ACCESS_BUTTON);
+  }
   if (target.id === "btn-reset-insights-tab") {
     vscode.postMessage({ command: "resetInsightsState" });
   }
@@ -1124,6 +1134,23 @@ function handleOtelComparisonSection(message: DiagMessage): void {
   rerenderOtelDeltaTab();
 }
 
+/** The host answers with `syncedUsage`: first what it already has, then the result of asking GitHub. */
+function requestSyncedUsage(signIn = false): void {
+  syncedUsageRequested = true;
+  vscode.postMessage({ command: "loadSyncedUsage", signIn });
+}
+
+function handleSyncedUsage(message: DiagMessage): void {
+  currentSyncedUsage = message.view as SyncedUsageView;
+  const focusedId = document.activeElement?.id;
+  replaceTabContent("environments", renderEnvironmentsTab(currentSyncedUsage), () => {
+    // The buttons are replaced too; the one just pressed keeps the keyboard focus.
+    if (focusedId === ENVIRONMENTS_CHECK_BUTTON || focusedId === ENVIRONMENTS_ACCESS_BUTTON) {
+      (document.getElementById(focusedId) ?? document.getElementById(ENVIRONMENTS_CHECK_BUTTON))?.focus();
+    }
+  });
+}
+
 function handleDiagnosticDataLoaded(message: DiagMessage): void {
   if (message.accountBudgets !== undefined) { handleAccountBudgetsUpdated(message); }
   handleDiagnosticReport(message);
@@ -1132,6 +1159,7 @@ function handleDiagnosticDataLoaded(message: DiagMessage): void {
   handleCandidatePathsSection(message);
   handleGithubAuthSection(message);
   handleOtelComparisonSection(message);
+  if (syncedUsageRequested && currentSyncedUsage && !currentSyncedUsage.refreshing) { requestSyncedUsage(); }
 }
 
 function handleAccountBudgetsUpdated(message: DiagMessage): void {
@@ -1330,6 +1358,7 @@ const DIAG_MESSAGE_HANDLERS: Record<string, (message: DiagMessage) => void> = {
   modelUsageResult: handleModelUsageResult,
   modelUsageScanProgress: handleModelUsageScanProgress,
   switchTab: handleSwitchTab,
+  syncedUsage: handleSyncedUsage,
 };
 
 function setupMessageHandlers(): void {
@@ -1356,6 +1385,7 @@ ${hasAboutGroup(data) ? aboutGroupButtonHtml() : ''}
 <div class="tabs leaf-tabs" data-group="diagnostics" style="display: flex;">
 <button class="tab active" data-tab="report">📋 Report</button>
 <button class="tab" data-tab="sessions">📁 Session Files (${detailedFiles.length})</button>
+${data.syncedUsageEnabled ? `<button class="tab" data-tab="environments">🖥️ ${escapeHtml(localize('diagnostics.environments.tab'))}</button>` : ''}
 <button class="tab" data-tab="cache">💾 ${escapeHtml(localize('diagnostics.cache.tab'))}</button>
 <button class="tab" data-tab="path-analyzer">🔬 Path Analyzer</button>
 <button class="tab" data-tab="model-usage">🧮 ${escapeHtml(localize('diagnostics.pricingCheck.tab'))}</button>
@@ -1403,6 +1433,7 @@ ${skippedSessionFilesSlotHtml(data.skippedSessionFiles)}
 <div id="session-table-container">${renderSessionTable(detailedFiles, detailedFiles.length === 0)}</div>
 </div>
 
+${data.syncedUsageEnabled ? renderEnvironmentsTab(currentSyncedUsage) : ''}
 ${renderDiagCacheTabHtml(data)}
 <div id="tab-backend" class="tab-content">
 ${renderBackendStoragePanel(data.backendStorageInfo, data.githubAuth)}

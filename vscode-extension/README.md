@@ -35,6 +35,21 @@ Search for **"AI Engineering Fluency"** in the VS Code Extensions panel, or inst
 - **Advanced auth option**: Optional Storage **Shared Key** mode stored in VS Code SecretStorage (never in Settings Sync)
 - **Graceful fallback**: If Azure is unavailable or permissions are missing, local-only mode keeps working
 
+### Usage of Your Other Machines and Containers (Opt-in)
+
+The CLI's [`sync` command](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#sync--sync-to-a-private-repository) uploads the usage of each machine or container to a private GitHub repository you own. The extension can show that usage next to this machine's:
+
+1. Run `ai-engineering-fluency sync` on the other machines.
+2. Set `aiEngineeringFluency.usageSync.repository` to `<owner>/<repository>` in your **user** settings.
+3. Open **Diagnostics → Environments** and, the first time, click **Allow access to the repository**.
+
+The tab shows the last 30 days: totals per environment, and the sessions that ran elsewhere with the name of their environment. A session that two environments uploaded is counted once.
+
+- **Reads only.** Nothing is uploaded, and GitHub is only contacted when you use the tab.
+- **Sign-in:** VS Code's GitHub sign-in with access to your repositories (the `repo` scope). The extension does not store the token. If VS Code uses an account that cannot read the repository, pick another one with **Accounts: Manage Extension Account Preferences** in the Command Palette.
+- **Offline:** the last fetched usage is shown, with the time it was checked.
+- **This view only.** All other views and the fluency score still cover this machine; tool usage of other environments is not uploaded.
+
 ### Reporting & Filtering
 
 - **Details view filters**: Lookback window + Model + Workspace + Machine + (optional) User filters

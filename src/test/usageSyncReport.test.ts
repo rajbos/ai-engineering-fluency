@@ -2,7 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
 import { serializeUsageSyncFile, sha256Hex, type UsageSyncEnvironment, type UsageSyncRow } from '../usageSync';
-import { buildSyncedUsageReport, combineSessions, parseSyncedUsageCopy, refreshSyncedUsage, usageByEnvironment, type SyncedUsageCopy } from '../usageSyncReport';
+import { buildSyncedUsageReport, combineSessions, loadSyncedUsage, parseSyncedUsageCopy, refreshSyncedUsage, usageByEnvironment, type SyncedUsageCopy } from '../usageSyncReport';
 
 const LAPTOP: UsageSyncEnvironment = { id: 'laptop-1', name: 'Laptop', type: 'local' };
 const BOX: UsageSyncEnvironment = { id: 'box-1', name: 'Box', type: 'container' };
@@ -148,4 +148,26 @@ test('sessions are listed most recent first and repositories by cost', () => {
 	const report = buildSyncedUsageReport([{ environment: BOX, rows }], '2026-12-01');
 	assert.deepEqual(report.sessions.map(s => s.session), ['late', 'early']);
 	assert.deepEqual(report.repositories.map(r => r.repository), [undefined, 'github.com/acme/a']);
+});
+
+test('loading returns the new copy and saves it, or the stored one with the reason', async () => {
+	const path = 'usage/v1/box-1/2026-12.json';
+	const { fetchFn } = repository({ [path]: fileText(BOX, '2026-12', [row('a', '2026-12-01', 7)]) }).deps;
+	const saved: string[] = [];
+	const options = { stored: EMPTY, getToken: async () => 't', github: { fetchFn }, now: new Date('2026-12-28T10:00:00Z') };
+
+	const loaded = await loadSyncedUsage({ ...options, save: json => { saved.push(json); } });
+	assert.deepEqual([loaded.problem, loaded.saveFailed, loaded.copy.checkedAt], [undefined, undefined, '2026-12-28T10:00:00.000Z']);
+	assert.deepEqual(parseSyncedUsageCopy(saved[0], 'o/r'), loaded.copy);
+
+	const unsaved = await loadSyncedUsage({ ...options, save: async () => { throw new Error('disk full'); } });
+	assert.deepEqual([unsaved.saveFailed, unsaved.problem, unsaved.copy], [true, undefined, loaded.copy]);
+
+	const stored = loaded.copy;
+	const neverSaved = (): void => { assert.fail('nothing new to save'); };
+	assert.deepEqual(await loadSyncedUsage({ ...options, stored, save: neverSaved, getToken: () => undefined }), { copy: stored, unreadable: [], problem: { kind: 'no-credential' } });
+	const offline = (async () => { throw new TypeError('offline'); }) as unknown as typeof fetch;
+	const failed = await loadSyncedUsage({ ...options, stored, save: neverSaved, github: { fetchFn: offline } });
+	assert.equal(failed.copy, stored);
+	assert.ok(failed.problem?.kind === 'failed' && /could not reach/.test(failed.problem.error.message));
 });

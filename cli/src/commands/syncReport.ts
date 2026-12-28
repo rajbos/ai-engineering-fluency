@@ -17,7 +17,7 @@ import { mkdirPrivateSync } from '../privateFsSync';
 import { ProgressTracker } from '../progress';
 import { collectUsageRows } from './sync';
 import { detectSyncEnvironment, requireSyncRepository, resolveSyncToken, storedInstallationId, SYNC_TOKEN_ENV } from '../usageSyncRun';
-import { buildSyncedUsageReport, parseSyncedUsageCopy, refreshSyncedUsage, usageByEnvironment, type SyncedUsageCopy, type SyncedUsageReport, type SyncedUsageSession } from '../../../src/usageSyncReport';
+import { buildSyncedUsageReport, loadSyncedUsage as loadSyncedUsageCopy, parseSyncedUsageCopy, usageByEnvironment, type SyncedUsageCopy, type SyncedUsageReport, type SyncedUsageSession } from '../../../src/usageSyncReport';
 import type { UsageSyncGithubDeps } from '../../../src/usageSyncGithub';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
@@ -47,23 +47,20 @@ function readIfPresent(file: string): string | undefined {
 
 /** The repository's usage, up to date when GitHub can be reached and else as last seen. Throws when there is neither. */
 export async function loadSyncedUsage({ repository, copyPath, getToken, github }: LoadCopyOptions): Promise<LoadedCopy> {
-	const stored = parseSyncedUsageCopy(copyPath ? readIfPresent(copyPath) : undefined, repository);
-	try {
-		const token = getToken();
-		if (!token) { throw new Error(`no usable GitHub credential found. Sign in to github.com with git, or set ${SYNC_TOKEN_ENV} to a valid token`); }
-		const { copy, unreadable } = await refreshSyncedUsage({ ...github, token }, stored);
-		const warnings = unreadable.map(file => `${file} could not be read; it may need a newer version of this CLI.`);
-		if (copyPath) {
-			try {
-				mkdirPrivateSync(path.dirname(copyPath));
-				writeFileAtomic(copyPath, JSON.stringify(copy));
-			} catch { warnings.push('The local copy of the synced usage could not be saved.'); }
-		}
-		return { copy, warnings };
-	} catch (error) {
-		if (!stored.checkedAt) { throw error; }
-		return { copy: stored, warnings: [`Other environments are shown as of ${stored.checkedAt}: ${(error as Error).message}.`] };
+	const { copy, unreadable, saveFailed, problem } = await loadSyncedUsageCopy({
+		stored: parseSyncedUsageCopy(copyPath ? readIfPresent(copyPath) : undefined, repository),
+		getToken,
+		github,
+		...(copyPath ? { save: json => { mkdirPrivateSync(path.dirname(copyPath)); writeFileAtomic(copyPath, json); } } : {}),
+	});
+	if (problem) {
+		const error = problem.kind === 'failed' ? problem.error : new Error(`no usable GitHub credential found. Sign in to github.com with git, or set ${SYNC_TOKEN_ENV} to a valid token`);
+		if (!copy.checkedAt) { throw error; }
+		return { copy, warnings: [`Other environments are shown as of ${copy.checkedAt}: ${error.message}.`] };
 	}
+	const warnings = unreadable.map(file => `${file} could not be read; it may need a newer version of this CLI.`);
+	if (saveFailed) { warnings.push('The local copy of the synced usage could not be saved.'); }
+	return { copy, warnings };
 }
 
 function positiveInteger(raw: string | undefined, fallback: number, name: string): number {
