@@ -134,6 +134,71 @@ model?: string;
 toolName?: string;
 }
 
+/** An editor selection range in a VS Code session's `inputState.selections`. */
+export interface SelectionRaw {
+	startLineNumber?: number;
+	endLineNumber?: number;
+	startColumn?: number;
+	endColumn?: number;
+}
+
+/** The `v` payload of a VS Code kind-0 (session header) event. */
+export interface SessionHeaderRaw {
+	inputState?: { mode?: { id?: string; kind?: string } | string; selections?: unknown; permissionLevel?: unknown } | null;
+}
+
+/**
+ * One line of a JSONL session as the usage analysis reads it: a VS Code incremental event
+ * (`kind`/`k`/`v`) or a Copilot CLI / JetBrains event (`type`/`data`). Fields that are only
+ * used after a runtime check are `unknown`.
+ */
+export interface UsageEventRaw {
+	kind?: number;
+	k?: unknown[];
+	v?: unknown;
+	type?: string;
+	timestamp?: unknown;
+	agentId?: unknown;
+	model?: string;
+	toolName?: string;
+	content?: unknown;
+	data?: {
+		selectedModel?: unknown;
+		newModel?: unknown;
+		reasoningEffort?: unknown;
+		content?: unknown;
+		message?: unknown;
+		source?: unknown;
+		attachments?: unknown;
+		agentMode?: unknown;
+		agentName?: unknown;
+		agentDisplayName?: unknown;
+		outputTokens?: unknown;
+		toolCallId?: string;
+		toolName?: string;
+		mcpServer?: unknown;
+		mcpServerName?: unknown;
+		arguments?: Record<string, string>;
+		success?: unknown;
+		result?: unknown;
+	};
+}
+
+/** The fields of a Claude Code / Claude Desktop JSONL event that decide how it is handled. */
+export interface ClaudeEventRaw {
+	type?: string;
+	subtype?: string;
+	isSidechain?: boolean;
+	message?: { role?: string };
+}
+
+/** A content block of a tool result: Claude / Copilot CLI blocks carry `text`, JetBrains blocks `value`. */
+export interface ToolResultBlockRaw {
+	type?: unknown;
+	text?: unknown;
+	value?: unknown;
+}
+
 /** Reconstructed delta session state (from applyDelta over JSONL lines) */
 export interface DeltaSessionState {
 	requests?: unknown[];
