@@ -188,6 +188,7 @@ import { StatsRefresher } from './services/statsRefresher';
 import { StatsStore } from './services/statsStore';
 import { CacheClearer } from './services/cacheClearer';
 import { trustedExecutable } from '../../src/utils/trustedExecutable';
+import { plainNotificationText } from './utils/notificationText';
 
 class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	// Cache version - increment this when making changes that require cache invalidation.
@@ -285,7 +286,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		return {
 			search: (q) => this.sessionSearch.search(q),
 			error: (m, e) => this.error(m, e),
-			showError: (m) => { void vscode.window.showErrorMessage(m); },
+			showError: (m) => { void vscode.window.showErrorMessage(plainNotificationText(m)); },
 			dispatch: (k, fn) => this.dispatch(k, fn),
 			checkSessionFile: (f, s) => this.usageAnalysisPanel.checkWebviewSessionFile(f, s),
 			openLogViewer: (f, t) => this.logViewerPanel.showLogViewer(f, t),
@@ -631,7 +632,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 			await busy.track(`command ${commandKey}`, handler);
 		} catch (error) {
 			this.error(`Webview command '${commandKey}' failed`, error);
-			vscode.window.showErrorMessage(`Operation failed: ${error instanceof Error ? error.message : String(error)}`);
+			vscode.window.showErrorMessage(plainNotificationText(`Operation failed: ${error instanceof Error ? error.message : String(error)}`));
 		} finally {
 			this._inFlightCommands.delete(commandKey);
 		}
@@ -816,7 +817,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		} catch (err) {
 			this.log(`🔧 openToolPicker: command failed: ${err instanceof Error ? err.message : String(err)}`);
 			void vscode.window.showErrorMessage(
-				`Could not open tool picker: ${err instanceof Error ? err.message : String(err)}`
+				plainNotificationText(`Could not open tool picker: ${err instanceof Error ? err.message : String(err)}`)
 			);
 		}
 	}
@@ -1372,7 +1373,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 				? path.join(folderPaths[0], '.vscode', 'mcp.json')
 				: path.join(home, '.mcp.json');
 			const choice = await vscode.window.showInformationMessage(
-				`No mcp.json files found. Create ${target}?`,
+				plainNotificationText(`No mcp.json files found. Create ${target}?`),
 				'Create', 'Cancel',
 			);
 			if (choice !== 'Create') { return; }

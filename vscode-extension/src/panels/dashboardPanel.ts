@@ -17,6 +17,7 @@ import { buildCspMeta, getCodiconStylesheetTag, getNonce, openAllowedExternalUrl
 import type { PanelHost } from './panelHost';
 import type { PeriodStatsService } from '../services/periodStatsService';
 import type { StatsStore } from '../services/statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 /** What {@link DashboardPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DashboardPanelHost extends PanelHost {
@@ -245,14 +246,14 @@ export class DashboardPanel {
           `Partial deletion: ${result.deletedCount} deleted, ${result.errors.length} errors`,
         );
         vscode.window.showWarningMessage(
-          `Deleted ${result.deletedCount} entries with ${result.errors.length} errors. Dashboard will refresh.`,
+          plainNotificationText(`Deleted ${result.deletedCount} entries with ${result.errors.length} errors. Dashboard will refresh.`),
         );
       } else {
         this.host.log(
           `✅ Deleted ${result.deletedCount} entries for user "${userId}" in dataset "${datasetId}"`,
         );
         vscode.window.showInformationMessage(
-          `Deleted ${result.deletedCount} data entries for "${userId}".`,
+          plainNotificationText(`Deleted ${result.deletedCount} data entries for "${userId}".`),
         );
       }
 

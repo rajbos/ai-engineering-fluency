@@ -38,6 +38,7 @@ import type { UsageStatsService } from './usageStatsService';
 import type { PeriodStatsService } from './periodStatsService';
 import type { StatsRefresher } from './statsRefresher';
 import type { StatsStore } from './statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 type LocalViewRegressionProbeResult = {
   pass: boolean;
@@ -353,8 +354,8 @@ export class LocalViewRegressionRunner {
 			? `Local view regression passed: ${passed} view(s), ${skipped} skipped. Data source: ${dataSourceLabel}.`
 			: `Local view regression found ${failures} failing view(s). Data source: ${dataSourceLabel}. See the output channel for details.`;
 		const choice = failures === 0
-			? await vscode.window.showInformationMessage(summary, 'Show Output')
-			: await vscode.window.showWarningMessage(summary, 'Show Output');
+			? await vscode.window.showInformationMessage(plainNotificationText(summary), 'Show Output')
+			: await vscode.window.showWarningMessage(plainNotificationText(summary), 'Show Output');
 		if (choice === 'Show Output') { this.host.outputChannel.show(true); }
 	}
 }

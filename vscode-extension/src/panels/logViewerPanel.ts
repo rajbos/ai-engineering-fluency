@@ -13,6 +13,7 @@ import { buildCspMeta, getNonce } from '../utils/webviewUtils';
 import { webviewDocumentLanguage } from '../webviewDocumentLanguage';
 import type { PanelHost } from './panelHost';
 import type { SessionLogReader } from '../services/sessionLogReader';
+import { plainNotificationText } from '../utils/notificationText';
 
 /** What {@link LogViewerPanel} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface LogViewerPanelHost extends PanelHost {
@@ -41,7 +42,7 @@ export class LogViewerPanel {
 			const pbPath = path.join(os.homedir(), '.codeium', 'windsurf', 'cascade', `${trajectoryId}.pb`);
 			const editorLabel = this.host.windsurf.getFamilyEditorName(sessionFilePath);
 			vscode.window.showInformationMessage(
-				`${editorLabel} sessions are stored as binary protobuf files and cannot be viewed as text. The session file is: ${pbPath}`,
+				plainNotificationText(`${editorLabel} sessions are stored as binary protobuf files and cannot be viewed as text. The session file is: ${pbPath}`),
 				'Reveal in Explorer'
 			).then(choice => {
 				if (choice === 'Reveal in Explorer') {
@@ -135,7 +136,7 @@ export class LogViewerPanel {
 			} else {
 				await vscode.window.showTextDocument(vscode.Uri.file(sessionFilePath));
 			}
-		} catch { vscode.window.showErrorMessage('Could not open raw file: ' + sessionFilePath); }
+		} catch { vscode.window.showErrorMessage(plainNotificationText('Could not open raw file: ' + sessionFilePath)); }
 	}
 
 	private logViewerSafeParse(text?: string): any {
@@ -204,7 +205,7 @@ export class LogViewerPanel {
 			const pbPath = path.join(os.homedir(), '.codeium', 'windsurf', 'cascade', `${trajectoryId}.pb`);
 			const editorLabel = this.host.windsurf.getFamilyEditorName(sessionFilePath);
 			vscode.window.showInformationMessage(
-				`${editorLabel} sessions are stored as binary protobuf files and cannot be viewed as text. The session file is: ${pbPath}`,
+				plainNotificationText(`${editorLabel} sessions are stored as binary protobuf files and cannot be viewed as text. The session file is: ${pbPath}`),
 				'Reveal in Explorer'
 			).then(choice => {
 				if (choice === 'Reveal in Explorer') {
@@ -221,7 +222,7 @@ export class LogViewerPanel {
 			// Check if this is a UUID-only file (new Copilot CLI format)
 			if (this.host.isUuidPointerFile(fileContent)) {
 				vscode.window.showInformationMessage(
-					`This file contains only a session ID (${fileContent.trim()}). The actual session data is stored elsewhere in the Copilot CLI format.`
+					plainNotificationText(`This file contains only a session ID (${fileContent.trim()}). The actual session data is stored elsewhere in the Copilot CLI format.`)
 				);
 				return;
 			}

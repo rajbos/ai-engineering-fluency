@@ -17,6 +17,7 @@ import { MANUAL_SYNC_COOLDOWN_MS } from './constants';
 import { RateLimiter } from '../utils/rateLimiter';
 import { t } from '../l10n';
 import { applySettingsAtomically } from './settingsBatch';
+import { plainNotificationText } from '../utils/notificationText';
 
 /** Names the targets a manual sync writes to, for its progress, success and error text. */
 function describeSyncTargets(targets: SyncTargets): string {
@@ -155,7 +156,7 @@ export class BackendCommandHandler {
 				showBackendSuccess(t('backend.syncNow.synced', describeSyncTargets(synced)));
 			}
 			if (skipped || (!synced && !failed)) {
-				vscode.window.showWarningMessage(t('backend.syncNow.nothingSent', skipped ? describeSyncTargets(skipped) : targetLabel));
+				vscode.window.showWarningMessage(plainNotificationText(t('backend.syncNow.nothingSent', skipped ? describeSyncTargets(skipped) : targetLabel)));
 			}
 			if (failed) {
 				throw new Error(t('backend.syncNow.failed', describeSyncTargets(failed)));
@@ -188,7 +189,7 @@ export class BackendCommandHandler {
 				`  Last Updated: ${result.lastUpdated || 'Unknown'}`
 			].join('\n');
 
-			vscode.window.showInformationMessage(summary);
+			vscode.window.showInformationMessage(plainNotificationText(summary));
 		});
 	}
 

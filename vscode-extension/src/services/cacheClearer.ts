@@ -11,6 +11,7 @@ import type { PanelSlots } from '../panels/panelSlots';
 import type { GitHubActivityService } from './githubActivityService';
 import type { StatsRefresher } from './statsRefresher';
 import type { StatsStore } from './statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -103,7 +104,7 @@ export class CacheClearer {
 			}
 		} catch (error) {
 			this.host.error('Error clearing cache:', error);
-			vscode.window.showErrorMessage('Failed to clear cache: ' + error);
+			vscode.window.showErrorMessage(plainNotificationText('Failed to clear cache: ' + error));
 		}
 	}
 

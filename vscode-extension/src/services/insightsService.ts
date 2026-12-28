@@ -24,6 +24,7 @@ import type { StatusBarPresenter } from './statusBarPresenter';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { StatsRefresher } from './statsRefresher';
 import type { StatsStore } from './statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -73,7 +74,7 @@ export class InsightsService {
 		} catch (error) {
 			this.host.error('Error resetting insights state:', error);
 			const errorMsg = error instanceof Error ? error.message : String(error);
-			vscode.window.showErrorMessage(`Failed to reset insights state: ${errorMsg}`);
+			vscode.window.showErrorMessage(plainNotificationText(`Failed to reset insights state: ${errorMsg}`));
 		}
 	}
 

@@ -16,6 +16,7 @@ import { formatDreamsProbeReport, probeCopilotDreams, probeRepositoryDreams, typ
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 import { fetchCopilotPlanInfoPage } from '../githubPrService';
 import { GITHUB_API_HOSTNAME, getGitHubApiEndpoints } from '../githubApiConfig';
+import { plainNotificationText } from '../utils/notificationText';
 
 export const DREAMS_PROBE_SCHEME = 'ai-fluency-dreams-probe';
 
@@ -92,9 +93,9 @@ export function registerCopilotDreamsProbeCommand(context: vscode.ExtensionConte
 		probe: options => probeCopilotDreams({ fetchFn: createRequestFetch(https.request, options.isCancelled), ...options }),
 		showReport: (uri, isCancelled) => openProbeReport(uri, isCancelled),
 		confirmRepoScopeRetry: async (repoSlug, reason) => (await vscode.window.showInformationMessage(
-			reason === 'lookup-404'
+			plainNotificationText(reason === 'lookup-404'
 				? `Copilot Dreaming probe: ${repoSlug} was not found with the read:user sign-in; it may be private. Retry once with GitHub's repo permission? VS Code asks you to approve it.`
-				: `Copilot Dreaming probe: repository runs for ${repoSlug} returned 422 with the read:user sign-in. Retry once with GitHub's repo permission? VS Code asks you to approve it.`,
+				: `Copilot Dreaming probe: repository runs for ${repoSlug} returned 422 with the read:user sign-in. Retry once with GitHub's repo permission? VS Code asks you to approve it.`),
 			RETRY_WITH_REPO,
 		)) === RETRY_WITH_REPO,
 		getRepoScopedSession: async () => {
@@ -436,7 +437,7 @@ export async function runCopilotDreamsProbe(host: CopilotDreamsProbeHost, provid
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		host.log(`Copilot Dreaming probe failed: ${message}`);
-		vscode.window.showErrorMessage(`Copilot Dreaming probe failed: ${message}`);
+		vscode.window.showErrorMessage(plainNotificationText(`Copilot Dreaming probe failed: ${message}`));
 	} finally {
 		watcher?.dispose();
 	}

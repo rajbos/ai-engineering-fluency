@@ -29,6 +29,7 @@ import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { StatsStore } from './statsStore';
 import type { PeriodStatsService } from './periodStatsService';
 import type { DetailsPanel } from '../panels/detailsPanel';
+import { plainNotificationText } from '../utils/notificationText';
 
 /** What {@link GitHubAccountService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface GitHubAccountServiceHost {
@@ -299,7 +300,7 @@ export class GitHubAccountService {
 				this.host.serverMemories.invalidateServerMemoriesCache();
 				await this.host.context.globalState.update('github.signedOutByUser', false);
 				this.host.log(`✅ Successfully authenticated as ${session.account.label}`);
-				vscode.window.showInformationMessage(`GitHub authentication successful! Logged in as ${session.account.label}`);
+				vscode.window.showInformationMessage(plainNotificationText(`GitHub authentication successful! Logged in as ${session.account.label}`));
 				await this.host.context.globalState.update('github.authenticated', true);
 				await this.host.context.globalState.update('github.username', session.account.label);
 				// A fresh sign-in starts with a clean slate: earlier failures were another token's.

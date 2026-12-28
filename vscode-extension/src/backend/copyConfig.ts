@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 import type { BackendSettings } from './settings';
 import { writeClipboardText } from '../utils/clipboard';
+import { plainNotificationText } from '../utils/notificationText';
 
 /**
  * Configuration values to include in the copy payload.
@@ -87,7 +88,7 @@ export async function copyBackendConfigToClipboard(settings: BackendSettings): P
 		return true;
 	} catch (error) {
 		vscode.window.showErrorMessage(
-			`Failed to copy config: ${error instanceof Error ? error.message : String(error)}`
+			plainNotificationText(`Failed to copy config: ${error instanceof Error ? error.message : String(error)}`)
 		);
 		return false;
 	}

@@ -20,6 +20,7 @@ import type { DashboardPanel } from './dashboardPanel';
 import type { PeriodStatsService } from '../services/periodStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
 import type { StatsStore } from '../services/statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -227,7 +228,7 @@ export class ChartPanel {
     await vscode.workspace.fs.writeFile(uri, buffer);
     void (async () => {
       const selection = await vscode.window.showInformationMessage(
-        `Chart image saved to ${uri.fsPath}`,
+        plainNotificationText(`Chart image saved to ${uri.fsPath}`),
         "Open Image",
       );
       if (selection === "Open Image") {
