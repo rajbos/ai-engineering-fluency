@@ -31,6 +31,12 @@ import {
 	refineEditorLabelForInteractionModeSplit,
 	scanWorkspaceCustomizationFiles,
 	detectClaudeCodeEditorVariant,
+	detectVibeSessionEditorVariant,
+	isCopilotAppSessionFile,
+	isJetBrainsCopilotSessionFile,
+	primeJetBrainsCopilotSession,
+	resetVibeSessionEditorVariantCacheForTests,
+	MISTRAL_VIBE_DESKTOP_LABEL,
 } from '../../../src/workspaceHelpers';
 
 function withTmp<T>(fn: (dir: string) => T): T {
@@ -534,4 +540,104 @@ test('refineEditorLabelForInteractionModeSplit: client_name must start its line 
 		assert.equal(refineEditorLabelForInteractionModeSplit(events, 'Claude Code'), 'Claude (VS Code)');
 		assert.equal(refineEditorLabelForInteractionModeSplit(events, 'Cursor'), 'Cursor');
 	} finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── remembered editor variants survive remembering another session ───────────
+// The caches are cleared only when they reach their size bound (50k entries), never on an
+// ordinary insert: a session's recorded entrypoint/runtime never changes, so it is not re-read.
+
+test('detectClaudeCodeEditorVariant: remembering a second session keeps the first one remembered', () => {
+	withTmp(dir => {
+		resetClaudeCodeEditorVariantCacheForTests();
+		const a = path.join(dir, 'a.jsonl');
+		const b = path.join(dir, 'b.jsonl');
+		write(a, '{"entrypoint":"cli"}\n');
+		write(b, '{"entrypoint":"claude-desktop"}\n');
+		assert.equal(detectClaudeCodeEditorVariant(a), 'Claude Code CLI');
+		assert.equal(detectClaudeCodeEditorVariant(b), 'Claude Desktop');
+		write(a, '{"entrypoint":"claude-desktop"}\n');
+		assert.equal(detectClaudeCodeEditorVariant(a), 'Claude Code CLI');
+		resetClaudeCodeEditorVariantCacheForTests();
+	});
+});
+
+test('detectVibeSessionEditorVariant: remembering a second session keeps the first one remembered', () => {
+	withTmp(dir => {
+		resetVibeSessionEditorVariantCacheForTests();
+		const a = path.join(dir, 'logs', 'session', 'a', 'meta.json');
+		const b = path.join(dir, 'logs', 'session', 'b', 'meta.json');
+		write(a, '{"runtime_path":"session_api"}');
+		write(b, '{"runtime_path":"session_api"}');
+		assert.equal(detectVibeSessionEditorVariant(a), MISTRAL_VIBE_DESKTOP_LABEL);
+		assert.equal(detectVibeSessionEditorVariant(b), MISTRAL_VIBE_DESKTOP_LABEL);
+		write(a, '{"runtime_path":"cli"}');
+		assert.equal(detectVibeSessionEditorVariant(a), MISTRAL_VIBE_DESKTOP_LABEL);
+		resetVibeSessionEditorVariantCacheForTests();
+	});
+});
+
+// Metadata reads refuse shared system temp roots, so these fixtures live under the working directory.
+function withLocalTmp<T>(fn: (dir: string) => T): T {
+	const dir = fs.mkdtempSync(path.join(process.cwd(), 'wh-bound2-'));
+	try { return fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+async function withLocalTmpAsync<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+	const dir = fs.mkdtempSync(path.join(process.cwd(), 'wh-bound2-'));
+	try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('primeJetBrainsCopilotSession: priming a second JetBrains session keeps the first one known', async () => {
+	await withLocalTmpAsync(async dir => {
+		const a = path.join(dir, '.copilot', 'session-state', 'a', 'events.jsonl');
+		const b = path.join(dir, '.copilot', 'session-state', 'b', 'events.jsonl');
+		write(a);
+		write(b);
+		write(path.join(path.dirname(a), 'workspace.yaml'), 'client_name: copilot-intellij\n');
+		write(path.join(path.dirname(b), 'workspace.yaml'), 'client_name: copilot-intellij\n');
+		assert.equal(await primeJetBrainsCopilotSession(a), true);
+		assert.equal(await primeJetBrainsCopilotSession(b), true);
+		assert.equal(isJetBrainsCopilotSessionFile(a), true);
+		assert.equal(isJetBrainsCopilotSessionFile(b), true);
+	});
+});
+
+// ── session-store.db#<id> virtual ids cannot escape session-state ────────────
+
+test('isCopilotAppSessionFile: a virtual id that is empty, ".", ".." or contains a separator is rejected', () => {
+	withLocalTmp(dir => {
+		const home = path.join(dir, '.copilot');
+		const marker = 'client_name: github/autopilot\n';
+		// Plant an app marker at every place a malformed id would resolve to.
+		write(path.join(home, 'workspace.yaml'), marker); // session-state/..
+		write(path.join(home, 'session-state', 'workspace.yaml'), marker); // '' and '.'
+		write(path.join(home, 'session-state', 'a', 'b', 'workspace.yaml'), marker); // a/b
+		write(path.join(home, 'session-state', 'a\\c', 'workspace.yaml'), marker); // a\c is one directory name on POSIX
+		write(path.join(home, 'session-state', 'ok', 'workspace.yaml'), marker);
+		const db = path.join(home, 'session-store.db');
+		for (const id of ['', '.', '..', 'a/b', 'a\\c']) {
+			assert.equal(isCopilotAppSessionFile(`${db}#${id}`), false, `id ${JSON.stringify(id)}`);
+		}
+		assert.equal(isCopilotAppSessionFile(`${db}#ok`), true);
+	});
+});
+
+// ── resolveWorkspaceFolderFromSessionPath error path ──────────────────────────
+
+test('resolveWorkspaceFolderFromSessionPath: an unexpected error caches undefined for that workspace id', () => {
+	const sets: Array<[string, string | undefined]> = [];
+	let failed = false;
+	const cache = new class extends Map<string, string | undefined> {
+		override has(key: string): boolean {
+			if (!failed) { failed = true; throw new Error('synthetic cache failure'); }
+			return super.has(key);
+		}
+		override set(key: string, value: string | undefined): this {
+			sets.push([key, value]);
+			return super.set(key, value);
+		}
+	}();
+	// workspaceStorage at index 1 and in the middle of the path.
+	assert.equal(resolveWorkspaceFolderFromSessionPath('u/workspaceStorage/abc/chatSessions/s.json', cache), undefined);
+	assert.deepEqual(sets, [['abc', undefined]]);
 });

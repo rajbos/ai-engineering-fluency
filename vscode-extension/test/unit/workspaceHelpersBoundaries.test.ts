@@ -187,6 +187,25 @@ test('scan: stalenessThresholdDays comes from config when numeric, else defaults
 	});
 });
 
+test('scan: a file exactly at the staleness threshold is not stale; one millisecond past it is', () => {
+	withTmp(dir => {
+		const f = path.join(dir, 'a.txt');
+		write(f);
+		const mtime = new Date('2026-01-01T00:00:00.000Z');
+		fs.utimesSync(f, mtime, mtime);
+		const thresholdMs = 10 * 24 * 60 * 60 * 1000;
+		const realNow = Date.now;
+		const isStaleAt = (now: number): boolean => {
+			Date.now = () => now;
+			try {
+				return withPatterns([{ path: 'a.txt' }], () => scanWorkspaceCustomizationFiles(dir)[0].isStale, { stalenessThresholdDays: 10 });
+			} finally { Date.now = realNow; }
+		};
+		assert.equal(isStaleAt(mtime.getTime() + thresholdMs), false);
+		assert.equal(isStaleAt(mtime.getTime() + thresholdMs + 1), true);
+	});
+});
+
 test('scan: invalid workspace inputs return []', () => {
 	assert.deepEqual(scanWorkspaceCustomizationFiles(''), []);
 	assert.deepEqual(scanWorkspaceCustomizationFiles(path.join(os.tmpdir(), 'wh-does-not-exist-xyz')), []);
