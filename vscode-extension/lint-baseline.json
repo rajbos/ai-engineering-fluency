@@ -34,7 +34,6 @@
 			"src/sessionModelUsage.ts": 8,
 			"src/statsHelpers.ts": 1,
 			"src/tokenEstimation.ts": 1,
-			"src/usageAnalysis.ts": 25,
 			"src/utils/azureErrorClassifier.ts": 5,
 			"src/utils/claudeUserTurns.ts": 5,
 			"src/utils/errors.ts": 1,
