@@ -10,10 +10,10 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: ^2.1.1
-        version: 2.1.11(hono@5.0.2)
+        version: 2.1.13(hono@5.0.3)
       hono:
         specifier: ^5.0.1
-        version: 5.0.2
+        version: 5.0.3
     devDependencies:
       '@types/node':
         specifier: ^26.6.5
@@ -186,8 +186,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@hono/node-server@2.1.11':
-    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
+  '@hono/node-server@2.1.13':
+    resolution: {integrity: sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==}
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
@@ -207,8 +207,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  hono@5.0.2:
-    resolution: {integrity: sha512-vaAqPgcBs82Oe037YZbFX8gzufCZ6iUQWuRRbAdOI1Gw2CWXaJ0Ytdi0BAFyiKfMn6t7HimkOWtpldE9ne547w==}
+  hono@5.0.3:
+    resolution: {integrity: sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw==}
     engines: {node: '>=22.12.0'}
 
   typescript@5.9.3:
@@ -299,9 +299,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hono/node-server@2.1.11(hono@5.0.2)':
+  '@hono/node-server@2.1.13(hono@5.0.3)':
     dependencies:
-      hono: 5.0.2
+      hono: 5.0.3
 
   '@kurkle/color@0.6.6': {}
 
@@ -342,7 +342,7 @@ snapshots:
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
 
-  hono@5.0.2: {}
+  hono@5.0.3: {}
 
   typescript@5.9.3: {}
 
