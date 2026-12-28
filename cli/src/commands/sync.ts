@@ -7,6 +7,7 @@
  *   sync --now           skip that wait (session end, container stop)
  *   sync --quiet         for hooks: print nothing and always exit 0
  *   sync --detach        do the work in a process of its own and return at once
+ *   sync report          show every environment's usage together (syncReport.ts)
  */
 import { Command } from 'commander';
 import chalk from 'chalk';
@@ -18,19 +19,19 @@ import { effectiveTokens, runWithConcurrency, type SessionData } from '../analys
 import { loadCache } from '../cliCache';
 import { dailyRollupsFromCliData } from '../copilotProjectSessions';
 import { getCacheDir } from '../dataDir';
-import { discoverSessionFiles, processSessionFileAndRepository } from '../helpers';
+import { discoverSessionFiles, processSessionFileForSync } from '../helpers';
 import { releaseRefreshLock, tryAcquireRefreshLock } from './segment';
 import { modelPricing, statSessionFile } from '../sessionProcessing';
 import {
 	detectSyncEnvironment,
 	isSyncThrottled,
 	readSyncState,
+	requireSyncRepository,
 	resolveSyncToken,
 	storedInstallationId,
-	syncRepositoryFromEnv,
+	syncTitlesEnabled,
 	uploadUsage,
 	writeSyncState,
-	SYNC_REPO_ENV,
 	SYNC_TOKEN_ENV,
 	type SyncState,
 	type SyncUploadResult,
@@ -40,7 +41,7 @@ import { sessionContributesToTotals } from '../../../src/sessionCounting';
 import { createSessionAttributesCache } from '../../../src/sessionRepository';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../../src/tokenEstimation';
 import type { DailyRollupEntry, ModelUsage } from '../../../src/types';
-import { apportion, dedupeUsageRows, syncSessionId, type UsageSyncEnvironment, type UsageSyncModel, type UsageSyncRow } from '../../../src/usageSync';
+import { apportion, dedupeUsageRows, syncParentSessionId, syncSessionId, syncTitle, withSessionDetails, type UsageSyncEnvironment, type UsageSyncModel, type UsageSyncRow } from '../../../src/usageSync';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 import { repositoryIdentity } from '../../../src/workspaceGrouping';
 
@@ -132,7 +133,7 @@ function hasCounts(row: UsageSyncRow): boolean {
 }
 
 /** One row per day the session was used. */
-export function sessionUsageRows(data: SessionData, repository: string | undefined, homeDir: string = os.homedir()): UsageSyncRow[] {
+export function sessionUsageRows(data: SessionData, repository: string | undefined, homeDir: string = os.homedir(), withTitle: boolean = syncTitlesEnabled()): UsageSyncRow[] {
 	const exactCost = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
 	const session = syncSessionId(data.file, homeDir);
 	// Drops local remotes and any credential in the URL.
@@ -145,7 +146,7 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 	const turns = apportion(Math.max(0, data.interactions), days.map(([, rollup]) => rollup.interactions), fractions);
 	const tokens = apportion(total, days.map(([, rollup]) => (useActual ? rollup.actualTokens : rollup.tokens)), fractions);
 	const models = dayModels(days.map(([, rollup]) => rollup), data.modelUsage, fractions);
-	return days
+	const rows = days
 		.map(([day, rollup], i): UsageSyncRow => ({
 			session,
 			day,
@@ -157,6 +158,11 @@ export function sessionUsageRows(data: SessionData, repository: string | undefin
 			models: syncModels(models[i]),
 		}))
 		.filter(hasCounts);
+	return withSessionDetails(rows, {
+		title: withTitle ? syncTitle(data.syncDetails?.title) : undefined,
+		lastActivity: data.syncDetails?.lastActivity,
+		parent: syncParentSessionId(data.file, homeDir),
+	});
 }
 
 /** Whether a file without a parse holds something: an empty or deleted one has nothing to miss. */
@@ -165,7 +171,7 @@ async function isUnreadable(file: string): Promise<boolean> {
 }
 
 /** The rows of these session files, and how many could not be read. `parse` is only replaced in tests. */
-export async function collectUsageRows(files: string[], parse: typeof processSessionFileAndRepository = processSessionFileAndRepository): Promise<{ rows: UsageSyncRow[]; unreadable: number }> {
+export async function collectUsageRows(files: string[], parse: typeof processSessionFileForSync = processSessionFileForSync): Promise<{ rows: UsageSyncRow[]; unreadable: number }> {
 	const walkCache = createSessionAttributesCache();
 	let unreadable = 0;
 	const perFile = await runWithConcurrency(files, async file => {
@@ -235,10 +241,7 @@ function describeResult(result: SyncResult, repository: string): { text: string;
 
 async function syncAction(options: SyncOptions, command: Command): Promise<void> {
 	const globals = command.parent?.opts() ?? {};
-	const repository = syncRepositoryFromEnv();
-	if (!repository) {
-		throw new Error(`Sync is off. Set ${SYNC_REPO_ENV}=<owner>/<repository> to a private GitHub repository you own.`);
-	}
+	const repository = requireSyncRepository();
 	if (options.detach) {
 		// Checked here too, so a throttled run costs no extra process. Without the lock this may not
 		// create an ID; an installation that has none has never synced and is not throttled.

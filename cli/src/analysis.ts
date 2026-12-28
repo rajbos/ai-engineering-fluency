@@ -93,6 +93,13 @@ export interface SessionData {
 	 */
 	dailyExactUsage?: Record<string, DailyExactUsage>;
 	viewAttributesResolved?: true;
+	/** What `sync` uploads about the session beyond its numbers, set once it was looked up (see processSessionFileForSync). */
+	syncDetails?: {
+		title?: string;
+		lastActivity?: string;
+		/** DB-backed sessions: the session's own last-activity time these were read at, as `viewActivityMs`. */
+		activityMs?: number;
+	};
 	/** `repository` was looked up without the other view attributes (sessions outside the recent window). */
 	repositoryResolved?: true;
 	/**

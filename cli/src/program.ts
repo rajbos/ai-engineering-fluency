@@ -26,11 +26,15 @@ import { budgetCommand } from './commands/budget';
 import { backlogCommand } from './commands/backlog';
 import { creditLedgerCommand } from './commands/creditLedger';
 import { syncCommand } from './commands/sync';
+import { syncReportCommand } from './commands/syncReport';
 import { loadCache, saveCache, saveCacheOnSignals, disableCache } from './helpers';
 import { setWslScanDisabled } from '../../src/wslDiscovery';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const packageJson = require('../package.json');
+
+// Once per process, as createProgram() can run more often.
+syncCommand.addCommand(syncReportCommand);
 
 export function createProgram(): Command {
 	const program = new Command();

@@ -8,8 +8,11 @@ import {
 	parseUsageSyncFile,
 	serializeUsageSyncFile,
 	syncEnvironmentId,
+	syncParentSessionId,
 	syncSessionId,
+	syncTitle,
 	usageSyncPath,
+	withSessionDetails,
 	type UsageSyncFile,
 	type UsageSyncRow,
 } from '../usageSync';
@@ -41,6 +44,27 @@ test('a log keeps its ID in a folder with a UUID in its name, and when WSL is re
 test('a sub-agent log has another ID than its parent session', () => {
 	const base = `/home/a/.claude/projects/p/${UUID}`;
 	assert.notEqual(syncSessionId(`${base}.jsonl`, '/home/a'), syncSessionId(`${base}/subagents/agent-1.jsonl`, '/home/a'));
+});
+
+test('a sub-agent log names its parent session, however deep it is stored', () => {
+	const parent = syncSessionId(`/home/a/.claude/projects/p/${UUID}.jsonl`, '/home/a');
+	assert.equal(syncParentSessionId(`/root/.claude/projects/q/${UUID}/subagents/workflows/w1/agent-1.jsonl`, '/root'), parent);
+	assert.equal(syncParentSessionId(`C:\\Users\\a\\.claude\\projects\\p\\${UUID}\\subagents\\agent-1.jsonl`, 'C:\\Users\\a'), parent);
+	assert.equal(syncParentSessionId(`/home/a/.claude/projects/p/${UUID}.jsonl`, '/home/a'), undefined);
+	assert.equal(syncParentSessionId(`/home/subagents/.claude/projects/p/${UUID}.jsonl`, '/home/subagents'), undefined);
+});
+
+test('a title is one line of limited length, and an empty one is left out', () => {
+	assert.equal(syncTitle(' Repair\n\u001b login '), 'Repair login');
+	assert.equal(syncTitle('é'.repeat(120)), 'é'.repeat(120));
+	assert.equal(syncTitle('😀'.repeat(121)), `${'😀'.repeat(119)}…`);
+	for (const empty of [undefined, '', ' \n']) { assert.equal(syncTitle(empty), undefined); }
+});
+
+test('session details are on the last day only, and unknown ones are left out', () => {
+	const rows = [row('a', '2026-12-02', 1), row('a', '2026-11-30', 1)];
+	assert.deepEqual(withSessionDetails(rows, { title: 'T', lastActivity: undefined }), [{ ...rows[0], title: 'T' }, rows[1]]);
+	assert.deepEqual(withSessionDetails([], { title: 'T' }), []);
 });
 
 test('a session has one ID in every form its tool stores it in', () => {
@@ -127,6 +151,13 @@ test('a file survives a round trip and has one row per line', () => {
 	}
 });
 
+test('fields of a newer client survive a rewrite by one that does not know them', () => {
+	const newer = { ...row('other', '2026-12-01', 1), title: 'T', later: 'kept' };
+	const file = { version: 1, environment: { id: 'e', name: 'E', type: 'local' }, month: '2026-12', updatedAt: 'x', rows: [newer] };
+	const merged = mergeUsageRows(parseUsageSyncFile(JSON.stringify(file)).rows, [row('mine', '2026-12-02', 2)], '2026-12');
+	assert.deepEqual(merged[0], newer);
+});
+
 test('a stored file that cannot be understood is refused, so it is not overwritten', () => {
 	const head = { version: 1, month: '2026-12' };
 	assert.throws(() => parseUsageSyncFile('{'), /not valid JSON/);
@@ -134,7 +165,7 @@ test('a stored file that cannot be understood is refused, so it is not overwritt
 	const good = row('a', '2026-12-01', 1);
 	assert.equal(parseUsageSyncFile(JSON.stringify({ ...head, rows: [good] })).rows.length, 1);
 	const damaged = [
-		{ costUsd: undefined }, { costUsd: null }, { tokens: -1 }, { interactions: '3' }, { editor: undefined }, { repository: 7 }, { day: '2026-11-01' },
+		{ costUsd: undefined }, { costUsd: null }, { tokens: -1 }, { interactions: '3' }, { editor: undefined }, { repository: 7 }, { title: 7 }, { lastActivity: '' }, { parent: {} }, { day: '2026-11-01' },
 		{ models: [] }, { models: { m: null } }, { models: { m: { inputTokens: 1 } } }, { models: { m: { inputTokens: 1, outputTokens: 1, cachedReadTokens: 'x' } } },
 	];
 	for (const change of damaged) {

@@ -1,9 +1,9 @@
 ---
 title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 status: in progress
-version: 0.2
+version: 0.3
 ---
 
 # Private-repository usage sync
@@ -12,9 +12,10 @@ People who run Claude Code or GitHub Copilot CLI in containers have their usage 
 machines that may not exist tomorrow. This design collects it in **a private GitHub repository
 the user owns**: no server to run, no cost, and nobody else's infrastructure.
 
-> **Status: step 1 of the [build order](#build-order) is done.** The CLI has a
-> [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) that uploads usage.
-> There is no combined view yet, and parts marked _(planned)_ do not work today.
+> **Status: step 1 of the [build order](#build-order) is done, and step 2 for the CLI.** The CLI's
+> [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) uploads usage and
+> `sync report` shows all environments together. The VS Code extension does not read the
+> repository yet, and parts marked _(planned)_ do not work today.
 
 ## How it works
 
@@ -43,8 +44,20 @@ recorded it, else an estimate), the editor or CLI, tokens per model, plus
 | Repository (normalized git remote) | `/workspaces/foo` and `C:\code\foo` count as one repository |
 | Environment name and type (`local`, `wsl`, `container`, `devcontainer`, `codespace`, `ci`) | Split usage by where it ran. Stored once per file |
 | Session ID, hashed | Removes duplicates, see below |
+| Session title | Recognize a session that ran elsewhere. Claude Code only, see below |
+| Time of the last activity | Sort sessions |
+| Parent session ID, hashed, for sub-agents | Count a sub-agent as part of its session |
 
 Prompts, responses, file names and local paths are never stored.
+
+**Titles:** a title is the name Claude Code generated or the user chose. A generated one can say what
+a prompt was about, so `AI_ENGINEERING_FLUENCY_SYNC_TITLES=off` leaves titles out. Other tools' titles
+are not uploaded: several fall back to the first words of the prompt.
+
+**Compatibility:** the last three fields are optional, and the file version stays 1. They are stored
+on the row of the session's last day only, so a new turn does not rewrite older months. A client that
+does not know them keeps them for sessions it does not have itself, and drops them for its own. A
+newer client adds them for every session whose log still exists, at its first sync.
 
 ### Rules that prevent wrong totals
 
@@ -56,6 +69,19 @@ Prompts, responses, file names and local paths are never stored.
 2. **Never drop a stored session because it is gone locally.** Transcripts get cleaned up, and
    a rebuilt container starts empty. A session that is still there replaces all its stored rows,
    in every month: without local state, each month that has a file is checked once.
+
+### Reading it back
+
+`src/usageSyncReport.ts` does this for any host; `sync report` is the first one to use it.
+
+- One request lists all files with their content hash (`git/trees`). Only files whose hash changed are
+  fetched. The copy is kept in `usage-sync-remote.json`, and is used as it is when GitHub cannot be reached.
+- This machine's part is not taken from the repository as it is: its current sessions replace the
+  uploaded ones, and uploaded sessions whose logs are gone are kept. So it is up to date before a
+  sync, and never added to itself. Then rule 1 applies over all environments.
+- A file that cannot be read, for example from a newer version, keeps its last readable content and is
+  reported.
+- Fluency scores and tool usage of other environments are not available: they are not uploaded.
 
 ## When to sync
 
@@ -242,7 +268,8 @@ that sync is off is _(planned)_.
 ## Build order
 
 1. **Done:** `sync` with the file format, merge rules and credential lookup, plus tests.
-2. Combined view by repository and environment.
+2. Combined view by repository and environment. **Done in the CLI** (`sync report`). To do: the VS Code
+   extension, which needs a setting for the repository and a credential.
 3. `sync setup` and `sync install-hooks`.
 4. Dev container Feature with the entrypoint wrapper, tested against `docker stop`.
 
