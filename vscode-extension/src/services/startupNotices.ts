@@ -15,6 +15,7 @@ import type { EfficiencyPanel } from '../panels/efficiencyPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import type { UsageStatsService } from './usageStatsService';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -220,9 +221,9 @@ export class StartupNotices {
 		this.host.log(`🆕 New editor${editorsToNotify.length > 1 ? 's' : ''} discovered: ${names}`);
 		if (!(await this.host.notifyBudget.tryClaim('newEditor'))) { return; } // today's notification was already used
 		void vscode.window.showInformationMessage(
-			editorsToNotify.length === 1
+			plainNotificationText(editorsToNotify.length === 1
 				? `🆕 New editor detected: ${editorsToNotify[0]}. New session data from this editor is now included in your stats.`
-				: `🆕 New editors detected: ${names}. New session data from these editors is now included in your stats.`
+				: `🆕 New editors detected: ${names}. New session data from these editors is now included in your stats.`)
 		);
 	}
 }

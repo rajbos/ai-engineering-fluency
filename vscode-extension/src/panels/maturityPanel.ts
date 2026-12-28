@@ -20,6 +20,7 @@ import type { DashboardPanel } from './dashboardPanel';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
 import type { PeriodStatsService } from '../services/periodStatsService';
 import type { StatsStore } from '../services/statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -148,14 +149,14 @@ export class MaturityPanel {
 			await this.host.hookManager.installHook(hookId);
 			const hooksDir = this.host.hookManager.getHooksDirectory();
 			const choice = await vscode.window.showInformationMessage(
-				`✅ Session reminder installed. Hook scripts written to ${hooksDir} — they will activate in your next Copilot agent session.`,
+				plainNotificationText(`✅ Session reminder installed. Hook scripts written to ${hooksDir} — they will activate in your next Copilot agent session.`),
 				'Open Hooks Folder'
 			);
 			if (choice === 'Open Hooks Folder') {
 				await vscode.env.openExternal(vscode.Uri.file(hooksDir));
 			}
 		} catch (err) {
-			vscode.window.showErrorMessage(`Failed to install hook: ${err instanceof Error ? err.message : String(err)}`);
+			vscode.window.showErrorMessage(plainNotificationText(`Failed to install hook: ${err instanceof Error ? err.message : String(err)}`));
 		}
 		await this.refreshMaturityPanel();
 	}
@@ -163,9 +164,9 @@ export class MaturityPanel {
 	private async maturityHandleUninstallHook(hookId: string): Promise<void> {
 		try {
 			await this.host.hookManager.uninstallHook(hookId);
-			vscode.window.showInformationMessage(`Removed session reminder for "${hookId}".`);
+			vscode.window.showInformationMessage(plainNotificationText(`Removed session reminder for "${hookId}".`));
 		} catch (err) {
-			vscode.window.showErrorMessage(`Failed to remove hook: ${err instanceof Error ? err.message : String(err)}`);
+			vscode.window.showErrorMessage(plainNotificationText(`Failed to remove hook: ${err instanceof Error ? err.message : String(err)}`));
 		}
 		await this.refreshMaturityPanel();
 	}
@@ -300,11 +301,11 @@ private async resetDismissedFluencyTips(): Promise<void> {
       }
       const pdfBuffer = Buffer.from(pdf.output("arraybuffer"));
       await vscode.workspace.fs.writeFile(uri, pdfBuffer);
-      void (async () => { const sel = await vscode.window.showInformationMessage(`Fluency Score PDF saved to ${uri.fsPath}`, "Open PDF"); if (sel === "Open PDF") { void vscode.env.openExternal(uri); } })();
+      void (async () => { const sel = await vscode.window.showInformationMessage(plainNotificationText(`Fluency Score PDF saved to ${uri.fsPath}`), "Open PDF"); if (sel === "Open PDF") { void vscode.env.openExternal(uri); } })();
       this.host.log(`Fluency Score PDF exported to ${uri.fsPath}`);
     } catch (error) {
       this.host.error("Failed to export PDF", error instanceof Error ? error : new Error(String(error)));
-      void vscode.window.showErrorMessage(`Failed to export PDF: ${error instanceof Error ? error.message : String(error)}`);
+      void vscode.window.showErrorMessage(plainNotificationText(`Failed to export PDF: ${error instanceof Error ? error.message : String(error)}`));
     }
   }
 
@@ -337,11 +338,11 @@ private async resetDismissedFluencyTips(): Promise<void> {
       for (const img of images) { this.pptxAddImageSlide(pptx, img.dataUrl, slideW, slideH, maxW, maxH); }
       const pptxBuffer = (await pptx.write({ outputType: "nodebuffer" })) as Buffer;
       await vscode.workspace.fs.writeFile(uri, pptxBuffer);
-      void (async () => { const sel = await vscode.window.showInformationMessage(`Fluency Score PPTX saved to ${uri.fsPath}`, "Open File"); if (sel === "Open File") { void vscode.env.openExternal(uri); } })();
+      void (async () => { const sel = await vscode.window.showInformationMessage(plainNotificationText(`Fluency Score PPTX saved to ${uri.fsPath}`), "Open File"); if (sel === "Open File") { void vscode.env.openExternal(uri); } })();
       this.host.log(`Fluency Score PPTX exported to ${uri.fsPath}`);
     } catch (error) {
       this.host.error("Failed to export PPTX", error instanceof Error ? error : new Error(String(error)));
-      void vscode.window.showErrorMessage(`Failed to export PPTX: ${error instanceof Error ? error.message : String(error)}`);
+      void vscode.window.showErrorMessage(plainNotificationText(`Failed to export PPTX: ${error instanceof Error ? error.message : String(error)}`));
     }
   }
 

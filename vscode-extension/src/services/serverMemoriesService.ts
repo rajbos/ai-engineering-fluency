@@ -33,6 +33,7 @@ import {
 } from '../serverMemoriesPolicy';
 import { t as l10nT } from '../l10n';
 import type { GitHubAccountService } from './githubAccountService';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -464,7 +465,7 @@ export class ServerMemoriesService {
 		const repoRoot = this._serverMemoriesRepoRoot;
 		if (!analysis || !repoRoot || !this.ensureServerMemoriesContextCurrent(repoRoot, 'open')) { return; }
 		if (!_isOpenableCitedDocument(analysis, repoRelativePath, _createRepoRegularFileCheck(repoRoot))) {
-			void vscode.window.showWarningMessage(l10n.t('serverMemories.openRefused', repoRelativePath));
+			void vscode.window.showWarningMessage(plainNotificationText(l10n.t('serverMemories.openRefused', repoRelativePath)));
 			return;
 		}
 		const path = require('path') as typeof import('path');
@@ -505,9 +506,9 @@ export class ServerMemoriesService {
 			return;
 		}
 		if (result.reason === 'no-safe-target') {
-			void vscode.window.showWarningMessage(result.blockedPath
+			void vscode.window.showWarningMessage(plainNotificationText(result.blockedPath
 				? l10n.t('serverMemories.draftBlocked', result.blockedPath)
-				: l10n.t('serverMemories.draftNoTarget'));
+				: l10n.t('serverMemories.draftNoTarget')));
 		}
 		if (result.reason === 'no-live-source') {
 			// The checkout changed, not the memories: none of the group's cited files is a regular

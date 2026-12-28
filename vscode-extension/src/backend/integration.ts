@@ -6,6 +6,7 @@
 import * as vscode from 'vscode';
 import type { BackendSettings } from './settings';
 import type { BackendFacade } from './facade';
+import { plainNotificationText } from '../utils/notificationText';
 
 /**
  * Shows a backend error message to the user with appropriate context.
@@ -16,7 +17,7 @@ export function showBackendError(message: string, settings?: BackendSettings): v
 	const contextInfo = settings 
 		? ` (Storage: ${settings.storageAccount || 'not configured'})`
 		: '';
-	vscode.window.showErrorMessage(`Backend sync error${contextInfo}: ${message}`);
+	vscode.window.showErrorMessage(plainNotificationText(`Backend sync error${contextInfo}: ${message}`));
 }
 
 /**
@@ -24,7 +25,7 @@ export function showBackendError(message: string, settings?: BackendSettings): v
  * @param message - The warning message to display
  */
 export function showBackendWarning(message: string): void {
-	vscode.window.showWarningMessage(`Backend sync: ${message}`);
+	vscode.window.showWarningMessage(plainNotificationText(`Backend sync: ${message}`));
 }
 
 /**
@@ -32,7 +33,7 @@ export function showBackendWarning(message: string): void {
  * @param message - The success message to display
  */
 export function showBackendSuccess(message: string): void {
-	vscode.window.showInformationMessage(`Backend sync: ${message}`);
+	vscode.window.showInformationMessage(plainNotificationText(`Backend sync: ${message}`));
 }
 
 /**

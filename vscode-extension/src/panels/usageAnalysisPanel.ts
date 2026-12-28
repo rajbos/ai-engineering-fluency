@@ -46,6 +46,7 @@ import type { StatsRefresher } from '../services/statsRefresher';
 import { CreditLedgerViewCache } from '../creditLedgerFile';
 import { trackedBillingGroupCosts } from '../../../src/copilotQuotaCost';
 import type { StatsStore } from '../services/statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -282,7 +283,7 @@ export class UsageAnalysisPanel {
 		const turnNumber = parseWebviewTurnNumber(message.turnNumber);
 		await this.host.dispatch('openSessionFile:analysis', async () => {
 			try { await this.host.logViewerPanel.showLogViewer(file, turnNumber); }
-			catch { vscode.window.showErrorMessage('Could not open log viewer: ' + file); }
+			catch { vscode.window.showErrorMessage(plainNotificationText('Could not open log viewer: ' + file)); }
 		});
 	}
 

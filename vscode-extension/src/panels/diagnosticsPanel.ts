@@ -61,6 +61,7 @@ import { t as l10nT } from '../l10n';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
 import type { StatsStore } from '../services/statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -249,7 +250,7 @@ export class DiagnosticsPanel {
       case "reportNewEditorPath":
         if (message.path) { await this.host.dispatch('reportNewEditorPath:diagnostics', () => this.diagHandleReportNewEditorPath(message.path)); } break;
       case "openSessionFile":
-        { const file = await this.host.usageAnalysisPanel.checkWebviewSessionFile(message.file, 'openSessionFile:diagnostics'); if (file) { await this.host.dispatch('openSessionFile:diagnostics', async () => { try { await this.host.logViewerPanel.showLogViewer(file); } catch { vscode.window.showErrorMessage("Could not open log viewer: " + file); } }); } } break;
+        { const file = await this.host.usageAnalysisPanel.checkWebviewSessionFile(message.file, 'openSessionFile:diagnostics'); if (file) { await this.host.dispatch('openSessionFile:diagnostics', async () => { try { await this.host.logViewerPanel.showLogViewer(file); } catch { vscode.window.showErrorMessage(plainNotificationText("Could not open log viewer: " + file)); } }); } } break;
       case "openFormattedJsonlFile":
         { const file = await this.host.usageAnalysisPanel.checkWebviewSessionFile(message.file, 'openFormattedJsonlFile:diagnostics'); if (file) { await this.host.dispatch('openFormattedJsonlFile:diagnostics', () => this.diagHandleOpenFormattedJsonlFile(file)); } } break;
       case "revealPath":
@@ -300,7 +301,7 @@ export class DiagnosticsPanel {
       await this.host.logViewerPanel.showFormattedJsonlFile(file);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      vscode.window.showErrorMessage("Could not open formatted file: " + file + " (" + errorMsg + ")");
+      vscode.window.showErrorMessage(plainNotificationText("Could not open formatted file: " + file + " (" + errorMsg + ")"));
     }
   }
 
@@ -316,7 +317,7 @@ export class DiagnosticsPanel {
         // Only a genuinely missing path is "gone"; permission/IO errors fall through to the reveal attempt.
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code === "ENOENT" || code === "ENOTDIR") {
-          vscode.window.showWarningMessage(l10n.t('usage.worktreeCleanup.revealMissing', normalized));
+          vscode.window.showWarningMessage(plainNotificationText(l10n.t('usage.worktreeCleanup.revealMissing', normalized)));
           return;
         }
       }
@@ -328,7 +329,7 @@ export class DiagnosticsPanel {
         if (isDirectory) { await vscode.env.openExternal(vscode.Uri.file(normalized)); }
       }
     } catch {
-      vscode.window.showErrorMessage("Could not reveal: " + pathToReveal);
+      vscode.window.showErrorMessage(plainNotificationText("Could not reveal: " + pathToReveal));
     }
   }
 
@@ -401,13 +402,13 @@ export class DiagnosticsPanel {
 
   private async diagHandleSetDebugCounter(key: string, value: number): Promise<void> {
     await this.host.context.globalState.update(key, value);
-    vscode.window.showInformationMessage(`Set ${key} = ${value}`);
+    vscode.window.showInformationMessage(plainNotificationText(`Set ${key} = ${value}`));
     await this.showDiagnosticReport();
   }
 
   private async diagHandleSetDebugFlag(key: string, value: boolean): Promise<void> {
     await this.host.context.globalState.update(key, value);
-    vscode.window.showInformationMessage(`Set ${key} = ${value}`);
+    vscode.window.showInformationMessage(plainNotificationText(`Set ${key} = ${value}`));
     await this.showDiagnosticReport();
   }
 

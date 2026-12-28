@@ -24,6 +24,7 @@ import type { EfficiencyPanel } from '../panels/efficiencyPanel';
 import type { DashboardPanel } from '../panels/dashboardPanel';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -199,7 +200,7 @@ export class ViewNavigator {
 	startNavigation(label: string, navigate: () => Promise<void>): void {
 		navigate().catch((error: unknown) => {
 			this.host.error(`Opening ${label} failed`, error);
-			vscode.window.showErrorMessage(l10n.t('viewIndex.navigationFailed', error instanceof Error ? error.message : String(error)));
+			vscode.window.showErrorMessage(plainNotificationText(l10n.t('viewIndex.navigationFailed', error instanceof Error ? error.message : String(error))));
 		});
 	}
 

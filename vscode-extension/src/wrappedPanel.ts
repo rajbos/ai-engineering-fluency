@@ -23,6 +23,7 @@ import { t as l10nT, resolvedLocale } from './l10n';
 import { buildWebviewLocalization } from './webviewLocalization';
 import { buildStoryPdf, readJpegPages } from './wrappedPdf';
 import { buildCspMeta, getCodiconStylesheetTag, getNonce } from './utils/webviewUtils';
+import { plainNotificationText } from './utils/notificationText';
 
 export const WRAPPED_VIEW_TYPE = 'aiFluencyWrapped';
 const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
@@ -386,10 +387,10 @@ export class WrappedPanel {
 		if (!uri) { return; }
 		try {
 			await vscode.workspace.fs.writeFile(uri, bytes);
-			void vscode.window.showInformationMessage(text.done(uri.fsPath));
+			void vscode.window.showInformationMessage(plainNotificationText(text.done(uri.fsPath)));
 		} catch (error) {
 			this.host.warn(`Wrapped: could not save ${name}: ${String(error)}`);
-			void vscode.window.showErrorMessage(text.failed());
+			void vscode.window.showErrorMessage(plainNotificationText(text.failed()));
 		}
 	}
 

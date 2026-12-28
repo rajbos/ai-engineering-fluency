@@ -48,6 +48,7 @@ import {
   SuccessMessages,
 } from "./ui/messages";
 import { readUserLevelSetting } from "../userLevelSettings";
+import { plainNotificationText } from "../utils/notificationText";
 
 // Re-export BackendQueryResultLike for external consumers
 export type { BackendQueryResultLike };
@@ -591,12 +592,12 @@ export class BackendFacade {
       const ok = await this.promptForAndStoreSharedKey(storageAccount, promptTitle);
       if (ok) {
         vscode.window.showInformationMessage(
-          SuccessMessages.keyUpdated(storageAccount),
+          plainNotificationText(SuccessMessages.keyUpdated(storageAccount)),
         );
       }
     } catch (e: unknown) {
       vscode.window.showErrorMessage(
-        `${errorPrefix} Shared Key: ${safeStringifyError(e)}`,
+        plainNotificationText(`${errorPrefix} Shared Key: ${safeStringifyError(e)}`),
       );
     }
   }
@@ -626,7 +627,7 @@ export class BackendFacade {
       );
     } catch (e) {
       vscode.window.showErrorMessage(
-        `Failed to clear Shared Key: ${safeStringifyError(e)}`,
+        plainNotificationText(`Failed to clear Shared Key: ${safeStringifyError(e)}`),
       );
     }
   }
@@ -645,7 +646,7 @@ export class BackendFacade {
     );
     const suffix = this.getShareWithTeamSuffix();
     vscode.window.showInformationMessage(
-      `Backend: workspace/machine name sync ${next ? "enabled" : "disabled"}${suffix}`,
+      plainNotificationText(`Backend: workspace/machine name sync ${next ? "enabled" : "disabled"}${suffix}`),
     );
   }
 
