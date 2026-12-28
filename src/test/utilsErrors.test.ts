@@ -640,3 +640,18 @@ test('safeStringifyError stringifies primitives that JSON cannot handle (bigint,
 	assert.equal(safeStringifyError(10n), '10');
 	assert.equal(safeStringifyError(Symbol('x')), 'Symbol(x)');
 });
+
+test('safeStringifyError: a circular object returns its own message/error, else the [object Object] fallback', () => {
+	const withMessage: any = { message: 'only message' };
+	withMessage.self = withMessage;
+	assert.equal(safeStringifyError(withMessage), 'only message');
+
+	const withError: any = { error: 'only error' };
+	withError.self = withError;
+	assert.equal(safeStringifyError(withError), 'only error');
+
+	// Neither field: JSON.stringify throws on the cycle and the catch branch answers.
+	const neither: any = {};
+	neither.self = neither;
+	assert.equal(safeStringifyError(neither), '[object Object]');
+});

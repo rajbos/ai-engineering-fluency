@@ -638,3 +638,16 @@ test('delta kind 2: non-index key on an array parent is ignored, parsing continu
 	assert.equal(r.interactions, 1);
 	assert.equal(r.tokens, 4);
 });
+
+test('sub-agent items with a missing prompt or result never estimate the absent text', () => {
+	const estimated: unknown[] = [];
+	const recordingLen = (text: string): number => { estimated.push(text); return text.length; };
+	const session = { requests: [{ modelId: 'main-model', response: [
+		{ kind: 'toolInvocationSerialized', toolSpecificData: { kind: 'subagent', result: 'rr', modelName: 'result-only' } },
+		{ kind: 'toolInvocationSerialized', toolSpecificData: { kind: 'subagent', prompt: 'ppp', modelName: 'prompt-only' } },
+	] }] };
+	const r = parseSessionFileContent('s.json', JSON.stringify(session), recordingLen);
+	assert.deepEqual(estimated, ['rr', 'ppp']);
+	assert.deepEqual(r.modelUsage['result-only'], { inputTokens: 0, outputTokens: 2, sessions: 0 });
+	assert.deepEqual(r.modelUsage['prompt-only'], { inputTokens: 3, outputTokens: 0, sessions: 0 });
+});
