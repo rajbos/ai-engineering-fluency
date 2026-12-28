@@ -49,19 +49,26 @@ export interface SessionFolderDeps {
 }
 
 /**
- * Groups session files by the editor root folder that holds them, counting files per
- * folder and naming the editor each folder belongs to.
+ * Groups session files by the editor root folder that holds them and the editor each
+ * file belongs to, counting files per (folder, editor) pair.
+ *
+ * Several editors can share one root folder (Claude Code and Claude Desktop both write
+ * to `~/.claude/projects`; the Vibe CLI and Vibe Desktop share one session tree; Copilot
+ * CLI, Copilot App and MS Scout share `~/.copilot`). Such a folder gets one row per
+ * editor rather than one row named after whichever file happened to come last (#2873).
  */
 export function buildSessionFolderData(sessionFiles: string[], deps: SessionFolderDeps): SessionFolderEntry[] {
-	const dirCounts = new Map<string, number>();
-	const dirEditorNames = new Map<string, string>();
+	const rows = new Map<string, SessionFolderEntry>();
+	const add = (dir: string, editorName: string): void => {
+		const key = `${dir}\u0000${editorName}`;
+		const row = rows.get(key);
+		if (row) { row.count++; } else { rows.set(key, { dir, count: 1, editorName }); }
+	};
 	const copilotSessionStateDir = path.join(deps.homeDir, '.copilot', 'session-state');
 	for (const file of sessionFiles) {
 		const eco = deps.findEcosystem(file);
 		if (eco) {
-			const editorRoot = eco.getEditorRoot(file);
-			dirCounts.set(editorRoot, (dirCounts.get(editorRoot) || 0) + 1);
-			dirEditorNames.set(editorRoot, getEcosystemDisplayName(eco, file));
+			add(eco.getEditorRoot(file), getEcosystemDisplayName(eco, file));
 			continue;
 		}
 		const parts = file.split(/[\\/]/);
@@ -72,11 +79,9 @@ export function buildSessionFolderData(sessionFiles: string[], deps: SessionFold
 		if (editorRoot.startsWith(copilotSessionStateDir) && editorRoot !== copilotSessionStateDir) {
 			editorRoot = copilotSessionStateDir;
 		}
-		dirCounts.set(editorRoot, (dirCounts.get(editorRoot) || 0) + 1);
+		add(editorRoot, getEditorNameFromRoot(editorRoot));
 	}
-	return Array.from(dirCounts.entries()).map(([dir, count]) => ({
-		dir, count, editorName: dirEditorNames.get(dir) || getEditorNameFromRoot(dir),
-	}));
+	return Array.from(rows.values());
 }
 
 /** Cache summary: `lastUpdated` is only reported when the cache holds entries. */

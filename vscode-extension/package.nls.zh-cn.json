@@ -597,6 +597,8 @@
   "usage.claudeDesktopCoverage.tooltip": "Claude Desktop 会列出它知道的所有会话，但本扩展只能统计记录仍保存在此计算机上的会话。有两种情况会让本地磁盘上的记录消失：\n\n• Claude Code 会删除超出保留期限的记录（cleanupPeriodDays 设置，默认 30 天）。可在 ~/.claude/settings.json 中调高该值，以保留更多可统计的历史。\n• 在云端运行的会话根本不会在此计算机上写入记录。\n\n这些会话并未从你的账户中丢失，只是无法在本地统计。",
   "details.editorSection.show": "显示按编辑器划分的用量",
   "details.editorSection.hide": "隐藏按编辑器划分的用量",
+  "details.editorSection.diagnosticsHint": "不确定为什么会列出某个编辑器？",
+  "details.editorSection.diagnosticsLink": "在诊断中查看其会话的来源位置",
   "details.provider.costThisMonth": "本月成本",
   "details.provider.costThisMonthIncluding": "本月成本（含 {0}）",
   "details.provider.cloudAgentPart": "云端代理 {0}",

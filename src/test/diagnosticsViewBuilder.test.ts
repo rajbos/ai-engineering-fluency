@@ -85,6 +85,25 @@ test('buildSessionFolderData groups by editor root and names the editor', () => 
 	assert.equal(code.editorName, 'VS Code');
 });
 
+test('a folder shared by several editors gets one row per editor, not the last file\'s name (#2873)', () => {
+	// Claude Code and Claude Desktop share ~/.claude/projects; the adapter names each file by its contents.
+	const eco = {
+		getEditorRoot: () => '/claude/projects',
+		getDisplayName: (f: string) => (f.includes('desktop') ? 'Claude Desktop' : 'Claude Code'),
+		displayName: 'Claude Code',
+	} as unknown as IEcosystemAdapter;
+	const deps = { findEcosystem: () => eco, homeDir: path.join('/home', 'u') };
+	const files = ['/claude/projects/a/code-1.jsonl', '/claude/projects/a/code-2.jsonl', '/claude/projects/b/desktop-1.jsonl'];
+	const expected = [
+		{ dir: '/claude/projects', count: 2, editorName: 'Claude Code' },
+		{ dir: '/claude/projects', count: 1, editorName: 'Claude Desktop' },
+	];
+	assert.deepEqual(buildSessionFolderData(files, deps), expected);
+	// The order the files arrive in must not change which editor a folder is attributed to.
+	const reversed = buildSessionFolderData([...files].reverse(), deps);
+	assert.deepEqual([...reversed].sort((a, b) => a.editorName.localeCompare(b.editorName)), expected);
+});
+
 test('Copilot CLI session-state folders collapse into one row', () => {
 	const home = path.join('/home', 'u');
 	const state = path.join(home, '.copilot', 'session-state');

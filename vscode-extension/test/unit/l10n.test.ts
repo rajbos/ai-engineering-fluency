@@ -3061,3 +3061,22 @@ test('l10n: Details untracked Copilot cost strings resolve in English and zh-cn'
 		mock.setLanguage('en');
 	}
 });
+
+test('l10n: Details "Usage by Editor" link to Diagnostics resolves in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		['details.editorSection.diagnosticsHint', 'Not sure why an editor is listed?', '不确定为什么会列出某个编辑器？'],
+		['details.editorSection.diagnosticsLink', 'See where its sessions were found in Diagnostics', '在诊断中查看其会话的来源位置'],
+	];
+	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
+	try {
+		for (const [key, english, chinese] of translations) {
+			assert.ok(webviewKeys.includes(key), `${key} is in webviewKeys.json`);
+			mock.setLanguage('en');
+			assert.equal(t(key), english, `English value for ${key}`);
+			mock.setLanguage('zh-cn');
+			assert.equal(t(key), chinese, `zh-cn value for ${key}`);
+		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});
