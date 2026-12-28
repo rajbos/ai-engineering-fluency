@@ -3,7 +3,7 @@ title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
 lastUpdated: 2026-12-28
 status: in progress
-version: 0.3
+version: 0.4
 ---
 
 # Private-repository usage sync
@@ -12,10 +12,10 @@ People who run Claude Code or GitHub Copilot CLI in containers have their usage 
 machines that may not exist tomorrow. This design collects it in **a private GitHub repository
 the user owns**: no server to run, no cost, and nobody else's infrastructure.
 
-> **Status: step 1 of the [build order](#build-order) is done, and step 2 for the CLI.** The CLI's
+> **Status: steps 1 and 2 of the [build order](#build-order) are done.** The CLI's
 > [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) uploads usage and
-> `sync report` shows all environments together. The VS Code extension does not read the
-> repository yet, and parts marked _(planned)_ do not work today.
+> `sync report` shows all environments together, as does the **Environments** tab of the VS Code
+> extension's Diagnostic Report. Parts marked _(planned)_ do not work today.
 
 ## How it works
 
@@ -72,7 +72,7 @@ newer client adds them for every session whose log still exists, at its first sy
 
 ### Reading it back
 
-`src/usageSyncReport.ts` does this for any host; `sync report` is the first one to use it.
+`src/usageSyncReport.ts` does this for any host. The CLI's `sync report` and the VS Code extension use it.
 
 - One request lists all files with their content hash (`git/trees`). Only files whose hash changed are
   fetched. The copy is kept in `usage-sync-remote.json`, and is used as it is when GitHub cannot be reached.
@@ -82,6 +82,21 @@ newer client adds them for every session whose log still exists, at its first sy
 - A file that cannot be read, for example from a newer version, keeps its last readable content and is
   reported.
 - Fluency scores and tool usage of other environments are not available: they are not uploaded.
+
+#### In the VS Code extension
+
+- **Off by default.** The user setting `aiEngineeringFluency.usageSync.repository` turns it on. A workspace
+  cannot set it. GitHub is only asked while the Environments tab of the Diagnostic Report is used.
+- **Credential:** VS Code's GitHub session with the `repo` scope. It is found silently; VS Code asks for
+  approval only after a click on **Allow access to the repository**. The token is not stored or logged. That
+  scope can do more than read this repository, but VS Code offers no narrower one for private repositories.
+- **This machine's rows** come from the sessions the extension already parsed, built by the same code the
+  CLI uploads with (`src/usageSyncRows.ts`).
+- **Which environment this machine is:** detected as in the CLI (`src/usageSyncEnvironment.ts`). VS Code may
+  not see a name that is only set in a shell profile. If the detected environment is not in the repository,
+  the one of the last `sync` from this machine is used, so it is not listed twice.
+- The copy for offline use is a file of its own in the extension's global storage folder.
+- It only reads. Uploading stays with the CLI.
 
 ## When to sync
 
@@ -268,8 +283,8 @@ that sync is off is _(planned)_.
 ## Build order
 
 1. **Done:** `sync` with the file format, merge rules and credential lookup, plus tests.
-2. Combined view by repository and environment. **Done in the CLI** (`sync report`). To do: the VS Code
-   extension, which needs a setting for the repository and a credential.
+2. **Done:** combined view, in the CLI (`sync report`) and the VS Code extension (Environments tab). The
+   extension shows totals per environment, not yet per repository.
 3. `sync setup` and `sync install-hooks`.
 4. Dev container Feature with the entrypoint wrapper, tested against `docker stop`.
 

@@ -53,6 +53,7 @@
         "aiEngineeringFluency.backend.sharingServer.endpointUrl",
         "aiEngineeringFluency.sampleDataDirectory",
         "aiEngineeringFluency.digest.webhookUrl",
+        "aiEngineeringFluency.usageSync.repository",
         "aiEngineeringFluency.optimizationBacklog.includePromptContent",
         "aiEngineeringFluency.wsl.scanRunningDistros",
         "aiEngineeringFluency.windsurf.enabled"
@@ -588,6 +589,12 @@
           "type": "boolean",
           "default": true,
           "description": "%config.wsl.scanRunningDistros.description%"
+        },
+        "aiEngineeringFluency.usageSync.repository": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "%config.usageSync.repository.description%"
         },
         "aiEngineeringFluency.sampleDataDirectory": {
           "type": "string",

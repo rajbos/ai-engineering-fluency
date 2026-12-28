@@ -490,6 +490,7 @@ Shows usage per environment and per repository, and the sessions that ran on oth
 - **Counted once:** this machine's uploaded usage is replaced by its current usage, and a session that two environments uploaded counts for the one with the highest total.
 - **Offline:** the last fetched data is kept in `usage-sync-remote.json`. When GitHub cannot be reached, the report uses it and says how old it is. Only files that changed are fetched.
 - **Missing titles:** sessions show `(no title, …)` when their environment uploads with an older version of this CLI, or when the tool is not Claude Code.
+- **In VS Code:** the extension shows the same on Diagnostics → Environments, see its [README](../vscode-extension/README.md#usage-of-your-other-machines-and-containers-opt-in).
 - **Other commands** (`usage`, `stats`, `fluency`, …) still show this machine only.
 
 To upload everything again, for example after you recreated the repository, delete `~/.ai-engineering-fluency/usage-sync.json`. Hook examples for Claude Code and Copilot CLI, and which credential fits which kind of container, are in the [design document](../specs/private-repo-sync.md#when-to-sync).

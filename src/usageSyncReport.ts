@@ -82,6 +82,46 @@ export async function refreshSyncedUsage(deps: UsageSyncGithubDeps, copy: Synced
 	return { copy: { repository: copy.repository, checkedAt: now.toISOString(), files }, fetched: changed.length, unreadable: unreadable.sort() };
 }
 
+export interface LoadSyncedUsageOptions {
+	/** What parseSyncedUsageCopy() returned for the copy on disk. */
+	stored: SyncedUsageCopy;
+	/** Called on every load; the credential goes to GitHub only and is not kept. */
+	getToken: () => string | undefined | Promise<string | undefined>;
+	/** Writes the new copy to disk; leave out to keep nothing. */
+	save?: (json: string) => void | Promise<void>;
+	github?: Omit<UsageSyncGithubDeps, 'token'>;
+	now?: Date;
+}
+
+export interface LoadedSyncedUsage {
+	copy: SyncedUsageCopy;
+	/** Usage files this version cannot read. */
+	unreadable: string[];
+	/** The new copy could not be written, so it will not be there offline. */
+	saveFailed?: true;
+	/** Why `copy` is still the stored one. */
+	problem?: { kind: 'no-credential' } | { kind: 'failed'; error: Error };
+}
+
+/** The repository's usage: up to date when GitHub can be reached, else the stored copy and the reason. Never throws. */
+export async function loadSyncedUsage({ stored, getToken, save, github, now }: LoadSyncedUsageOptions): Promise<LoadedSyncedUsage> {
+	let refreshed: Awaited<ReturnType<typeof refreshSyncedUsage>>;
+	try {
+		const token = await getToken();
+		if (!token) { return { copy: stored, unreadable: [], problem: { kind: 'no-credential' } }; }
+		refreshed = await refreshSyncedUsage({ ...github, token }, stored, now);
+	} catch (error) {
+		return { copy: stored, unreadable: [], problem: { kind: 'failed', error: error instanceof Error ? error : new Error(String(error)) } };
+	}
+	const { copy, unreadable } = refreshed;
+	try {
+		await save?.(JSON.stringify(copy));
+		return { copy, unreadable };
+	} catch {
+		return { copy, unreadable, saveFailed: true };
+	}
+}
+
 export interface EnvironmentUsage {
 	environment: UsageSyncEnvironment;
 	rows: UsageSyncRow[];

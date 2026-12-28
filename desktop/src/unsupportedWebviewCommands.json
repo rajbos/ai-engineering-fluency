@@ -170,6 +170,10 @@
       "status": "no-op",
       "reason": "Efficiency: the desktop payload sets ttftAvailable to false, so the TTFT tab that posts this is not rendered."
     },
+    "loadSyncedUsage": {
+      "status": "no-op",
+      "reason": "Diagnostics Environments tab: it is only rendered when the host sends syncedUsageEnabled, which the desktop never does, so no control exists."
+    },
     "updateDisplaySetting": {
       "status": "hidden",
       "hiddenBy": [

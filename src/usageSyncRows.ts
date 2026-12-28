@@ -1,0 +1,133 @@
+/**
+ * The rows a session gets in the private usage repository (docs/specs/private-repo-sync.md): one
+ * per day it was used. Shared by the CLI, which uploads them, and the VS Code extension, which
+ * compares them with what other environments uploaded.
+ */
+import { getPricingSourceForEditor } from './chartDataBuilder';
+import type { ImportedSessionNumbers } from './extensionSessionCache';
+import modelPricingData from './modelPricing.json';
+import { sessionContributesToTotals } from './sessionCounting';
+import { dailyRollupsFromCliData } from './sessionDailyRollups';
+import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from './tokenEstimation';
+import type { DailyRollupEntry, ModelPricing, ModelUsage } from './types';
+import { apportion, syncParentSessionId, syncSessionId, syncTitle, withSessionDetails, type UsageSyncModel, type UsageSyncRow } from './usageSync';
+import { repositoryIdentity } from './workspaceGrouping';
+
+const modelPricing = modelPricingData.pricing as Record<string, ModelPricing>;
+
+/** A parsed session with what `sync` needs beyond its numbers. */
+export interface SyncableSession extends ImportedSessionNumbers {
+	file: string;
+	editorSource: string;
+	syncDetails?: { title?: string; lastActivity?: string };
+}
+
+const MODEL_COUNTS = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cacheCreationTokens', 'cacheCreation1hTokens'] as const;
+
+/** A model's tokens in parts that don't overlap: input includes the cache tokens, and cache writes include the 1-hour ones. */
+function tokenParts(usage: ModelUsage[string]): number[] {
+	const read = usage.cachedReadTokens ?? 0;
+	const written = usage.cacheCreationTokens ?? 0;
+	const written1h = Math.min(usage.cacheCreation1hTokens ?? 0, written);
+	return [Math.max(0, usage.inputTokens - read - written), read, written - written1h, written1h, usage.outputTokens];
+}
+
+/** Whether the parts are the whole usage. They are not when there are more cached tokens than input. */
+function partsAddUp(usage: ModelUsage[string]): boolean {
+	return tokenParts(usage).reduce((a, b) => a + b, 0) === usage.inputTokens + usage.outputTokens;
+}
+
+/** Whether rounding each day left the days off: from the session's counts, or with more cached tokens than input. */
+function isRoundingGap(total: ModelUsage[string], days: ReadonlyArray<ModelUsage[string]>): boolean {
+	const gaps = MODEL_COUNTS.map(count => Math.abs((total[count] ?? 0) - days.reduce((sum, day) => sum + (day[count] ?? 0), 0)));
+	return (gaps.some(gap => gap > 0) || !days.every(partsAddUp)) && gaps.every(gap => gap <= days.length);
+}
+
+/**
+ * Each day's models, adding up to the session's. The day split rounds every day on its own, which
+ * can leave the days a few tokens off; a larger difference is not rounding and is left alone.
+ * The parts are split, not the counts, so no day gets more cached tokens than it has input.
+ */
+function dayModels(days: readonly DailyRollupEntry[], session: ModelUsage, fractions: readonly number[]): ModelUsage[] {
+	const result: ModelUsage[] = days.map(day => Object.fromEntries(Object.entries(day.modelUsage).map(([model, usage]) => [model, { ...usage }])));
+	for (const [model, total] of Object.entries(session)) {
+		const usedDays = [...result.keys()].filter(i => Object.hasOwn(result[i], model));
+		const used = usedDays.map(i => result[i][model]);
+		// A source that itself reports more cached tokens than input can't be split this way.
+		if (!partsAddUp(total) || !isRoundingGap(total, used)) { continue; }
+		const dayParts = used.map(tokenParts);
+		const split = tokenParts(total).map((part, p) => apportion(part, dayParts.map(day => day[p]), usedDays.map(i => fractions[i])));
+		used.forEach((usage, i) => {
+			const [uncached, read, written5m, written1h, output] = split.map(days => days[i]);
+			Object.assign(usage, {
+				inputTokens: uncached + read + written5m + written1h,
+				outputTokens: output,
+				cachedReadTokens: read,
+				cacheCreationTokens: written5m + written1h,
+				cacheCreation1hTokens: written1h,
+			});
+		});
+	}
+	return result;
+}
+
+function syncModels(modelUsage: ModelUsage): Record<string, UsageSyncModel> {
+	return Object.fromEntries(Object.entries(modelUsage).map(([model, usage]) => [model, {
+		inputTokens: Math.round(usage.inputTokens),
+		outputTokens: Math.round(usage.outputTokens),
+		...(usage.cachedReadTokens ? { cachedReadTokens: Math.round(usage.cachedReadTokens) } : {}),
+		...(usage.cacheCreationTokens ? { cacheCreationTokens: Math.round(usage.cacheCreationTokens) } : {}),
+	}]));
+}
+
+/** The day's exact Copilot charge when there is one, else an estimate from the models that are uploaded. */
+function dayCostUsd(rollup: DailyRollupEntry, models: ModelUsage, editor: string): number {
+	const cost = rollup.copilotExactCostDollars ?? calculateEstimatedCost(models, modelPricing, getPricingSourceForEditor(editor));
+	return Math.round(cost * 1_000_000) / 1_000_000;
+}
+
+/** Whether the session has usage to upload. Copilot can also bill one that has no tokens at all. */
+export function hasUsageToSync(data: SyncableSession): boolean {
+	return data.copilotNanoAiu > 0
+		|| Object.values(data.dailyRollups ?? {}).some(day => (day.copilotExactCostDollars ?? 0) > 0)
+		|| sessionContributesToTotals({ tokens: data.tokens, interactions: data.interactions, file: data.file });
+}
+
+/** Copilot can bill a day without tokens or turns, and a small model count can land on a day without either. */
+function hasCounts(row: UsageSyncRow): boolean {
+	return row.tokens > 0 || row.interactions > 0 || row.costUsd > 0
+		|| Object.values(row.models).some(model => Object.values(model).some(count => count > 0));
+}
+
+/** One row per day the session was used. */
+export function buildSessionUsageRows(data: SyncableSession, repository: string | undefined, homeDir: string, withTitle: boolean): UsageSyncRow[] {
+	const exactCost = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
+	const session = syncSessionId(data.file, homeDir);
+	// Drops local remotes and any credential in the URL.
+	const identity = repositoryIdentity(repository);
+	const total = data.actualTokens > 0 ? data.actualTokens : data.tokens;
+	const useActual = total === data.actualTokens;
+	const days = Object.entries(dailyRollupsFromCliData(data, exactCost));
+	// The unrounded split, for counts so small that every day rounds to 0.
+	const fractions = days.map(([day]) => (Object.hasOwn(data.dailyFractions, day) ? data.dailyFractions[day] : 0));
+	const turns = apportion(Math.max(0, data.interactions), days.map(([, rollup]) => rollup.interactions), fractions);
+	const tokens = apportion(total, days.map(([, rollup]) => (useActual ? rollup.actualTokens : rollup.tokens)), fractions);
+	const models = dayModels(days.map(([, rollup]) => rollup), data.modelUsage, fractions);
+	const rows = days
+		.map(([day, rollup], i): UsageSyncRow => ({
+			session,
+			day,
+			editor: data.editorSource,
+			...(identity ? { repository: identity } : {}),
+			interactions: turns[i],
+			tokens: tokens[i],
+			costUsd: dayCostUsd(rollup, models[i], data.editorSource),
+			models: syncModels(models[i]),
+		}))
+		.filter(hasCounts);
+	return withSessionDetails(rows, {
+		title: withTitle ? syncTitle(data.syncDetails?.title) : undefined,
+		lastActivity: data.syncDetails?.lastActivity,
+		parent: syncParentSessionId(data.file, homeDir),
+	});
+}
