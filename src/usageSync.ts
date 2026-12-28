@@ -4,12 +4,13 @@
  *
  * Every environment (laptop, container, codespace) writes its own files, one per month:
  * `usage/v1/<environment-id>/<yyyy-mm>.json`. A file holds one row per session and day. Rows
- * carry numbers, model and editor names, the repository and an opaque session ID: never
- * prompts, responses, file names or local paths.
+ * carry numbers, model and editor names, the repository, an opaque session ID and the title the
+ * tool gave the session: never prompts, responses, file names or local paths.
  */
 import { createHash } from 'crypto';
 
 import { extractCopilotCliSessionId } from './copilotCliOtel';
+import { sanitizeForDisplay } from './utils/terminalSanitize';
 
 export const USAGE_SYNC_VERSION = 1;
 
@@ -35,6 +36,24 @@ export interface UsageSyncRow {
 	/** Exact GitHub Copilot billing when the session recorded it, else an estimate. */
 	costUsd: number;
 	models: Record<string, UsageSyncModel>;
+	/** Of the whole session, so only on the row of its last day; see UsageSyncSessionDetails. */
+	title?: string;
+	lastActivity?: string;
+	parent?: string;
+}
+
+/**
+ * What a list of sessions shows beyond the numbers. Every field is optional: files written before
+ * these existed don't have them, and older clients keep them on the rows they don't replace, so
+ * they need no new file version.
+ */
+export interface UsageSyncSessionDetails {
+	/** The session's name in its tool, never the text of a prompt. */
+	title?: string;
+	/** ISO time of the last event. */
+	lastActivity?: string;
+	/** For the transcript of a sub-agent: the ID of the session that started it. */
+	parent?: string;
 }
 
 export interface UsageSyncEnvironment {
@@ -101,6 +120,29 @@ function sessionIdentity(sessionFile: string, homeDir: string): string {
 	const uuid = [...relative.matchAll(new RegExp(UUID.source, 'gi'))].pop();
 	// VS Code rewrote its chat sessions from <uuid>.json to <uuid>.jsonl, so the extension is left out.
 	return uuid ? relative.slice(uuid.index).toLowerCase().replace(/^([^/]+)\.jsonl?$/, '$1') : relative;
+}
+
+const SUB_AGENT_LOG = new RegExp(`^(.*[\\\\/]${UUID.source})[\\\\/]subagents[\\\\/]`, 'i');
+
+/** The ID of the session a sub-agent's transcript (`<session>/subagents/**`) belongs to. */
+export function syncParentSessionId(sessionFile: string, homeDir: string): string | undefined {
+	const parent = SUB_AGENT_LOG.exec(sessionFile)?.[1];
+	return parent ? syncSessionId(`${parent}.jsonl`, homeDir) : undefined;
+}
+
+const MAX_TITLE_LENGTH = 120;
+
+/** A title as it is stored: one line without control characters, of limited length. */
+export function syncTitle(title: string | undefined): string | undefined {
+	const characters = [...sanitizeForDisplay(title ?? '')];
+	return (characters.length > MAX_TITLE_LENGTH ? `${characters.slice(0, MAX_TITLE_LENGTH - 1).join('')}…` : characters.join('')) || undefined;
+}
+
+/** The rows of one session with its details on the last day, so a new turn does not change older months. */
+export function withSessionDetails(rows: readonly UsageSyncRow[], details: UsageSyncSessionDetails): UsageSyncRow[] {
+	const lastDay = rows.reduce((last, row) => (row.day > last ? row.day : last), '');
+	const known = Object.fromEntries(Object.entries(details).filter(([, value]) => value));
+	return rows.map(row => (row.day === lastDay ? { ...row, ...known } : row));
 }
 
 /**
@@ -227,6 +269,6 @@ function isUsageRow(value: unknown): value is UsageSyncRow {
 	if (typeof value !== 'object' || value === null) { return false; }
 	const row = value as Partial<UsageSyncRow>;
 	return isText(row.session) && isText(row.editor) && isText(row.day) && DAY.test(row.day)
-		&& (row.repository === undefined || isText(row.repository))
+		&& [row.repository, row.title, row.lastActivity, row.parent].every(text => text === undefined || isText(text))
 		&& hasValidNumbers(row);
 }

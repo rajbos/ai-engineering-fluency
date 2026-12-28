@@ -94,6 +94,32 @@ export async function listRepositoryFiles(deps: UsageSyncGithubDeps, repository:
 		.flatMap(item => (item?.type === 'file' && typeof item.name === 'string' ? [item.name] : []));
 }
 
+/** The path and content hash of every file, from one request. None for a repository without a commit. */
+export async function listRepositoryTree(deps: UsageSyncGithubDeps, repository: string): Promise<Array<{ path: string; sha: string }>> {
+	let answer: { tree?: unknown; truncated?: unknown } | null;
+	try {
+		answer = await call(deps, 'GET', `/repos/${repository}/git/trees/HEAD?recursive=1`) as typeof answer;
+	} catch (error) {
+		if (error instanceof HttpError && error.status === 409) { return []; }
+		if (error instanceof HttpError && error.status === 404) { throw new Error(`${repository} was not found, or the credential has no access to it`); }
+		if (error instanceof HttpError && error.status === 401) { throw new Error('GitHub did not accept the credential'); }
+		throw error;
+	}
+	// A partial list would look like files that were deleted.
+	if (!Array.isArray(answer?.tree) || answer.truncated === true) { throw new Error(`the files of ${repository} could not be listed`); }
+	return (answer.tree as Array<{ path?: unknown; type?: unknown; sha?: unknown } | null>).flatMap(item =>
+		(item?.type === 'blob' && typeof item.path === 'string' && typeof item.sha === 'string' && SHA.test(item.sha) ? [{ path: item.path, sha: item.sha }] : []));
+}
+
+/** The text of a file by its content hash, as listRepositoryTree() gives it. */
+export async function readRepositoryBlob(deps: UsageSyncGithubDeps, repository: string, sha: string): Promise<string> {
+	const blob = await call(deps, 'GET', `/repos/${repository}/git/blobs/${sha}`) as { content?: unknown; encoding?: unknown } | null;
+	if (blob?.encoding !== 'base64' || typeof blob.content !== 'string') { throw new Error('a file could not be read'); }
+	return decode(blob.content);
+}
+
+const SHA = /^[0-9a-f]{40,64}$/;
+
 interface StoredFile { text: string; sha: string }
 
 async function readFile(deps: UsageSyncGithubDeps, repository: string, filePath: string): Promise<StoredFile | undefined> {
@@ -105,13 +131,11 @@ async function readFile(deps: UsageSyncGithubDeps, repository: string, filePath:
 		if (error instanceof HttpError && error.status === 404) { return undefined; }
 		throw error;
 	}
-	if (entry?.type !== 'file' || typeof entry.sha !== 'string' || !/^[0-9a-f]{40,64}$/.test(entry.sha)) {
+	if (entry?.type !== 'file' || typeof entry.sha !== 'string' || !SHA.test(entry.sha)) {
 		throw new Error(`${filePath} is not a file in ${repository}`);
 	}
 	if (entry.encoding === 'base64' && typeof entry.content === 'string') { return { text: decode(entry.content), sha: entry.sha }; }
-	const blob = await call(deps, 'GET', `/repos/${repository}/git/blobs/${entry.sha}`) as { content?: unknown; encoding?: unknown } | null;
-	if (blob?.encoding !== 'base64' || typeof blob.content !== 'string') { throw new Error(`${filePath} could not be read`); }
-	return { text: decode(blob.content), sha: entry.sha };
+	return { text: await readRepositoryBlob(deps, repository, entry.sha), sha: entry.sha };
 }
 
 function decode(base64: string): string {

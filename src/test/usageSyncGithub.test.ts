@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { assertPrivateRepository, listRepositoryFiles, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../usageSyncGithub';
+import { assertPrivateRepository, listRepositoryFiles, listRepositoryTree, parseSyncRepository, readRepositoryBlob, updateRepositoryFile, type UsageSyncGithubDeps } from '../usageSyncGithub';
 
 // Built at runtime so no token-shaped literal sits in the source.
 const TOKEN = ['sync', 'SENTINEL', 'x'.repeat(20)].join('_');
@@ -77,6 +77,20 @@ test('the files of a folder are listed; a missing folder is empty and a failure 
 	await assert.rejects(listRepositoryFiles(fake(() => ({ type: 'file' })).deps, 'o/r', 'x'), /not a folder/);
 });
 
+test('the whole tree is listed in one request; a partial list or a failure is an error', async () => {
+	const { deps, calls } = fake(() => ({ truncated: false, tree: [{ path: 'a', type: 'tree', sha: SHA }, { path: 'a/b.json', type: 'blob', sha: SHA }, { path: 'c', type: 'blob', sha: '../x' }, null] }));
+	assert.deepEqual(await listRepositoryTree(deps, 'o/r'), [{ path: 'a/b.json', sha: SHA }]);
+	assert.deepEqual(calls.map(c => [c.method, c.url]), [['GET', 'https://api.github.com/repos/o/r/git/trees/HEAD?recursive=1']]);
+	assert.deepEqual(await listRepositoryTree(fake(() => 409).deps, 'o/r'), [], 'a repository without a commit');
+	for (const [answer, message] of [[{ truncated: true, tree: [] }, /could not be listed/], [{}, /could not be listed/], [404, /was not found/], [401, /did not accept/], [500, /HTTP 500/]] as const) {
+		await assert.rejects(listRepositoryTree(fake(() => answer).deps, 'o/r'), message);
+	}
+});
+
+test('a blob in an unknown encoding is an error', async () => {
+	await assert.rejects(readRepositoryBlob(fake(() => ({ encoding: 'utf-8', content: 'x' })).deps, 'o/r', SHA), /could not be read/);
+});
+
 test('nothing is written when the update leaves the file alone', async () => {
 	const { deps, calls } = fake(() => stored('same'));
 	assert.equal(await updateRepositoryFile(deps, 'o/r', 'f', 'm', () => undefined), false);
@@ -122,6 +136,8 @@ test('no error message holds the token', async () => {
 		...[401, 403, 404, 500].map(status => assertPrivateRepository(fake(() => status).deps, 'o/r')),
 		...[401, 403, 404, 500].map(status => updateRepositoryFile(fake(call => call.method === 'GET' ? stored('x') : status).deps, 'o/r', 'f', 'm', () => 'y')),
 		assertPrivateRepository({ token: TOKEN, fetchFn: failing }, 'o/r'),
+		...[401, 403, 404, 500].map(status => listRepositoryTree(fake(() => status).deps, 'o/r')),
+		listRepositoryTree({ token: TOKEN, fetchFn: failing }, 'o/r'),
 	];
 	for (const result of await Promise.allSettled(attempts)) {
 		assert.equal(result.status, 'rejected');

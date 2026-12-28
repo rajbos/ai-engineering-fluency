@@ -32,6 +32,7 @@ import { mkdirPrivateSync } from './privateFsSync';
 export const SYNC_REPO_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_REPO';
 export const SYNC_TOKEN_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_TOKEN';
 export const SYNC_ENVIRONMENT_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT';
+const SYNC_TITLES_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_TITLES';
 
 export const SYNC_INTERVAL_MS = 15 * 60_000;
 const CREDENTIAL_TIMEOUT_MS = 5_000;
@@ -43,6 +44,18 @@ export function syncRepositoryFromEnv(env: NodeJS.ProcessEnv = process.env): str
 	const repository = parseSyncRepository(raw);
 	if (!repository) { throw new Error(`${SYNC_REPO_ENV} must be <owner>/<repository>`); }
 	return repository;
+}
+
+/** The repository to sync to. Throws when sync is not set up. */
+export function requireSyncRepository(env: NodeJS.ProcessEnv = process.env): string {
+	const repository = syncRepositoryFromEnv(env);
+	if (!repository) { throw new Error(`Sync is off. Set ${SYNC_REPO_ENV}=<owner>/<repository> to a private GitHub repository you own.`); }
+	return repository;
+}
+
+/** Whether session titles are uploaded. A title can say what a prompt was about, so it can be turned off. */
+export function syncTitlesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !['0', 'false', 'off', 'no'].includes((env[SYNC_TITLES_ENV] ?? '').trim().toLowerCase());
 }
 
 function environmentType(env: NodeJS.ProcessEnv, exists: (file: string) => boolean): string {

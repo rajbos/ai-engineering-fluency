@@ -17,13 +17,15 @@ import {
 	resolveSyncToken,
 	SYNC_INTERVAL_MS,
 	syncRepositoryFromEnv,
+	syncTitlesEnabled,
 	uploadUsage,
 	writeSyncState,
 	type SyncState,
 } from '../usageSyncRun';
 import type { SessionData } from '../analysis';
 import { collectUsageRows, sessionUsageRows } from '../commands/sync';
-import { parseUsageSyncFile, type UsageSyncRow } from '../../../src/usageSync';
+import { loadSyncedUsage } from '../commands/syncReport';
+import { parseUsageSyncFile, serializeUsageSyncFile, syncSessionId, type UsageSyncRow } from '../../../src/usageSync';
 
 const CLI_ROOT = path.resolve(__dirname, '..', '..');
 const CLI_PATH = path.join(CLI_ROOT, 'dist', 'cli.js');
@@ -145,6 +147,20 @@ test('a sub-agent transcript without turns gets no interactions from the day spl
 	assert.deepEqual(totals(sessionUsageRows(data(4), undefined, home)), [2, 4, 100]);
 	assert.deepEqual(totals(sessionUsageRows(data(3), undefined, home)), [2, 3, 100], 'rounding adds no turn');
 	assert.deepEqual(totals(sessionUsageRows(data(1), undefined, home)), [2, 1, 100]);
+});
+
+test('a session gets its title, last activity and parent, and the title can be left out', () => {
+	const file = path.join(home, '.claude', 'projects', 'p', SESSION, 'subagents', 'agent-1.jsonl');
+	const data: SessionData = {
+		file, tokens: 100, actualTokens: 100, thinkingTokens: 0, interactions: 0, copilotNanoAiu: 0, editorSource: 'Claude Code',
+		modelUsage: { m: { inputTokens: 80, outputTokens: 20, sessions: 1 } }, lastModified: new Date(0),
+		dailyFractions: { '2026-12-01': 0.5, '2026-12-02': 0.5 }, syncDetails: { title: 'Repair\nlogin', lastActivity: '2026-12-02T01:00:00.000Z' },
+	};
+	const parent = syncSessionId(path.join(home, '.claude', 'projects', 'p', `${SESSION}.jsonl`), home);
+	const details = (withTitle: boolean): unknown[] => sessionUsageRows(data, undefined, home, withTitle).map(row => [row.day, row.title, row.lastActivity, row.parent]);
+	assert.deepEqual(details(true), [['2026-12-01', undefined, undefined, undefined], ['2026-12-02', 'Repair login', '2026-12-02T01:00:00.000Z', parent]]);
+	assert.deepEqual(details(false)[1], ['2026-12-02', undefined, '2026-12-02T01:00:00.000Z', parent]);
+	assert.deepEqual(['', '1', ' OFF ', '0', 'false', 'no'].map(value => syncTitlesEnabled({ AI_ENGINEERING_FLUENCY_SYNC_TITLES: value })), [true, true, false, false, false, false]);
 });
 
 test('a day with only a billed charge is kept, so the cost adds up to the session total', () => {
@@ -308,6 +324,22 @@ test('months are uploaded newest first, then only when they change', async () =>
 	assert.equal(github.log[0], 'GET repo', 'and checked again on the next run');
 });
 
+test('a sync fills in details that were missing, and keeps the sessions of others in the same environment', async () => {
+	const github = fakeGithub();
+	const older = usageRow('a', '2026-12-01', 1);
+	const own = uploader(github);
+	await own.run([older]);
+	// Another sandbox with a state folder of its own writes to the same environment.
+	const other = { ...usageRow('b', '2026-12-01', 2), title: 'Other' };
+	await uploader(github).run([other]);
+
+	const detailed = { ...older, title: 'Repair', lastActivity: '2026-12-01T10:00:00.000Z' };
+	assert.deepEqual(await own.run([detailed]), { status: 'synced', months: ['2026-12'] });
+	const file = [...github.files.values()][0];
+	assert.deepEqual(parseUsageSyncFile(file.text).rows, [detailed, other]);
+	assert.deepEqual(await own.run([detailed]), { status: 'unchanged' });
+});
+
 test('losing the local state adds no commit when the repository is up to date', async () => {
 	const github = fakeGithub();
 	const sync = uploader(github);
@@ -409,6 +441,7 @@ before(() => {
 	const base = { sessionId: SESSION, cwd: workspace, version: '2.0.0', gitBranch: 'main' };
 	fs.writeFileSync(path.join(project, `${SESSION}.jsonl`), [
 		{ ...base, type: 'user', uuid: 'u1', timestamp: '2026-12-01T12:00:00.000Z', message: { role: 'user', content: PROMPT } },
+		{ type: 'ai-title', sessionId: SESSION, aiTitle: 'Login repair' },
 		{ ...base, type: 'assistant', uuid: 'a1', parentUuid: 'u1', timestamp: '2026-12-01T12:00:05.000Z', requestId: 'r1', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } },
 	].map(line => JSON.stringify(line)).join('\n') + '\n');
 	// Keeps the repository in a folder, so every child process sees the same one.
@@ -419,6 +452,10 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 globalThis.fetch = async (url, init) => {
 	fs.appendFileSync(path.join(dir, 'log'), init.method + ' ' + url + ' ' + init.headers.Authorization + '\\n');
 	if (process.env.FAKE_STATUS) { return new Response(init.headers.Authorization, { status: Number(process.env.FAKE_STATUS) }); }
+	const sha = content => crypto.createHash('sha1').update(content).digest('hex');
+	const stored = fs.readdirSync(dir).filter(name => name.endsWith('.json')).map(name => ({ path: name.replace(/_/g, '/'), type: 'blob', content: fs.readFileSync(path.join(dir, name)) }));
+	if (url.includes('/git/trees/')) { return json({ truncated: false, tree: stored.map(({ path, type, content }) => ({ path, type, sha: sha(content) })) }); }
+	if (url.includes('/git/blobs/')) { return json({ encoding: 'base64', content: stored.find(({ content }) => url.endsWith(sha(content))).content.toString('base64') }); }
 	const file = url.split('/contents/')[1];
 	if (!file) { return json({ private: true, visibility: 'private' }); }
 	const target = path.join(dir, file.replace(/\\//g, '_'));
@@ -471,6 +508,7 @@ test('sync uploads usage without prompts, paths or credentials, then throttles',
 	const [row] = parseUsageSyncFile(text).rows;
 	assert.deepEqual([row.day, row.editor, row.repository, row.interactions, row.tokens], ['2026-12-01', 'Claude Code', 'github.com/acme/widget', 1, 1200]);
 	assert.ok(row.costUsd > 0);
+	assert.deepEqual([row.title, row.lastActivity], ['Login repair', '2026-12-01T12:00:05.000Z']);
 	assert.deepEqual(row.models, { 'claude-sonnet-4.5': { inputTokens: 1000, outputTokens: 200 } });
 	for (const secret of [TOKEN, REMOTE_PASSWORD, 'SENTINEL', 'private-client', 'workspace', SESSION, 'done']) {
 		assert.ok(!text.includes(secret), `the upload holds ${secret}`);
@@ -529,4 +567,64 @@ test('--detach returns at once and the upload still happens', async () => {
 	const deadline = Date.now() + 30_000;
 	while ((uploadedFiles().length === before || fs.existsSync(lock)) && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 100)); }
 	assert.equal(uploadedFiles().length, before + 1);
+});
+
+test('report shows other environments beside this machine, counts it once, and works offline', async () => {
+	const vm = path.join(remote, 'usage_v1_vm-1_2026-12.json');
+	const rows = [{ ...usageRow('remote1', '2026-12-02', 5000), title: 'Remote work', repository: 'github.com/acme/widget', lastActivity: '2026-12-02T10:00:00.000Z' }];
+	fs.writeFileSync(vm, serializeUsageSyncFile({ version: 1, environment: { id: 'vm-1', name: 'Remote VM', type: 'container' }, month: '2026-12', updatedAt: '2026-12-02T10:00:00.000Z', rows }));
+	const days = String(Math.ceil((Date.now() - Date.parse('2026-12-01T00:00:00Z')) / 86_400_000) + 2);
+	const before = fs.readFileSync(path.join(remote, 'log'), 'utf8').length;
+	try {
+		await runCli(['--now']);
+		const online = await runCli(['report', '--json', '--days', days]);
+		assert.equal(online.code, 0, online.output);
+		const report = JSON.parse(online.output);
+		// The other tests uploaded this session under other names too; it still counts once.
+		assert.deepEqual([report.total.sessions, report.total.tokens], [2, 6200]);
+		assert.deepEqual(report.sessions.map((s: { environment: string; title: string; thisMachine: boolean }) => [s.environment, s.title, s.thisMachine]), [['Remote VM', 'Remote work', false], ['Test box', 'Login repair', true]]);
+		assert.deepEqual(report.repositories.map((r: { repository: string; sessions: number }) => [r.repository, r.sessions]), [['github.com/acme/widget', 2]]);
+
+		const requests = fs.readFileSync(path.join(remote, 'log'), 'utf8').slice(before);
+		assert.equal((requests.match(/\/git\/trees\//g) ?? []).length, 1);
+		const offline = await runCli(['report', '--days', days], { FAKE_STATUS: '500' });
+		assert.equal(offline.code, 0, offline.output);
+		assert.match(offline.output, /Other environments are shown as of .*HTTP 500/);
+		assert.match(offline.output, /Remote VM\s+Remote work\s+github\.com\/acme\/widget/);
+		assert.match(offline.output, /Test box \(this machine\)/);
+		assert.deepEqual(homeFilesWithToken(), []);
+	} finally {
+		fs.rmSync(vm);
+	}
+});
+
+test('report needs a repository and valid options, and never writes to the repository', async () => {
+	const cases: Array<[string[], NodeJS.ProcessEnv, RegExp]> = [
+		[['report'], { AI_ENGINEERING_FLUENCY_SYNC_REPO: '' }, /Sync is off/],
+		[['report', '--days', '0'], {}, /Invalid --days/],
+		[['report', '--limit', 'x'], {}, /Invalid --limit/],
+		// Another repository than the stored copy, so there is nothing to fall back to.
+		[['report'], { AI_ENGINEERING_FLUENCY_SYNC_REPO: 'octo/other', FAKE_STATUS: '401' }, /did not accept the credential/],
+	];
+	const writes = (): number => (fs.readFileSync(path.join(remote, 'log'), 'utf8').match(/^PUT /gm) ?? []).length;
+	const before = writes();
+	const results = await Promise.all(cases.map(([args, env]) => runCli(args, env)));
+	results.forEach(({ code, output }, i) => {
+		assert.equal(code, 1);
+		assert.match(output, cases[i][2]);
+		assert.ok(!output.includes(TOKEN));
+	});
+	assert.equal(writes(), before);
+});
+
+test('without a credential the stored copy is used, and without either it is an error', async () => {
+	const copyPath = path.join(root, 'copy', 'usage-sync-remote.json');
+	const load = (getToken: () => string | undefined) => loadSyncedUsage({
+		repository: 'o/r', copyPath, getToken,
+		github: { fetchFn: (async () => new Response(JSON.stringify({ truncated: false, tree: [] }))) as unknown as typeof fetch },
+	});
+	await assert.rejects(load(() => undefined), /no usable GitHub credential/);
+	assert.deepEqual((await load(() => TOKEN)).warnings, []);
+	assert.match((await load(() => undefined)).warnings.join(), /shown as of .*no usable GitHub credential/);
+	assert.ok(!fs.readFileSync(copyPath, 'utf8').includes(TOKEN));
 });
