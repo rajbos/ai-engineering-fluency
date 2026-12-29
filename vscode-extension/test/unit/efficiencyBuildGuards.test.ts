@@ -1159,3 +1159,23 @@ test('wiring: every webview document that renders localized text declares the vi
 		'and no other spelling of the lang attribute may survive',
 	);
 });
+
+test('showEfficiency delegates panel creation and message handling to their helpers', () => {
+	const src = fs.readFileSync(path.join(__dirname, '..', '..', '..', '..', 'src', 'panels', 'efficiencyPanel.ts'), 'utf8');
+	const body = (start: string, end: string): string => {
+		const from = src.indexOf(start);
+		assert.ok(from >= 0, `${start} must exist`);
+		const to = src.indexOf(end, from + start.length);
+		return src.slice(from, to < 0 ? undefined : to);
+	};
+	const show = body('public async showEfficiency()', '\n\t// ──');
+	assert.ok(show.includes('this._createEfficiencyPanel()'), 'showEfficiency creates the panel via the helper');
+	assert.ok(!show.includes('createWebviewPanel'), 'showEfficiency no longer builds the webview panel inline');
+	const create = body('private _createEfficiencyPanel()', 'private async _handleEfficiencyMessage');
+	assert.ok(create.includes('onDidReceiveMessage((message) => this._handleEfficiencyMessage(message))'), 'messages route to the handler');
+	assert.ok(create.includes('onDidDispose'), 'the helper wires disposal');
+	const handler = body('private async _handleEfficiencyMessage', '\n\t/**');
+	for (const cmd of ['refresh', 'analyzeTtft', 'efficiencyWebviewReady']) {
+		assert.ok(handler.includes(`'${cmd}'`), `handler covers ${cmd}`);
+	}
+});

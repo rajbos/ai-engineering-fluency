@@ -34,7 +34,7 @@ import { buildCspMeta, getCodiconStylesheetTag, getNonce } from '../utils/webvie
 import { addVendorSession as _addVendorSession, gatherVendorOverview as _gatherVendorOverview } from '../vendorOverviewSessions';
 import { webviewDocumentLanguage } from '../webviewDocumentLanguage';
 import { WebviewMessageReplay } from '../webviewMessageReplay';
-import type { PanelHost } from './panelHost';
+import type { PanelHost, WebviewMessage } from './panelHost';
 import { t as l10nT } from '../l10n';
 import type { DashboardPanel } from './dashboardPanel';
 import type { UsageAnalysisPanel } from './usageAnalysisPanel';
@@ -219,6 +219,44 @@ export class EfficiencyPanel {
 
 	// ── Efficiency view ───────────────────────────────────────────────
 
+	/** Creates the Efficiency panel, registers it as the live one and wires its messages and disposal. */
+	private _createEfficiencyPanel(): vscode.WebviewPanel {
+		this.host.panels.efficiency = vscode.window.createWebviewPanel(
+			'copilotEfficiency', 'AI Efficiency Trends',
+			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
+			// `media` is needed for the shared loading screen's icon; `dist/webview` for the view bundle.
+			{
+				enableScripts: true,
+				retainContextWhenHidden: true,
+				localResourceRoots: [
+					vscode.Uri.joinPath(this.host.extensionUri, 'dist', 'webview'),
+					vscode.Uri.joinPath(this.host.extensionUri, 'media'),
+				],
+			}
+		);
+		this.host.panels.efficiency.webview.onDidReceiveMessage((message) => this._handleEfficiencyMessage(message));
+		this.host.panels.efficiency.onDidDispose(() => {
+			this.host.log('⚡ Efficiency view closed');
+			this.host.panels.efficiency = undefined;
+			// Transient per-document state: a later cold open derives Value from the latest
+			// Repository PR snapshot on its own.
+			this.efficiencyMessageReplay.reset();
+			this._lastEfficiencyViewData = undefined;
+		});
+		return this.host.panels.efficiency;
+	}
+
+	private async _handleEfficiencyMessage(message: WebviewMessage): Promise<void> {
+		if (this.host.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
+		if (await this.host.dispatchSharedCommand(message)) { return; }
+		if (message.command === 'refresh') { await this.host.dispatch('refresh:efficiency', () => this.refreshEfficiencyPanel()); }
+		if (message.command === 'analyzeTtft') { await this.host.diagnosticsPanel.handleAnalyzeTtft(message); }
+		if (message.command === 'efficiencyWebviewReady') {
+			const replayed = await this.efficiencyMessageReplay.markReady();
+			this.host.log(`📨 Efficiency webview ready (${message.reason ?? 'unknown'}); replayed: ${replayed.length ? replayed.join(', ') : 'nothing buffered'}`);
+		}
+	}
+
 	/**
 	 * Opens the Efficiency panel: weekly ratio trends, month-over-month deltas,
 	 * cost-change attribution (volume vs. efficiency vs. model mix), and value signals.
@@ -237,39 +275,7 @@ export class EfficiencyPanel {
 
 		// Create the panel before computing anything so the tab appears immediately,
 		// then swap the loading screen for the rendered view once the data is ready.
-		this.host.panels.efficiency = vscode.window.createWebviewPanel(
-			'copilotEfficiency', 'AI Efficiency Trends',
-			{ viewColumn: vscode.ViewColumn.One, preserveFocus: true },
-			// `media` is needed for the shared loading screen's icon; `dist/webview` for the view bundle.
-			{
-				enableScripts: true,
-				retainContextWhenHidden: true,
-				localResourceRoots: [
-					vscode.Uri.joinPath(this.host.extensionUri, 'dist', 'webview'),
-					vscode.Uri.joinPath(this.host.extensionUri, 'media'),
-				],
-			}
-		);
-		this.host.panels.efficiency.webview.onDidReceiveMessage(async (message) => {
-			if (this.host.viewRegression.handleLocalViewRegressionMessage(message)) { return; }
-			if (await this.host.dispatchSharedCommand(message)) { return; }
-			if (message.command === 'refresh') { await this.host.dispatch('refresh:efficiency', () => this.refreshEfficiencyPanel()); }
-			if (message.command === 'analyzeTtft') { await this.host.diagnosticsPanel.handleAnalyzeTtft(message); }
-			if (message.command === 'efficiencyWebviewReady') {
-				const replayed = await this.efficiencyMessageReplay.markReady();
-				this.host.log(`📨 Efficiency webview ready (${message.reason ?? 'unknown'}); replayed: ${replayed.length ? replayed.join(', ') : 'nothing buffered'}`);
-			}
-		});
-		this.host.panels.efficiency.onDidDispose(() => {
-			this.host.log('⚡ Efficiency view closed');
-			this.host.panels.efficiency = undefined;
-			// Transient per-document state: a later cold open derives Value from the latest
-			// Repository PR snapshot on its own.
-			this.efficiencyMessageReplay.reset();
-			this._lastEfficiencyViewData = undefined;
-		});
-
-		const panel = this.host.panels.efficiency;
+		const panel = this._createEfficiencyPanel();
 		this.installEfficiencyDocument(panel, this.host.getLoadingHtml(panel.webview));
 
 		// Build the data in the background rather than awaiting it here: showEfficiency() is
