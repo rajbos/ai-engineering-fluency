@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { resolveCopilotAppConnectorToolName, isCopilotAppConnectorTool, resolveGuidMcpToolName, isGuidMcpTool, resolveMcpFamilyToolName, isMcpFamilyResolvedTool, canonicalizeToolId, lookupKnownToolName, isKnownToolDisplayName, getUnknownToolNames, type ToolNamePeriod } from '../utils/toolUtils';
+import { resolveGithubCopilotConnectorToolName, isGithubCopilotConnectorTool, resolveCopilotAppConnectorToolName, isCopilotAppConnectorTool, resolveGuidMcpToolName, isGuidMcpTool, resolveMcpFamilyToolName, isMcpFamilyResolvedTool, canonicalizeToolId, lookupKnownToolName, isKnownToolDisplayName, getUnknownToolNames, type ToolNamePeriod } from '../utils/toolUtils';
 import toolNamesData from '../toolNames.json';
 
 // ── resolveGuidMcpToolName ───────────────────────────────────────────────────
@@ -296,4 +296,21 @@ test('getUnknownToolNames: leaves out known, display-name, GUID and suppressed i
 		lastMonth: empty,
 	}, { known_tool: 'Friendly Server: Known Tool' }, ['muted_tool']);
 	assert.deepEqual(unknown, ['still_unknown']);
+});
+
+test('resolveGithubCopilotConnectorToolName: drops the opaque id and completes truncated tools (issue #3315)', () => {
+	assert.equal(resolveGithubCopilotConnectorToolName('github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_fet'), 'GitHub Copilot Connector: Microsoft Docs Fetch');
+	assert.equal(resolveGithubCopilotConnectorToolName('github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_sea'), 'GitHub Copilot Connector: Microsoft Docs Search');
+	assert.equal(resolveGithubCopilotConnectorToolName('github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_search'), 'GitHub Copilot Connector: Microsoft Docs Search');
+	assert.equal(resolveGithubCopilotConnectorToolName('github-copilot-connector-93f713b9a912cfbc0384-other_tool'), 'GitHub Copilot Connector: Other Tool');
+	// the id differs per user but yields the same name
+	assert.equal(resolveGithubCopilotConnectorToolName('github-copilot-connector-0123456789abcdef-microsoft_docs_fet'), 'GitHub Copilot Connector: Microsoft Docs Fetch');
+});
+
+test('resolveGithubCopilotConnectorToolName: ignores other ids and is recognized as known', () => {
+	assert.equal(resolveGithubCopilotConnectorToolName('github-copilot-connector-microsoft_docs_fet'), undefined);
+	assert.equal(resolveGithubCopilotConnectorToolName('github-mcp-server-get_file_contents'), undefined);
+	assert.equal(isGithubCopilotConnectorTool('github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_sea'), true);
+	assert.equal(resolveMcpFamilyToolName('github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_sea'), 'GitHub Copilot Connector: Microsoft Docs Search');
+	assert.equal(isMcpFamilyResolvedTool('github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_sea'), true);
 });
