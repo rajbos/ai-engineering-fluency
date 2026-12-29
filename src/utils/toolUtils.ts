@@ -95,6 +95,38 @@ export function isCopilotAppConnectorTool(id: string): boolean {
 }
 
 /**
+ * GitHub Copilot connectors (e.g. the Microsoft Learn docs connector) are registered as
+ * `github-copilot-connector-<id>-<tool>`, where `<id>` is an opaque per-user hex id
+ * (e.g. `93f713b9a912cfbc0384`). Ids are cut at a fixed length, so the tool part can be
+ * truncated (`microsoft_docs_fet`). The id is dropped from the friendly name and a
+ * truncated tool is completed from the known tools of the connectors we have seen (issue #3315).
+ */
+const GITHUB_COPILOT_CONNECTOR_PATTERN = /^github-copilot-connector-[0-9a-f]{8,}-([A-Za-z][A-Za-z0-9_]*)$/i;
+const GITHUB_COPILOT_CONNECTOR_TOOLS = ['microsoft_docs_fetch', 'microsoft_docs_search', 'microsoft_code_sample_search'];
+
+/**
+ * Resolve a GitHub Copilot connector tool id to a friendly name without its id.
+ * Returns `undefined` when the id does not match `github-copilot-connector-<hex>-<tool>`.
+ *
+ * Example:
+ *   `github-copilot-connector-93f713b9a912cfbc0384-microsoft_docs_fet`
+ *   → `"GitHub Copilot Connector: Microsoft Docs Fetch"`
+ */
+export function resolveGithubCopilotConnectorToolName(id: string): string | undefined {
+	const match = GITHUB_COPILOT_CONNECTOR_PATTERN.exec(id);
+	if (!match) { return undefined; }
+	const tool = match[1].toLowerCase();
+	// Only complete a truncated tool when exactly one known tool starts with it.
+	const completions = tool.length >= 3 ? GITHUB_COPILOT_CONNECTOR_TOOLS.filter(t => t.startsWith(tool)) : [];
+	return `GitHub Copilot Connector: ${toTitleCase(completions.length === 1 ? completions[0] : tool)}`;
+}
+
+/** Returns `true` when a tool id is a GitHub Copilot connector tool (`github-copilot-connector-<hex>-…`). */
+export function isGithubCopilotConnectorTool(id: string): boolean {
+	return GITHUB_COPILOT_CONNECTOR_PATTERN.test(id);
+}
+
+/**
  * Known third-party MCP tool families. Each MCP client/host mints its own
  * server-id segment for the *same* upstream server (e.g. VS Code truncates a
  * user-configured server name to 13 chars, Claude Code uses the literal
@@ -195,6 +227,8 @@ function normalizeMcpId(id: string): string {
 export function resolveMcpFamilyToolName(id: string): string | undefined {
 	const connector = resolveCopilotAppConnectorToolName(id);
 	if (connector) { return connector; }
+	const githubConnector = resolveGithubCopilotConnectorToolName(id);
+	if (githubConnector) { return githubConnector; }
 	const normalized = normalizeMcpId(id);
 	for (const family of MCP_TOOL_FAMILIES) {
 		if (!family.keywords.some(keyword => normalized.includes(keyword))) { continue; }
