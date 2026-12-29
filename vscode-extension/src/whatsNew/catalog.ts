@@ -106,10 +106,31 @@ export const WHATS_NEW_MAX_ANNOUNCEMENT_AGE_DAYS = 60;
  */
 export const WHATS_NEW_RELEASES: readonly WhatsNewRelease[] = [
 	{
-		version: '0.22.4',
-		date: null,
-		headlineKey: 'whatsNew.release.0.22.4.headline',
+		version: '0.23.0',
+		date: '2026-12-29',
+		headlineKey: 'whatsNew.release.0.23.0.headline',
 		features: [
+			{
+				id: 'diagnostics.environments',
+				titleKey: 'whatsNew.feature.diagnostics.environments.title',
+				descriptionKey: 'whatsNew.feature.diagnostics.environments.description',
+				kind: 'tab',
+				surface: { view: 'diagnostics', tab: 'environments' },
+			},
+			{
+				id: 'usage.credit-ledger',
+				titleKey: 'whatsNew.feature.usage.credit-ledger.title',
+				descriptionKey: 'whatsNew.feature.usage.credit-ledger.description',
+				kind: 'section',
+				surface: { view: 'usage', tab: 'billing', anchor: 'credit-ledger' },
+			},
+			{
+				id: 'usage.copilot-projects',
+				titleKey: 'whatsNew.feature.usage.copilot-projects.title',
+				descriptionKey: 'whatsNew.feature.usage.copilot-projects.description',
+				kind: 'section',
+				surface: { view: 'usage', tab: 'insights', anchor: 'section-copilot-projects' },
+			},
 			{
 				id: 'usage.copilot-dreaming',
 				titleKey: 'whatsNew.feature.usage.copilot-dreaming.title',

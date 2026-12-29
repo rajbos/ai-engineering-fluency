@@ -4,6 +4,8 @@ All notable changes to the sharing server (`@rajbos/ai-engineering-fluency-shari
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Upgrade notes
 - **Before you upgrade, check that `ADMIN_GITHUB_LOGINS` or `ADMIN_GITHUB_IDS` names your admins.** The first start of this version upgrades the database once. If neither variable names anyone, **every existing admin loses the role**, admins set by hand in SQLite included. The log names them. To restore access, set either variable, restart and sign in again. If a variable does name someone, only the admins it names keep the role, as before. After the upgrade you can still leave both empty and manage admins by hand in SQLite
 - **The Compose file now passes `ADMIN_GITHUB_LOGINS` and `ADMIN_GITHUB_IDS` to the container.** If your `.env` already lists admins, that list takes effect when you update the Compose file, and admins it does not name lose the role

@@ -4,6 +4,8 @@ All notable changes to the Visual Studio extension will be documented in this fi
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-29
+
 ### ✨ Features & Improvements
 - GitHub Copilot cost this month includes usage GitHub counted outside this machine (other devices, web chat, code review, cloud agent), when the VS Code extension or the CLI's `credit-ledger` command stored a quota reading this month
 - **Diagnostics** view is now available: the diagnostic report (copy to clipboard, open a GitHub issue), the session folders that were searched and cache details. Tabs and buttons that depend on VS Code settings, GitHub sign-in or per-session data are hidden
@@ -12,11 +14,15 @@ All notable changes to the Visual Studio extension will be documented in this fi
 - **Chart → By Repository** now shows real repositories: chats started in a solution or folder are attributed to that folder's git repository instead of "Unknown" (chats started without a solution open stay "Unknown")
 - New **Efficiency** view: cost and behavior trends per week, model and editor, month-vs-month comparison and cost attribution. The Efficiency button in the toolbar, which did nothing before, now opens it
 - New "Work" view — recent agent sessions grouped into work items (pull request, issue or branch) across editors, with status, evidence tags, editors, sessions, tokens and last activity per item. Reached from the new "Work" button in the navigation row of every view; a "Details" button in its header leads back
+- Updated shared webview bundles: friendly model names and a **Model / Family** toggle in Chart → By Model, and a Cost by Task Category table in Usage Analysis → Activity
+- Updated bundled CLI: much faster on large histories, and the data folder is now `~/.ai-engineering-fluency`. Settings and caches are copied over on first use, and that first run parses your session files again, which can take several minutes on a long history
 
 ### 🐛 Bug Fixes
 - Very large session histories now load: the first run of the bundled CLI gets 10 minutes (was 3), a run that times out is retried once and continues from the CLI's cache, and the tool window says it is still loading
 - Details view now shows everything the bundled CLI reports: cache-read tokens, cost per billing group, the provider filter on the editor and model lists and sub-agent sessions were being dropped on the way to the view
 - Fluency Score share buttons (LinkedIn, Bluesky, Mastodon) and the copy-summary buttons work again: the share card image is copied to the clipboard and the platform's compose page opens
+- Sessions that span several days put their tokens and cost on the day they were used, GitHub Copilot app project sessions count only for the days inside each period, and Mistral Vibe desktop and Antigravity token counts are corrected
+- Security: programs are started only from `PATH`, folders named in session logs no longer make the CLI contact a network share, crafted Visual Studio session files are skipped, and every view runs under a nonce-based Content Security Policy
 
 ## [1.5.0] - 2026-12-12
 
