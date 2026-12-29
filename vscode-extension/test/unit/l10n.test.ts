@@ -3080,10 +3080,12 @@ test('l10n: Details "Usage by Editor" link to Diagnostics resolves in English an
 });
 
 test('l10n: Environments tab strings resolve in English and zh-cn', () => {
+	// Shown by VS Code's own pickers and notifications, not by the webview.
+	const HOST_ONLY = new Set(['setup.failed', 'setup.namePrompt', 'setup.pickPlaceholder', 'setup.pickTitle', 'setup.typeName']);
 	const translations: Array<[key: string, english: string, chinese: string]> = [
 		['config.usageSync.repository.description',
-			'Private GitHub repository (<owner>/<repository>) that the command-line tool\'s sync command uploads your usage to. When set, the Diagnostic Report gets an Environments tab with the usage and sessions of your other machines and containers. Asks VS Code for a GitHub sign-in that can read the repository; nothing is uploaded. Empty (default) turns it off.',
-			'命令行工具的 sync 命令上传您的使用情况的私有 GitHub 仓库（<所有者>/<仓库>）。设置后，诊断报告会增加“环境”选项卡，显示您其他计算机和容器的使用情况和会话。会向 VS Code 请求可读取该仓库的 GitHub 登录；不会上传任何内容。留空（默认）即关闭。'],
+			'Private GitHub repository (<owner>/<repository>) that the command-line tool\'s sync command uploads your usage to. The Environments tab of the Diagnostic Report then shows the usage and sessions of your other machines and containers, and can also set this for you. Asks VS Code for a GitHub sign-in that can read the repository; nothing is uploaded. Empty (default) turns it off.',
+			'命令行工具的 sync 命令上传您的使用情况的私有 GitHub 仓库（<所有者>/<仓库>）。设置后，诊断报告的“环境”选项卡会显示您其他计算机和容器的使用情况和会话；您也可以在该选项卡中进行此设置。会向 VS Code 请求可读取该仓库的 GitHub 登录；不会上传任何内容。留空（默认）即关闭。'],
 		['diagnostics.environments.tab',
 			'Environments',
 			'环境'],
@@ -3091,8 +3093,47 @@ test('l10n: Environments tab strings resolve in English and zh-cn', () => {
 			'Usage on All Your Environments',
 			'所有环境的使用情况'],
 		['diagnostics.environments.intro',
-			'This machine\'s usage together with what the command-line tool\'s sync command uploaded from your other machines and containers to your private GitHub repository. Each session is counted once. This view only reads; nothing is uploaded from here.',
-			'本机的使用情况，以及命令行工具的 sync 命令从您的其他计算机和容器上传到您的私有 GitHub 仓库的使用情况。每个会话只计算一次。此视图仅读取数据，不会从这里上传任何内容。'],
+			'This machine\'s usage together with that of your other machines and containers. Each of them uploads its usage with the command-line tool\'s sync command to a private GitHub repository you own, and this tab reads it. Each session is counted once.',
+			'本机以及您其他计算机和容器的使用情况。每台设备使用命令行工具的 sync 命令将其使用情况上传到您拥有的私有 GitHub 仓库，此选项卡从中读取。每个会话只计算一次。'],
+		['diagnostics.environments.uploadNote',
+			'This extension uploads nothing. To see this machine\'s usage elsewhere, run ai-engineering-fluency sync on it.',
+			'此扩展不会上传任何内容。要在其他地方查看本机的使用情况，请在本机上运行 ai-engineering-fluency sync。'],
+		['diagnostics.environments.setup.title',
+			'Set up',
+			'设置'],
+		['diagnostics.environments.setup.stepCreate',
+			'You need a private GitHub repository for your usage. It can be empty.',
+			'准备一个用于存放使用情况的私有 GitHub 仓库。它可以是空的。'],
+		['diagnostics.environments.setup.createLink',
+			'Create one on GitHub',
+			'在 GitHub 上创建'],
+		['diagnostics.environments.setup.stepUpload',
+			'Run ai-engineering-fluency sync on each machine and container whose usage you want to see here.',
+			'在您想在此处查看其使用情况的每台计算机和每个容器上运行 ai-engineering-fluency sync。'],
+		['diagnostics.environments.setup.uploadLink',
+			'How to set up the sync command',
+			'如何设置 sync 命令'],
+		['diagnostics.environments.setup.stepChoose',
+			'Choose the repository here. VS Code asks for a GitHub sign-in that can access your private repositories. GitHub is not contacted before that, and the choice is saved in your user settings.',
+			'在此处选择该仓库。VS Code 会请求可访问您的私有仓库的 GitHub 登录。在此之前不会连接 GitHub，您的选择会保存在用户设置中。'],
+		['diagnostics.environments.setup.choose',
+			'Choose repository…',
+			'选择仓库…'],
+		['diagnostics.environments.setup.pickTitle',
+			'Repository with your synced usage',
+			'存放已同步使用情况的仓库'],
+		['diagnostics.environments.setup.pickPlaceholder',
+			'Your private repositories, the last used first',
+			'您的私有仓库，最近使用的在前'],
+		['diagnostics.environments.setup.typeName',
+			'Type another name…',
+			'输入其他名称…'],
+		['diagnostics.environments.setup.namePrompt',
+			'Enter the private repository as <owner>/<repository>.',
+			'请以 <所有者>/<仓库> 的格式输入私有仓库。'],
+		['diagnostics.environments.setup.failed',
+			'The repository was not set: {0}',
+			'未设置仓库：{0}'],
 		['diagnostics.environments.checkedAt',
 			'Last checked with GitHub: {0}.',
 			'上次与 GitHub 核对时间：{0}。'],
@@ -3184,7 +3225,7 @@ test('l10n: Environments tab strings resolve in English and zh-cn', () => {
 	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
 	try {
 		for (const [key, english, chinese] of translations) {
-			assert.ok(key.startsWith('config.') || webviewKeys.includes(key), `${key} is in webviewKeys.json`);
+			assert.ok(key.startsWith('config.') || HOST_ONLY.has(key.replace('diagnostics.environments.', '')) || webviewKeys.includes(key), `${key} is in webviewKeys.json`);
 			const placeholders = english.includes('{0}') ? ['{0}'] : [];
 			mock.setLanguage('en');
 			assert.equal(t(key, ...placeholders), english, `English value for ${key}`);

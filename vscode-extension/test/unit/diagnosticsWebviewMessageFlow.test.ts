@@ -856,7 +856,7 @@ const loadRequests = (harness: Harness): unknown[] =>
 	structuredClone(harness.posted.filter(message => message.command === 'loadSyncedUsage').map(({ command, signIn }) => ({ command, signIn })));
 const ENVIRONMENTS_TAB = '.tab[data-tab="environments"]';
 
-test('Environments tab: absent without the setting, also when a link asks for it', async () => {
+test('Environments tab: absent when the host does not offer it, also when a link asks for it', async () => {
 	await preloadBundle();
 	const harness = bootWebviewUnsettled(buildInitialData(), { activeTab: 'environments' });
 	await harness.settle();
@@ -866,9 +866,40 @@ test('Environments tab: absent without the setting, also when a link asks for it
 	assert.deepEqual(loadRequests(harness), []);
 });
 
+test('Environments tab: without a repository it explains the setup, asks for no usage, and the button starts it', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'setup' }));
+	await harness.settle();
+	const { document } = harness.window;
+	document.querySelector(ENVIRONMENTS_TAB).click();
+	assert.ok(document.getElementById('tab-environments').classList.contains('active'));
+	const rendered = harness.text('#tab-environments') ?? '';
+	for (const expected of ['This extension uploads nothing', 'ai-engineering-fluency sync', 'GitHub is not contacted before that']) { assert.ok(rendered.includes(expected), `${expected}: ${rendered}`); }
+	harness.post({ command: 'diagnosticDataLoaded' });
+	assert.deepEqual(loadRequests(harness), []);
+
+	document.getElementById('btn-environments-setup').click();
+	assert.equal(harness.posted.filter(message => message.command === 'setUpSyncedUsage').length, 1);
+	assert.deepEqual(loadRequests(harness), []);
+});
+
+test('Environments tab: the repository can be chosen again, first of all when the setting is unusable', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
+	await harness.settle();
+	const button = (): HTMLButtonElement => harness.window.document.getElementById('btn-environments-setup');
+	assert.ok(harness.text('#tab-environments')?.includes('This extension uploads nothing'));
+	harness.post({ command: 'syncedUsage', view: syncedUsageView() });
+	assert.ok(button().classList.contains('secondary'));
+	harness.post({ command: 'syncedUsage', view: { problem: 'invalid-repository' } });
+	assert.ok(!button().classList.contains('secondary'));
+	button().click();
+	assert.equal(harness.posted.filter(message => message.command === 'setUpSyncedUsage').length, 1);
+});
+
 test('Environments tab: asks for the usage when opened, and lists other environments and their sessions', async () => {
 	await preloadBundle();
-	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageEnabled: true }));
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }));
 	await harness.settle();
 	const { document } = harness.window;
 	assert.deepEqual(loadRequests(harness), [], 'nothing is requested before the tab is opened');
@@ -894,7 +925,7 @@ test('Environments tab: asks for the usage when opened, and lists other environm
 
 test('Environments tab: only the access button may prompt for a sign-in, and a refresh asks again', async () => {
 	await preloadBundle();
-	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageEnabled: true }), { activeTab: 'environments' });
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
 	await harness.settle();
 	const { document } = harness.window;
 	assert.equal(loadRequests(harness).length, 1, 'a tab that is restored loads too');

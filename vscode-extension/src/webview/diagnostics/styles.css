@@ -300,6 +300,15 @@ body {
 	color: var(--text-muted);
 }
 
+.environments-steps {
+	margin: 8px 0 12px 20px;
+	line-height: 1.6;
+}
+
+.environments-steps a {
+	color: var(--link-color);
+}
+
 .environments-status {
 	display: flex;
 	align-items: center;

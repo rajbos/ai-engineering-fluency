@@ -97,8 +97,8 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'checkWebviewSessionFile'>;
 	/** The plain-text diagnostic report. */
 	readonly diagnosticReport: Pick<DiagnosticReportBuilder, 'generateDiagnosticReport'>;
-	/** Usage of other environments, from the user's private repository; off without its setting. */
-	readonly syncedUsage: Pick<SyncedUsageService, 'isEnabled' | 'load'>;
+	/** Usage of other environments, from the user's private repository; only a setup without its setting. */
+	readonly syncedUsage: Pick<SyncedUsageService, 'tab' | 'load' | 'setUp'>;
 	readonly backend: BackendFacade | undefined;
 	getRepositoryUrl(): string;
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
@@ -237,12 +237,13 @@ export class DiagnosticsPanel {
       analyzeModelUsage: () => this.diagHandleAnalyzeModelUsage(message),
       // Not behind dispatch(): its in-flight guard would drop the click that allows access while a load runs.
       loadSyncedUsage: () => this.host.syncedUsage.load(message.signIn === true),
+      setUpSyncedUsage: () => this.host.dispatch('setUpSyncedUsage:diagnostics', () => this.host.syncedUsage.setUp()),
     };
     if (simpleCommands[message.command]) { await simpleCommands[message.command](); return; }
     await this.handleDiagnosticConditionalCommand(message);
   }
 
-  /** The Environments tab comes and goes with its setting, and an open tab must not keep another repository's usage. */
+  /** The Environments tab shows its setup or the usage depending on its setting, and an open tab must not keep another repository's usage. */
   rerenderForSettingChange(): void {
     const panel = this.host.panels.diagnostics;
     if (!panel) { return; }
@@ -1024,7 +1025,7 @@ export class DiagnosticsPanel {
       // The GitHub Auth tab's first paint. Without it the tab said "Not Authenticated" until the
       // whole diagnostics load finished, even with a session already restored.
       githubAuth: this.host.github.getGitHubAuthStatus(),
-      syncedUsageEnabled: this.host.syncedUsage.isEnabled(),
+      syncedUsageTab: this.host.syncedUsage.tab(),
       ...this.host.navigation.buildAboutGroupData(),
       ...this.host.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");

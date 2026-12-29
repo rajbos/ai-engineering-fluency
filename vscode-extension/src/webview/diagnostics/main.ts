@@ -29,7 +29,7 @@ import type {
   BackendStorageInfo, CopilotCliOtelComparison, DiagnosticsData, DiagnosticsViewState, GitHubAuthStatus, GlobalStateCounters,
   ModelUsageRow, OtelDeltaPeriod, QuotaEntitlements, SessionFileDetails, SessionFolder, SkippedSessionFileRow,
 } from "./diagnosticsTypes";
-import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
+import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, ENVIRONMENTS_SETUP_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
 import { renderFolderAnalysisResults, renderFolderAnalyzerTab } from "./pathAnalyzerTab";
 import { editorCountsFromFiles, renderModelUsageEditorOptions, renderModelUsageResults, renderModelUsageTab } from "./pricingCheckTab";
 import {
@@ -519,7 +519,7 @@ function activateTab(tabId: string): boolean {
       const resultsDiv = document.getElementById("model-usage-results");
       if (resultsDiv && !resultsDiv.innerHTML.trim()) { triggerModelUsageAnalysis(); }
     }
-    if (tabId === "environments" && !syncedUsageRequested) { requestSyncedUsage(); }
+    if (tabId === "environments" && initialData?.syncedUsageTab === "usage" && !syncedUsageRequested) { requestSyncedUsage(); }
     return true;
   }
   return false;
@@ -979,6 +979,9 @@ function handleGlobalClickEvent(event: MouseEvent): void {
     // Only the access button may bring up VS Code's sign-in prompt.
     requestSyncedUsage(target.id === ENVIRONMENTS_ACCESS_BUTTON);
   }
+  if (target.id === ENVIRONMENTS_SETUP_BUTTON) {
+    vscode.postMessage({ command: "setUpSyncedUsage" });
+  }
   if (target.id === "btn-reset-insights-tab") {
     vscode.postMessage({ command: "resetInsightsState" });
   }
@@ -1143,9 +1146,9 @@ function requestSyncedUsage(signIn = false): void {
 function handleSyncedUsage(message: DiagMessage): void {
   currentSyncedUsage = message.view as SyncedUsageView;
   const focusedId = document.activeElement?.id;
-  replaceTabContent("environments", renderEnvironmentsTab(currentSyncedUsage), () => {
+  replaceTabContent("environments", renderEnvironmentsTab("usage", currentSyncedUsage), () => {
     // The buttons are replaced too; the one just pressed keeps the keyboard focus.
-    if (focusedId === ENVIRONMENTS_CHECK_BUTTON || focusedId === ENVIRONMENTS_ACCESS_BUTTON) {
+    if (focusedId === ENVIRONMENTS_CHECK_BUTTON || focusedId === ENVIRONMENTS_ACCESS_BUTTON || focusedId === ENVIRONMENTS_SETUP_BUTTON) {
       (document.getElementById(focusedId) ?? document.getElementById(ENVIRONMENTS_CHECK_BUTTON))?.focus();
     }
   });
@@ -1385,7 +1388,7 @@ ${hasAboutGroup(data) ? aboutGroupButtonHtml() : ''}
 <div class="tabs leaf-tabs" data-group="diagnostics" style="display: flex;">
 <button class="tab active" data-tab="report">📋 Report</button>
 <button class="tab" data-tab="sessions">📁 Session Files (${detailedFiles.length})</button>
-${data.syncedUsageEnabled ? `<button class="tab" data-tab="environments">🖥️ ${escapeHtml(localize('diagnostics.environments.tab'))}</button>` : ''}
+${data.syncedUsageTab ? `<button class="tab" data-tab="environments">🖥️ ${escapeHtml(localize('diagnostics.environments.tab'))}</button>` : ''}
 <button class="tab" data-tab="cache">💾 ${escapeHtml(localize('diagnostics.cache.tab'))}</button>
 <button class="tab" data-tab="path-analyzer">🔬 Path Analyzer</button>
 <button class="tab" data-tab="model-usage">🧮 ${escapeHtml(localize('diagnostics.pricingCheck.tab'))}</button>
@@ -1433,7 +1436,7 @@ ${skippedSessionFilesSlotHtml(data.skippedSessionFiles)}
 <div id="session-table-container">${renderSessionTable(detailedFiles, detailedFiles.length === 0)}</div>
 </div>
 
-${data.syncedUsageEnabled ? renderEnvironmentsTab(currentSyncedUsage) : ''}
+${data.syncedUsageTab ? renderEnvironmentsTab(data.syncedUsageTab, currentSyncedUsage) : ''}
 ${renderDiagCacheTabHtml(data)}
 <div id="tab-backend" class="tab-content">
 ${renderBackendStoragePanel(data.backendStorageInfo, data.githubAuth)}

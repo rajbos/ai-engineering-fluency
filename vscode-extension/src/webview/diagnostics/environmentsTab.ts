@@ -1,5 +1,5 @@
 /** The Environments tab: this machine's usage next to what `sync` uploaded from other machines and containers. */
-import type { SyncedUsageProblem, SyncedUsageView } from "../../syncedUsageView";
+import type { SyncedUsageProblem, SyncedUsageTab, SyncedUsageView } from "../../syncedUsageView";
 import { renderDataTable, type DataTableColumn } from "../shared/dataTable";
 import { escapeHtml, formatAbsoluteDate, formatAbsoluteDateTime, formatCost, formatNumber } from "../shared/formatUtils";
 import { localizeFormat } from "../shared/localization";
@@ -7,6 +7,10 @@ import { formatTokenCount } from "./diagnosticsFormat";
 
 export const ENVIRONMENTS_CHECK_BUTTON = "btn-environments-check";
 export const ENVIRONMENTS_ACCESS_BUTTON = "btn-environments-access";
+export const ENVIRONMENTS_SETUP_BUTTON = "btn-environments-setup";
+
+const CREATE_REPOSITORY_URL = "https://github.com/new?visibility=private";
+const SYNC_GUIDE_URL = "https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#sync--sync-to-a-private-repository";
 
 type Report = NonNullable<SyncedUsageView["report"]>;
 type EnvironmentRow = Report["environments"][number];
@@ -103,15 +107,34 @@ function statusText({ refreshing, checkedAt }: SyncedUsageView): string {
 function renderControls(view: SyncedUsageView): string {
   const access = view.problem === "no-access" ? `<button class="button" id="${ENVIRONMENTS_ACCESS_BUTTON}">🔑 ${html("allowAccess")}</button>` : "";
   const check = view.problem === "invalid-repository" ? "" : `<button class="button secondary" id="${ENVIRONMENTS_CHECK_BUTTON}">🔄 ${html("checkAgain")}</button>`;
-  return `<div class="environments-status"><span role="status">${escapeHtml(statusText(view))}</span>${access}${check}</div>`;
+  // The main action when the setting is unusable, otherwise a way to correct the choice.
+  const change = `<button class="button${view.problem === "invalid-repository" ? "" : " secondary"}" id="${ENVIRONMENTS_SETUP_BUTTON}">📦 ${html("setup.choose")}</button>`;
+  return `<div class="environments-status"><span role="status">${escapeHtml(statusText(view))}</span>${access}${check}${change}</div>`;
+}
+
+const infoBox = (): string => `<div class="info-box"><div class="info-box-title">🖥️ ${html("title")}</div><div>${html("intro")}</div><div>${html("uploadNote")}</div></div>`;
+
+/** Shown until a repository is chosen. It asks GitHub for nothing. */
+function renderSetup(): string {
+  return `<div id="tab-environments" class="tab-content">
+${infoBox()}
+<h3>${html("setup.title")}</h3>
+<ol class="environments-steps">
+<li>${html("setup.stepCreate")} <a href="${CREATE_REPOSITORY_URL}">${html("setup.createLink")}</a></li>
+<li>${html("setup.stepUpload")} <a href="${SYNC_GUIDE_URL}">${html("setup.uploadLink")}</a></li>
+<li>${html("setup.stepChoose")}</li>
+</ol>
+<div class="environments-status"><button class="button" id="${ENVIRONMENTS_SETUP_BUTTON}">📦 ${html("setup.choose")}</button></div>
+</div>`;
 }
 
 /** `view` is undefined until the host has answered for the first time. */
-export function renderEnvironmentsTab(view: SyncedUsageView | undefined): string {
+export function renderEnvironmentsTab(tab: SyncedUsageTab, view: SyncedUsageView | undefined): string {
+  if (tab === "setup") { return renderSetup(); }
   const current = view ?? { refreshing: true };
   const report = current.report;
   return `<div id="tab-environments" class="tab-content">
-<div class="info-box"><div class="info-box-title">🖥️ ${html("title")}</div><div>${html("intro")}</div></div>
+${infoBox()}
 ${renderControls(current)}
 ${notices(current).map(notice => `<div class="info-box environments-notice">${escapeHtml(notice)}</div>`).join("")}
 ${report ? `<h3>${html("totalsTitle", report.since)}</h3>${renderTotals(report)}<h3>${html("sessionsTitle")}</h3>${renderSessions(report.sessions)}` : ""}
