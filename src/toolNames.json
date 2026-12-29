@@ -1250,6 +1250,7 @@
   ,"mcp_home-assistan_GetLiveContext": "Home Assistant MCP: Get Live Context"
   ,"home-assistant-mcp": "Home Assistant MCP"
   ,"home-assistant-mcp-homeassistant__GetLiveContext": "Home Assistant MCP (Remote): Get Live Context"
+  ,"mcp__home-assistant__hassio__get_apps": "Home Assistant MCP (Remote): Get Apps"
   ,"mcp_mcpsamples_aw_search_instructions": "MCPSamples: Search Instructions"
   ,"execute_code": "Execute Code"
   ,"patch": "Patch"
@@ -1396,6 +1397,7 @@
   ,"mcp__jarvis__triage_pr_readiness": "Jarvis: Triage PR Readiness"
   ,"mcp__jarvis__triage_summary": "Jarvis: Triage Summary"
   ,"mcp__jarvis__triage_usage": "Jarvis: Triage Usage"
+  ,"mcp__jarvis__github_workflow_runs": "Jarvis: GitHub Workflow Runs"
   ,"mcp_jarvis_ruddr_customer_budget": "Ruddr Customer Budget"
   ,"ListPlugins": "Plugin List"
   ,"SearchPlugins": "Search Plugins"
@@ -1857,4 +1859,7 @@
   ,"readAttemptComparison": "Read Attempt Comparison"
   ,"readModelComparison": "Read Model Comparison"
   ,"submit_security_review_scope": "Submit Security Review Scope"
+  ,"ccd_connectors": "CCD Connectors"
+  ,"mcp__ccd_connectors__session_connectors_status": "CCD Connectors: Session Connectors Status"
+  ,"home-assistant": "Home: Assistant"
 }
