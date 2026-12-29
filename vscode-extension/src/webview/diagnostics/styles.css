@@ -388,36 +388,25 @@ body {
 	white-space: nowrap;
 }
 
-/* Let editor badges wrap inside the fixed-width Source / Editor columns. */
-.candidate-paths-table .editor-badge,
-.session-folders-table .editor-badge {
-	white-space: normal;
-	overflow-wrap: anywhere;
-}
-
 /* MS Scout: Microsoft brand blue on dark navy */
 .editor-badge-ms-scout {
 	background: #001a2e;
 	color: #0078d4;
-	border: 1px solid #0078d4;
 }
 
 .editor-badge-crush {
 	background: #3d0a4f;
 	color: #ff3dff;
-	border: 1px solid #c0c;
 }
 
 .editor-badge-vs {
 	background: #5c2d91;
 	color: #fff;
-	border: 1px solid #7b3fbe;
 }
 
 .editor-badge-mistral-vibe {
 background: #1a0800;
 color: #FF8205;
-border: 1px solid #FA500F;
 padding-left: 20px;
 position: relative;
 }
@@ -440,26 +429,22 @@ background-position: center;
 .editor-badge-antigravity {
 	background: #0a1628;
 	color: #4285f4;
-	border: 1px solid #1a73e8;
 }
 
 .editor-badge-gemini-cli {
 	background: #111827;
 	color: #8ec5ff;
-	border: 1px solid #5b8cff;
 }
 
 .editor-badge-pi {
 background: #0d1117;
 color: #58a6ff;
-border: 1px solid #1f6feb;
 }
 
 /* Cursor: dark theme matching Cursor's brand (charcoal + bright white) */
 .editor-badge-cursor {
 	background: #1a1a2e;
 	color: #fff;
-	border: 1px solid #4a4a8a;
 }
 
 .session-folders-table {
