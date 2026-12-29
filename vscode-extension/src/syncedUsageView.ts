@@ -1,6 +1,9 @@
 /** What the host posts to the Environments tab. Apart from the service, so the webview does not import host code. */
 import type { SyncedUsageReport } from '../../src/usageSyncReport';
 
+/** What the Environments tab shows: how to set it up, or the usage. */
+export type SyncedUsageTab = 'setup' | 'usage';
+
 /** Why the usage of other environments is not current. */
 export type SyncedUsageProblem = 'invalid-repository' | 'signed-out' | 'no-access' | 'failed';
 

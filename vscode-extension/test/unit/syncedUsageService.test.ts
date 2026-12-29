@@ -10,7 +10,9 @@ import { createDefaultSyncedUsageDeps, localUsageRows, SyncedUsageService, SYNCE
 import type { SyncedUsageView } from '../../src/syncedUsageView';
 import type { SessionFileCache } from '../../../src/types';
 import { serializeUsageSyncFile, sha256Hex, syncEnvironmentId, syncSessionId, type UsageSyncEnvironment, type UsageSyncRow } from '../../../src/usageSync';
+import * as vscodeApi from 'vscode';
 import type * as vscode from 'vscode';
+import { createDefaultSyncedUsageSetupDeps } from '../../src/services/syncedUsageSetup';
 
 const HOME = path.join(path.sep, 'home', 'dev');
 const DATA_DIR = path.join(HOME, '.ai-engineering-fluency');
@@ -62,11 +64,13 @@ interface Options {
 	remote?: Array<[UsageSyncEnvironment, UsageSyncRow[]]>;
 	fetchFn?: typeof fetch;
 	env?: NodeJS.ProcessEnv;
+	setup?: Partial<SyncedUsageDeps['setup']>;
 }
 
 function harness(options: Options = {}) {
 	const views: SyncedUsageView[] = [];
 	const logs: string[] = [];
+	const warnings: string[] = [];
 	const requests: string[] = [];
 	const disk: Record<string, string> = { [path.join(DATA_DIR, 'usage-sync-id')]: INSTALLATION, ...options.files };
 	const loading = { active: false, settle: () => { /* replaced by whenSettled */ }, whenSettled: (): Promise<void> => new Promise(resolve => { loading.settle = resolve; }) };
@@ -89,16 +93,17 @@ function harness(options: Options = {}) {
 		env: options.env ?? {}, hostname: 'laptop', homeDir: HOME, now: () => NOW,
 		github: { fetchFn: options.fetchFn ?? repositoryFetch(options.remote ?? [[BOX, [row('box-session', '2026-12-21', 50, { title: 'Fix the example' })]]], requests) },
 		post: view => { views.push(view); },
+		setup: { pickRepository: async () => assert.fail('no picker is expected'), saveRepository: async () => assert.fail('nothing may be saved'), warn: message => { warnings.push(message); }, ...options.setup },
 	};
-	return { service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
+	return { warnings, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
 }
 
 const names = (view: SyncedUsageView): string[] => view.report?.environments.map(e => `${e.name}:${e.thisMachine}:${e.tokens}`) ?? [];
 
-test('nothing is asked or shown without the setting, or with sample data', async () => {
-	for (const options of [{ setting: '  ' }, { sampleData: true }]) {
+test('without the setting the tab offers the setup, with sample data there is no tab; neither asks for anything', async () => {
+	for (const [options, tab] of [[{ setting: '  ' }, 'setup'], [{ sampleData: true }, undefined], [{ sampleData: true, setting: '' }, undefined]] as Array<[Options, string | undefined]>) {
 		const { service, views, requests } = harness({ ...options, token: async () => assert.fail('no credential is needed') });
-		assert.equal(service.isEnabled(), false);
+		assert.equal(service.tab(), tab);
 		await service.load(true);
 		assert.deepEqual([views, requests], [[], []]);
 	}
@@ -106,7 +111,7 @@ test('nothing is asked or shown without the setting, or with sample data', async
 
 test('a setting that is not owner/repository is reported and never requested', async () => {
 	const { service, views, requests } = harness({ setting: 'https://example.com/octo/usage' });
-	assert.equal(service.isEnabled(), true);
+	assert.equal(service.tab(), 'usage');
 	await service.load();
 	assert.deepEqual([views, requests], [[{ problem: 'invalid-repository' }], []]);
 });
@@ -238,5 +243,105 @@ test('default dependencies: silent sign-in first, a prompt only on request, and 
 	} finally {
 		authStub.getSession = original;
 		await fs.promises.rm(folder, { recursive: true, force: true });
+	}
+});
+
+/** GitHub during the setup: the user's repositories, and what each one is. */
+function setupFetch(repositories: Record<string, object>, requests: string[], listFails = false): typeof fetch {
+	return (async (url: string, init?: RequestInit) => {
+		const { pathname } = new URL(url);
+		requests.push(`${init?.method} ${pathname}`);
+		if (pathname === '/user/repos') {
+			return listFails ? new Response('', { status: 500 }) : new Response(JSON.stringify(Object.entries(repositories).map(([full_name, info]) => ({ full_name, ...info }))));
+		}
+		const info = repositories[pathname.replace('/repos/', '')];
+		return info ? new Response(JSON.stringify(info)) : new Response('', { status: 404 });
+	}) as unknown as typeof fetch;
+}
+
+const PRIVATE = { private: true, visibility: 'private', permissions: { push: true } };
+
+test('setup: the click signs in, lists the private repositories, and saves the checked choice', async () => {
+	const requests: string[] = [];
+	const prompts: boolean[] = [];
+	const offered: string[][] = [];
+	const saved: string[] = [];
+	const h = harness({
+		setting: '', fetchFn: setupFetch({ 'octo/usage': PRIVATE, 'octo/site': { private: false, visibility: 'public' } }, requests),
+		token: async prompt => { prompts.push(prompt); return TOKEN; },
+		setup: { pickRepository: async list => { offered.push(await list); return ' octo/usage '; }, saveRepository: async name => { saved.push(name); } },
+	});
+	assert.deepEqual([requests, prompts], [[], []], 'nothing happens before the click');
+	await h.service.setUp();
+	assert.deepEqual([prompts, offered, saved], [[true], [['octo/usage']], ['octo/usage']]);
+	assert.deepEqual(requests, ['GET /user/repos', 'GET /repos/octo/usage'], 'the setup only reads');
+	assert.deepEqual([h.warnings, h.views, h.logs], [[], [], []], 'the changed setting renders the view, not the setup');
+});
+
+test('setup: choosing the repository that is set already loads its usage, as no setting changes', async () => {
+	const requests: string[] = [];
+	const h = harness({ fetchFn: setupFetch({ [REPOSITORY]: PRIVATE }, requests), setup: { pickRepository: async () => REPOSITORY, saveRepository: async () => undefined } });
+	await h.service.setUp();
+	assert.equal(h.views[0].refreshing, true);
+});
+
+test('setup: a name can be typed when the list cannot be read', async () => {
+	const saved: string[] = [];
+	const h = harness({ setting: '', fetchFn: setupFetch({ 'octo/usage': PRIVATE }, [], true), setup: { pickRepository: async list => { assert.deepEqual(await list, []); return 'octo/usage'; }, saveRepository: async name => { saved.push(name); } } });
+	await h.service.setUp();
+	assert.deepEqual([saved, h.warnings], [['octo/usage'], []]);
+});
+
+test('setup: saves nothing when it is cancelled, refused or not allowed, and says why', async () => {
+	const repositories = { 'octo/site': { private: false, visibility: 'public' }, 'octo/company': { private: true, visibility: 'internal' } };
+	const pick = (name: string | undefined): Options['setup'] => ({ pickRepository: async () => name });
+	for (const [options, warnings] of [
+		[{ setup: pick(undefined) }, []],
+		[{ token: async () => undefined }, [/VS Code has no GitHub sign-in/]],
+		[{ signedOut: true, token: async () => assert.fail('the user signed out') }, [/You disconnected GitHub/]],
+		[{ setup: pick('octo/site') }, [/not set: octo\/site is not a private repository/]],
+		[{ setup: pick('octo/company') }, [/not a private repository/]],
+		[{ setup: pick('octo/missing') }, [/not found/]],
+	] as Array<[Options, RegExp[]]>) {
+		const h = harness({ setting: '', fetchFn: setupFetch(repositories, []), ...options });
+		await h.service.setUp();
+		assert.equal(h.warnings.length, warnings.length, h.warnings.join());
+		warnings.forEach((expected, i) => assert.match(h.warnings[i], expected));
+		assert.ok(!h.logs.join().includes('octo/'), 'the log does not name the repository');
+	}
+});
+
+test('setup: a setting that cannot be written is reported, and sample data offers no setup', async () => {
+	const h = harness({ setting: '', fetchFn: setupFetch({ 'octo/usage': PRIVATE }, []), setup: { pickRepository: async () => 'octo/usage', saveRepository: async () => { throw new Error('settings.json is not valid'); } } });
+	await h.service.setUp();
+	assert.match(h.warnings[0], /settings\.json is not valid/);
+	await harness({ setting: '', sampleData: true, token: async () => assert.fail('no sign-in with sample data') }).service.setUp();
+});
+
+test('setup: VS Code\'s picker offers the list and a typed name, and the setting is written for the user only', async () => {
+	const { window, workspace } = vscodeApi as unknown as { window: Record<string, unknown>; workspace: Record<string, unknown> };
+	const original = { showQuickPick: window.showQuickPick, showInputBox: window.showInputBox, getConfiguration: workspace.getConfiguration };
+	type Item = { label: string };
+	let choose: (items: Item[]) => Item | undefined = items => items[0];
+	const updates: unknown[][] = [];
+	let validate: ((value: string) => string | undefined) | undefined;
+	try {
+		window.showQuickPick = async (items: Promise<Item[]>) => choose(await items);
+		window.showInputBox = async (options: { validateInput: typeof validate }) => { validate = options.validateInput; return 'octo/typed'; };
+		workspace.getConfiguration = () => ({ update: async (...args: unknown[]) => { updates.push(args); } });
+		const deps = createDefaultSyncedUsageSetupDeps();
+		const list = Promise.resolve(['octo/usage']);
+		assert.equal(await deps.pickRepository(list), 'octo/usage');
+		choose = items => items[items.length - 1];
+		assert.equal(await deps.pickRepository(list), 'octo/typed');
+		assert.equal(validate?.('octo/typed'), undefined);
+		assert.match(validate?.('https://github.com/octo/typed') ?? '', /<owner>\/<repository>/);
+		choose = () => undefined;
+		assert.equal(await deps.pickRepository(list), undefined);
+		await deps.saveRepository('octo/usage');
+		assert.deepEqual(updates, [['usageSync.repository', 'octo/usage', vscodeApi.ConfigurationTarget.Global]]);
+	} finally {
+		Object.assign(window, { showQuickPick: original.showQuickPick, showInputBox: original.showInputBox });
+		workspace.getConfiguration = original.getConfiguration;
 	}
 });

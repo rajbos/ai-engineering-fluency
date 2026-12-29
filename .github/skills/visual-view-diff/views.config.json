@@ -983,6 +983,32 @@
       ]
     },
     {
+      "id": "diagnostics-environments-setup",
+      "title": "Diagnostics, no usage repository chosen",
+      "$comment": "A view of its own: which form the Environments tab has is decided by the initial data.",
+      "bundle": "diagnostics",
+      "global": "__INITIAL_DIAGNOSTICS__",
+      "fixture": "diagnostics-environments-setup.json",
+      "scenarios": [
+        {
+          "name": "Start the usage sync setup",
+          "expect": "#tab-environments .environments-steps",
+          "steps": [
+            { "click": ".tab[data-tab=\"environments\"]" },
+            { "click": "#btn-environments-setup", "expectPosted": "setUpSyncedUsage" }
+          ]
+        }
+      ],
+      "states": [
+        {
+          "id": "environments",
+          "title": "Environments tab, setup",
+          "steps": [{ "click": ".tab[data-tab=\"environments\"]" }],
+          "expect": "#tab-environments .environments-steps"
+        }
+      ]
+    },
+    {
       "id": "logviewer",
       "title": "Session Log Viewer",
       "bundle": "logviewer",

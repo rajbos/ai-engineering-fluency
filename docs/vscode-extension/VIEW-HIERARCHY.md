@@ -97,7 +97,7 @@ Analysis. Copy it when a view outgrows one row of tabs.
 
 | Group | Leaf tabs |
 |---|---|
-| 🩺 Diagnostics | Report · Session Files · Environments (only with the `usageSync.repository` setting) · Session Cache · Path Analyzer · Pricing Check · Usage Sources |
+| 🩺 Diagnostics | Report · Session Files · Environments (a setup until the `usageSync.repository` setting is set) · Session Cache · Path Analyzer · Pricing Check · Usage Sources |
 | ⚙️ Settings | Display · Backend Storage (Azure Storage / Team Server sub-tabs) · GitHub Auth · Debug (debug mode only) |
 | ℹ️ About | About (version, release date, project links) · What's New · View index |
 

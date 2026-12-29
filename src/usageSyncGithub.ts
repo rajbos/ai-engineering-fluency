@@ -80,6 +80,16 @@ export async function assertPrivateRepository(deps: UsageSyncGithubDeps, reposit
 	if (info.permissions?.push === false) { throw new Error(`the credential cannot write to ${repository}`); }
 }
 
+/** The user's own private repositories that can be synced to, the last used first; at most 100. */
+export async function listPrivateRepositories(deps: UsageSyncGithubDeps): Promise<string[]> {
+	const answer = await call(deps, 'GET', '/user/repos?visibility=private&affiliation=owner&sort=pushed&per_page=100');
+	if (!Array.isArray(answer)) { throw new Error('GitHub sent an unreadable answer'); }
+	return (answer as Array<{ full_name?: unknown; private?: unknown; visibility?: unknown; archived?: unknown } | null>).flatMap(item => {
+		const name = parseSyncRepository(item?.full_name);
+		return name && item?.private === true && (item.visibility ?? 'private') === 'private' && item.archived !== true ? [name] : [];
+	});
+}
+
 /** The names of the files in a folder; none when the folder does not exist. */
 export async function listRepositoryFiles(deps: UsageSyncGithubDeps, repository: string, folder: string): Promise<string[]> {
 	let entry: { entries?: unknown } | null;

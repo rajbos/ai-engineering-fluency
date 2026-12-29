@@ -3,7 +3,8 @@
  * CLI's `sync` command uploaded from other machines and containers to the user's private GitHub
  * repository. Reads only; nothing is uploaded. Design: docs/specs/private-repo-sync.md.
  *
- * Off until `aiEngineeringFluency.usageSync.repository` is set, and then GitHub is asked only while
+ * Until `aiEngineeringFluency.usageSync.repository` is set the tab only offers the setup
+ * (syncedUsageSetup.ts), and GitHub is not asked before the user clicks. After that it is asked only while
  * the tab is open. The credential is VS Code's own GitHub session with the `repo` scope, found
  * silently; VS Code's consent prompt appears only after a click. It is never stored, logged or
  * posted. Fetching, combining and counting are the CLI's shared code (src/usageSyncReport.ts).
@@ -26,9 +27,10 @@ import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { dedupeByNormalizedKeyKeepGreatest } from '../../../src/utils/pathUtils';
 import type { PanelSlots } from '../panels/panelSlots';
 import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
-import type { SyncedUsageView } from '../syncedUsageView';
+import type { SyncedUsageTab, SyncedUsageView } from '../syncedUsageView';
 import { readUserLevelSetting } from '../userLevelSettings';
 import { yieldToEventLoop } from '../utils/promises';
+import { chooseSyncRepository, createDefaultSyncedUsageSetupDeps, type SyncedUsageSetupDeps } from './syncedUsageSetup';
 
 /** The same scopes as the Copilot Dreaming checks, so one approval covers both. */
 export const SYNCED_USAGE_SCOPES = ['read:user', 'repo'];
@@ -66,6 +68,7 @@ export interface SyncedUsageDeps {
 	now(): Date;
 	github?: Omit<UsageSyncGithubDeps, 'token'>;
 	post(view: SyncedUsageView): void;
+	setup: SyncedUsageSetupDeps;
 }
 
 /** Replaces the file in one step, so another window never reads half of it. */
@@ -98,6 +101,7 @@ export function createDefaultSyncedUsageDeps(host: SyncedUsageServiceHost): Sync
 		homeDir: os.homedir(),
 		now: () => new Date(),
 		post: view => { void host.panels.diagnostics?.webview.postMessage({ command: 'syncedUsage', view }); },
+		setup: createDefaultSyncedUsageSetupDeps(),
 	};
 }
 
@@ -129,9 +133,24 @@ export class SyncedUsageService {
 		this.deps = deps ?? createDefaultSyncedUsageDeps(host);
 	}
 
-	/** Whether the tab is shown. Never with sample data, which must not be mixed with the user's own. */
-	isEnabled(): boolean {
-		return this.deps.repositorySetting().trim() !== '' && !this.host.isSampleDataModeActive();
+	/** What the tab shows: the setup until a repository is set. No tab with sample data, which must not be mixed with the user's own. */
+	tab(): SyncedUsageTab | undefined {
+		if (this.host.isSampleDataModeActive()) { return undefined; }
+		return this.deps.repositorySetting().trim() === '' ? 'setup' : 'usage';
+	}
+
+	/** Let the user choose the repository. Only called for a click: it can bring up VS Code's sign-in prompt. */
+	async setUp(): Promise<void> {
+		if (!this.tab()) { return; }
+		const repository = await chooseSyncRepository({
+			...this.deps.setup,
+			signedOut: this.host.github._githubSignedOutByUser,
+			getToken: () => this.deps.getToken(true),
+			github: this.deps.github,
+			log: message => this.host.log(message),
+		});
+		// A new value renders the view again (extension.ts); the same one changes no setting.
+		if (repository && repository === this.deps.repositorySetting().trim()) { await this.load(); }
 	}
 
 	/**
@@ -139,7 +158,7 @@ export class SyncedUsageService {
 	 * lets VS Code ask for access to the user's repositories.
 	 */
 	async load(prompt = false): Promise<void> {
-		if (!this.isEnabled()) { return; }
+		if (this.tab() !== 'usage') { return; }
 		const load = ++this.latest;
 		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post(view); } };
 		const repository = parseSyncRepository(this.deps.repositorySetting().trim());

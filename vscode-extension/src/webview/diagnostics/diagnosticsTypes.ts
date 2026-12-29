@@ -1,5 +1,6 @@
 /** Shapes of the data the Diagnostics view receives from the host, shared by its tab modules. */
 import type { CopilotCliUsageComparison, CopilotCliUsageComparisonSession } from "../../../../src/copilotCliUsageComparison";
+import type { SyncedUsageTab } from "../../syncedUsageView";
 import type { ContextReferenceUsage } from "../shared/contextRefUtils";
 import type { AccountBudgetView } from "../usage/billingStatsSanitizer";
 import type { AboutGroupData, ViewIndexPersistedState } from "./about/aboutGroup";
@@ -128,8 +129,8 @@ export type DiagnosticsData = {
   isDebugMode?: boolean;
   globalStateCounters?: GlobalStateCounters;
   githubAuth?: GitHubAuthStatus;
-  /** Usage of other environments is set up (VS Code only), so the Environments tab is shown. */
-  syncedUsageEnabled?: boolean;
+  /** What the Environments tab shows. Absent, and then there is no tab, in every host but VS Code. */
+  syncedUsageTab?: SyncedUsageTab;
   sessionFolders?: SessionFolder[];
   displaySettings?: DisplaySettings;
   quotaEntitlements?: QuotaEntitlements;

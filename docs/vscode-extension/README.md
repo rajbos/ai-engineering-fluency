@@ -52,13 +52,15 @@ To authenticate, open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and s
 
 The CLI's [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) uploads the usage of each machine or container to a private GitHub repository you own. The extension can show that usage next to this machine's:
 
-1. Run `ai-engineering-fluency sync` on the other machines.
-2. Set `aiEngineeringFluency.usageSync.repository` to `<owner>/<repository>` in your **user** settings.
-3. Open **Diagnostics → Environments** and, the first time, click **Allow access to the repository**.
+1. Create a private GitHub repository. It can be empty.
+2. Run `ai-engineering-fluency sync` on each machine and container whose usage you want to see.
+3. Open **Diagnostics → Environments**, click **Choose repository…**, sign in to GitHub when VS Code asks, and pick the repository.
+
+Your choice is saved in your **user** settings as `aiEngineeringFluency.usageSync.repository`. Only a private repository is accepted there. You can also set it to `<owner>/<repository>` yourself; then click **Allow access to the repository** the first time. Clear the setting to turn the view off.
 
 The tab shows the last 30 days: totals per environment, and the sessions that ran elsewhere with the name of their environment. A session that two environments uploaded is counted once.
 
-- **Reads only.** Nothing is uploaded, and GitHub is only contacted when you use the tab.
+- **Reads only.** The extension uploads nothing: this machine's usage reaches the repository only when you run `ai-engineering-fluency sync` on it. GitHub is not contacted until you click **Choose repository…** or set the repository, and after that only when you use the tab.
 - **Sign-in:** VS Code's GitHub sign-in with access to your repositories (the `repo` scope). The extension does not store the token. If VS Code uses an account that cannot read the repository, pick another one with **Accounts: Manage Extension Account Preferences** in the Command Palette.
 - **Offline:** the last fetched usage is shown, with the time it was checked.
 - **This view only.** All other views and the fluency score still cover this machine; tool usage of other environments is not uploaded.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { assertPrivateRepository, listRepositoryFiles, listRepositoryTree, parseSyncRepository, readRepositoryBlob, updateRepositoryFile, type UsageSyncGithubDeps } from '../usageSyncGithub';
+import { assertPrivateRepository, listPrivateRepositories, listRepositoryFiles, listRepositoryTree, parseSyncRepository, readRepositoryBlob, updateRepositoryFile, type UsageSyncGithubDeps } from '../usageSyncGithub';
 
 // Built at runtime so no token-shaped literal sits in the source.
 const TOKEN = ['sync', 'SENTINEL', 'x'.repeat(20)].join('_');
@@ -55,6 +55,22 @@ test('anything but a private, writable repository is refused', async () => {
 	for (const [answer, message] of cases) {
 		await assert.rejects(assertPrivateRepository(fake(() => answer).deps, 'o/r'), message);
 	}
+});
+
+test('the list has only private repositories that can be used', async () => {
+	const { deps, calls } = fake(() => [
+		{ full_name: 'octo/usage', ...PRIVATE },
+		{ full_name: 'octo/older', private: true },
+		{ full_name: 'octo/public', private: false, visibility: 'public' },
+		{ full_name: 'octo/internal', private: true, visibility: 'internal' },
+		{ full_name: 'octo/archived', ...PRIVATE, archived: true },
+		{ full_name: 'octo/../x', ...PRIVATE },
+		null,
+	]);
+	assert.deepEqual(await listPrivateRepositories(deps), ['octo/usage', 'octo/older']);
+	assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), ['GET https://api.github.com/user/repos?visibility=private&affiliation=owner&sort=pushed&per_page=100']);
+	await assert.rejects(listPrivateRepositories(fake(() => ({})).deps), /unreadable/);
+	await assert.rejects(listPrivateRepositories(fake(() => 401).deps), /HTTP 401/);
 });
 
 test('a new file is created without a sha, an existing one with the sha that was read', async () => {

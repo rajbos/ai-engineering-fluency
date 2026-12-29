@@ -172,7 +172,11 @@
     },
     "loadSyncedUsage": {
       "status": "no-op",
-      "reason": "Diagnostics Environments tab: it is only rendered when the host sends syncedUsageEnabled, which the desktop never does, so no control exists."
+      "reason": "Diagnostics Environments tab: it is only rendered when the host sends syncedUsageTab, which the desktop never does, so no control exists."
+    },
+    "setUpSyncedUsage": {
+      "status": "no-op",
+      "reason": "Diagnostics Environments tab: it is only rendered when the host sends syncedUsageTab, which the desktop never does, so no control exists."
     },
     "updateDisplaySetting": {
       "status": "hidden",

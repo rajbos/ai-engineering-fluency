@@ -1,9 +1,9 @@
 ---
 title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 status: in progress
-version: 0.4
+version: 0.5
 ---
 
 # Private-repository usage sync
@@ -87,8 +87,12 @@ newer client adds them for every session whose log still exists, at its first sy
 
 - **Off by default.** The user setting `aiEngineeringFluency.usageSync.repository` turns it on. A workspace
   cannot set it. GitHub is only asked while the Environments tab of the Diagnostic Report is used.
+- **Setup in the tab.** Without the setting the tab explains the setup and asks GitHub for nothing.
+  **Choose repository…** asks for the sign-in, lists the user's own private repositories (or takes a typed
+  name), checks that the repository is private with the check `sync` uses, and writes the setting at user
+  level. Cancelling, or a repository that fails the check, saves nothing. There is no tab with sample data.
 - **Credential:** VS Code's GitHub session with the `repo` scope. It is found silently; VS Code asks for
-  approval only after a click on **Allow access to the repository**. The token is not stored or logged. That
+  approval only after a click on **Choose repository…** or **Allow access to the repository**. The token is not stored or logged. That
   scope can do more than read this repository, but VS Code offers no narrower one for private repositories.
 - **This machine's rows** come from the sessions the extension already parsed, built by the same code the
   CLI uploads with (`src/usageSyncRows.ts`).
@@ -96,7 +100,8 @@ newer client adds them for every session whose log still exists, at its first sy
   not see a name that is only set in a shell profile. If the detected environment is not in the repository,
   the one of the last `sync` from this machine is used, so it is not listed twice.
 - The copy for offline use is a file of its own in the extension's global storage folder.
-- It only reads. Uploading stays with the CLI.
+- It only reads. Uploading stays with the CLI, and the tab says so: a user with only the extension never
+  uploads this machine.
 
 ## When to sync
 
@@ -297,3 +302,5 @@ that sync is off is _(planned)_.
 
 - Can `postStartCommand` and hooks reach VS Code's shared git credentials after VS Code
   disconnects? Needs a test.
+- Should the extension be able to upload this machine too, as an opt-in? It would have to share the CLI's
+  installation ID, state file, lock and interval, so one machine stays one environment.
