@@ -655,3 +655,16 @@ test('safeStringifyError: a circular object returns its own message/error, else 
 	neither.self = neither;
 	assert.equal(safeStringifyError(neither), '[object Object]');
 });
+
+test('safeStringifyError: object errors prefer message, then error, then JSON', () => {
+	assert.equal(safeStringifyError({ message: 'm', error: 'e' }), 'm');
+	assert.equal(safeStringifyError({ error: 'only-error' }), 'only-error');
+	assert.equal(safeStringifyError({ message: 'only-message' }), 'only-message');
+	assert.equal(safeStringifyError({ a: 1 }), '{"a":1}');
+});
+
+test('safeStringifyError: strings are returned as-is, redacting only when secrets are given', () => {
+	assert.equal(safeStringifyError('plain text'), 'plain text');
+	assert.equal(safeStringifyError('plain text', []), 'plain text');
+	assert.equal(safeStringifyError('token=abc123xyz', ['abc123xyz']).includes('abc123xyz'), false);
+});

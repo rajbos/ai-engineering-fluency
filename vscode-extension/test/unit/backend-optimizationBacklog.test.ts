@@ -50,40 +50,40 @@ function makeDeps(root: string | undefined, stats: UsageAnalysisStats | null, ov
 	return { deps, posted, logs, refreshCount: () => refreshes };
 }
 
-test('host: no workspace folder means no payload and not-found replies', () => {
+test('host: no workspace folder means no payload and not-found replies', async () => {
 	const { deps, posted } = makeDeps(undefined, statsWithCluster());
-	assert.equal(buildOptimizationBacklogPayload(deps), null);
-	handleBacklogMessage(deps, { command: 'backlogPreview', id: 'x' });
+	assert.equal(await buildOptimizationBacklogPayload(deps), null);
+	await handleBacklogMessage(deps, { command: 'backlogPreview', id: 'x' });
 	assert.equal(posted.length, 1);
 	assert.equal(posted[0].command, 'backlogPreviewResult');
 	assert.equal(posted[0].ok, false);
 	assert.equal(posted[0].error, 'not-found');
 });
 
-test('host: payload lists items with redacted skill titles unless prompt content is opted in', () => {
+test('host: payload lists items with redacted skill titles unless prompt content is opted in', async () => {
 	const root = tmp();
 	try {
 		const { deps } = makeDeps(root, statsWithCluster());
-		const payload = buildOptimizationBacklogPayload(deps);
+		const payload = await buildOptimizationBacklogPayload(deps);
 		assert.ok(payload);
 		assert.equal(payload.promptsIncluded, false);
 		assert.equal(payload.items.length, 1);
 		assert.equal(payload.items[0].kind, 'create-skill');
 		assert.ok(!payload.items[0].title.includes('release-notes'), 'prompt-derived name withheld');
 		const { deps: depsFull } = makeDeps(root, statsWithCluster(), { includePromptContent: () => true });
-		const full = buildOptimizationBacklogPayload(depsFull);
+		const full = await buildOptimizationBacklogPayload(depsFull);
 		assert.equal(full?.promptsIncluded, true);
 		assert.ok(full?.items[0].title.includes('release-notes'));
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('host: backlogPreview answers with a redacted change set and a passing dry run, writing nothing', () => {
+test('host: backlogPreview answers with a redacted change set and a passing dry run, writing nothing', async () => {
 	const root = tmp();
 	try {
 		const { deps, posted } = makeDeps(root, statsWithCluster());
-		const id = collectExtensionBacklog(deps)?.items[0].id;
+		const id = (await collectExtensionBacklog(deps))?.items[0].id;
 		assert.ok(id);
-		handleBacklogMessage(deps, { command: 'backlogPreview', id });
+		await handleBacklogMessage(deps, { command: 'backlogPreview', id });
 		assert.equal(posted.length, 1);
 		const msg = posted[0];
 		assert.equal(msg.command, 'backlogPreviewResult');
@@ -97,12 +97,12 @@ test('host: backlogPreview answers with a redacted change set and a passing dry 
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('host: backlogPreview with prompt content opted in sends the real change set', () => {
+test('host: backlogPreview with prompt content opted in sends the real change set', async () => {
 	const root = tmp();
 	try {
 		const { deps, posted } = makeDeps(root, statsWithCluster(), { includePromptContent: () => true });
-		const id = collectExtensionBacklog(deps)?.items[0].id;
-		handleBacklogMessage(deps, { command: 'backlogPreview', id });
+		const id = (await collectExtensionBacklog(deps))?.items[0].id;
+		await handleBacklogMessage(deps, { command: 'backlogPreview', id });
 		const msg = posted[0];
 		assert.equal(msg.promptsIncluded, true);
 		assert.ok(String(msg.description).includes('release-notes'));
@@ -110,13 +110,13 @@ test('host: backlogPreview with prompt content opted in sends the real change se
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('host: backlogApply dry-runs first, writes, reports, and refreshes; a second apply is not-found', () => {
+test('host: backlogApply dry-runs first, writes, reports, and refreshes; a second apply is not-found', async () => {
 	const root = tmp();
 	try {
 		const { deps, posted, refreshCount } = makeDeps(root, statsWithCluster());
-		const id = collectExtensionBacklog(deps)?.items[0].id;
+		const id = (await collectExtensionBacklog(deps))?.items[0].id;
 		assert.ok(id);
-		handleBacklogMessage(deps, { command: 'backlogApply', id });
+		await handleBacklogMessage(deps, { command: 'backlogApply', id });
 		assert.equal(posted[0].command, 'backlogApplied');
 		assert.equal(posted[0].ok, true);
 		assert.equal((posted[0].applied as unknown[]).length, 1);
@@ -124,14 +124,14 @@ test('host: backlogApply dry-runs first, writes, reports, and refreshes; a secon
 		assert.ok(fs.existsSync(path.join(root, '.github', 'skills', 'release-notes', 'SKILL.md')), 'change was written');
 		assert.equal(refreshCount(), 1, 'analysis refresh requested so the section re-renders');
 		// The applied item is gone from a freshly collected backlog.
-		handleBacklogMessage(deps, { command: 'backlogApply', id });
+		await handleBacklogMessage(deps, { command: 'backlogApply', id });
 		assert.equal(posted[1].command, 'backlogApplied');
 		assert.equal(posted[1].ok, false);
 		assert.equal(posted[1].error, 'not-found');
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('host: a file changed between preview and apply is re-planned from the fresh content, never stale-written', () => {
+test('host: a file changed between preview and apply is re-planned from the fresh content, never stale-written', async () => {
 	const root = tmp();
 	try {
 		const mcpFile = path.join(root, '.vscode', 'mcp.json');
@@ -139,16 +139,16 @@ test('host: a file changed between preview and apply is re-planned from the fres
 		fs.writeFileSync(mcpFile, '{"servers":{"old":{},"keep":{}}}');
 		const stats = { curationAnalysis: curationWithUnusedMcp(root) } as unknown as UsageAnalysisStats;
 		const { deps, posted } = makeDeps(root, stats);
-		const id = collectExtensionBacklog(deps)?.items[0].id;
+		const id = (await collectExtensionBacklog(deps))?.items[0].id;
 		assert.ok(id);
-		handleBacklogMessage(deps, { command: 'backlogPreview', id });
+		await handleBacklogMessage(deps, { command: 'backlogPreview', id });
 		assert.equal(posted[0].ok, true);
 		// Someone edits the config between the preview and the apply: apply() re-reads at
 		// click time, so the write is planned against the fresh content, and the .bak holds
 		// that fresh original — never a stale snapshot from the preview.
 		const touched = '{"servers":{"old":{},"keep":{},"new":{}}}';
 		fs.writeFileSync(mcpFile, touched);
-		handleBacklogMessage(deps, { command: 'backlogApply', id });
+		await handleBacklogMessage(deps, { command: 'backlogApply', id });
 		assert.equal(posted[1].command, 'backlogApplied');
 		assert.equal(posted[1].ok, true, JSON.stringify(posted[1]));
 		assert.equal(fs.readFileSync(`${mcpFile}.bak`, 'utf8'), touched, '.bak preserves the content as it was at apply time');
@@ -156,7 +156,7 @@ test('host: a file changed between preview and apply is re-planned from the fres
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('host: backlogApply writes the .bak preservation for a remove-unused-mcp item', () => {
+test('host: backlogApply writes the .bak preservation for a remove-unused-mcp item', async () => {
 	const root = tmp();
 	try {
 		const mcpFile = path.join(root, '.vscode', 'mcp.json');
@@ -165,22 +165,22 @@ test('host: backlogApply writes the .bak preservation for a remove-unused-mcp it
 		fs.writeFileSync(mcpFile, original);
 		const stats = { curationAnalysis: curationWithUnusedMcp(root) } as unknown as UsageAnalysisStats;
 		const { deps, posted } = makeDeps(root, stats);
-		const id = collectExtensionBacklog(deps)?.items[0].id;
-		assert.equal(collectExtensionBacklog(deps)?.items[0].kind, 'remove-unused-mcp');
-		handleBacklogMessage(deps, { command: 'backlogApply', id });
+		const id = (await collectExtensionBacklog(deps))?.items[0].id;
+		assert.equal((await collectExtensionBacklog(deps))?.items[0].kind, 'remove-unused-mcp');
+		await handleBacklogMessage(deps, { command: 'backlogApply', id });
 		assert.equal(posted[0].ok, true);
 		assert.equal(fs.readFileSync(`${mcpFile}.bak`, 'utf8'), original, '.bak keeps the whole original file');
 		assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(mcpFile, 'utf8')).servers), ['keep']);
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('host: unknown commands and missing ids are ignored', () => {
+test('host: unknown commands and missing ids are ignored', async () => {
 	const root = tmp();
 	try {
 		const { deps, posted } = makeDeps(root, statsWithCluster());
-		handleBacklogMessage(deps, { command: 'somethingElse', id: 'x' });
-		handleBacklogMessage(deps, { command: 'backlogApply' });
-		handleBacklogMessage(deps, {});
+		await handleBacklogMessage(deps, { command: 'somethingElse', id: 'x' });
+		await handleBacklogMessage(deps, { command: 'backlogApply' });
+		await handleBacklogMessage(deps, {});
 		assert.equal(posted.length, 0);
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

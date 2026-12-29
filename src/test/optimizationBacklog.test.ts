@@ -27,38 +27,38 @@ function curation(root: string, over: Partial<ToolCurationAnalysis> = {}): ToolC
 	} as ToolCurationAnalysis;
 }
 
-test('create-skill: stable id, scaffold has no prompt text, written only on non-dry-run', () => {
+test('create-skill: stable id, scaffold has no prompt text, written only on non-dry-run', async () => {
 	const root = tmp();
 	try {
-		const a = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
-		const b = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster({ sessionCount: 9 })) });
+		const a = await collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
+		const b = await collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster({ sessionCount: 9 })) });
 		assert.equal(a.length, 1);
 		assert.equal(a[0].id, b[0].id);
 		assert.equal(a[0].id, backlogItemId('create-skill', 'release-notes'));
-		const plan = a[0].apply();
+		const plan = (await a[0].apply());
 		assert.equal(plan.changes.length, 1);
 		assert.ok(!plan.changes[0].after!.includes('SECRET'));
 		assert.match(plan.changes[0].after!, /^---\nname: release-notes\ndescription: /);
-		const dry = writeChangeSet(plan, root);
+		const dry = await writeChangeSet(plan, root);
 		assert.equal(dry.dryRun, true);
 		assert.ok(!fs.existsSync(plan.changes[0].path));
-		writeChangeSet(plan, root, { dryRun: false });
+		await writeChangeSet(plan, root, { dryRun: false });
 		assert.ok(fs.existsSync(path.join(root, '.github', 'skills', 'release-notes', 'SKILL.md')));
-		assert.equal(collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) }).length, 0);
+		assert.equal((await collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) })).length, 0);
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('remove-unused-mcp: keeps a .bak, preserves other servers and indentation', () => {
+test('remove-unused-mcp: keeps a .bak, preserves other servers and indentation', async () => {
 	const root = tmp();
 	try {
 		const file = path.join(root, '.vscode', 'mcp.json');
 		fs.mkdirSync(path.dirname(file));
 		const original = '{\n\t"servers": {\n\t\t"old": {"command": "x"},\n\t\t"keep": {"command": "y"}\n\t}\n}\n';
 		fs.writeFileSync(file, original);
-		const items = collectBacklog({ workspaceRoot: root, curation: curation(root) });
+		const items = await collectBacklog({ workspaceRoot: root, curation: curation(root) });
 		assert.equal(items.length, 1);
 		assert.equal(items[0].kind, 'remove-unused-mcp');
-		writeChangeSet(items[0].apply(), root, { dryRun: false });
+		await writeChangeSet((await items[0].apply()), root, { dryRun: false });
 		assert.equal(fs.readFileSync(file + '.bak', 'utf8'), original);
 		const after = JSON.parse(fs.readFileSync(file, 'utf8'));
 		assert.deepEqual(Object.keys(after.servers), ['keep']);
@@ -66,32 +66,32 @@ test('remove-unused-mcp: keeps a .bak, preserves other servers and indentation',
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('remove-unused-mcp: ignores used servers and configs outside the workspace', () => {
+test('remove-unused-mcp: ignores used servers and configs outside the workspace', async () => {
 	const root = tmp(); const other = tmp();
 	try {
 		const used = curation(root, { underusedMcpServers: [{ server: 's', availableToolCount: 2, usedToolCount: 1, configFiles: [path.join(root, 'x.json')] }] });
-		assert.equal(collectBacklog({ workspaceRoot: root, curation: used }).length, 0);
+		assert.equal((await collectBacklog({ workspaceRoot: root, curation: used })).length, 0);
 		const outside = curation(root, { underusedMcpServers: [{ server: 's', availableToolCount: 1, usedToolCount: 0, configFiles: [path.join(other, 'mcp.json')] }] });
-		assert.equal(collectBacklog({ workspaceRoot: root, curation: outside }).length, 0);
+		assert.equal((await collectBacklog({ workspaceRoot: root, curation: outside })).length, 0);
 	} finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(other, { recursive: true, force: true }); }
 });
 
-test('remove-unused-skill renames SKILL.md instead of deleting it', () => {
+test('remove-unused-skill renames SKILL.md instead of deleting it', async () => {
 	const root = tmp();
 	try {
 		const skill = path.join(root, '.github', 'skills', 'old', 'SKILL.md');
 		fs.mkdirSync(path.dirname(skill), { recursive: true });
 		fs.writeFileSync(skill, 'keep me');
 		const c = curation(root, { underusedMcpServers: [], unusedTools: [{ name: 'old', description: '', source: 'skill', configFiles: [skill] }] });
-		const [item] = collectBacklog({ workspaceRoot: root, curation: c });
+		const [item] = await collectBacklog({ workspaceRoot: root, curation: c });
 		assert.equal(item.kind, 'remove-unused-skill');
-		writeChangeSet(item.apply(), root, { dryRun: false });
+		await writeChangeSet((await item.apply()), root, { dryRun: false });
 		assert.ok(!fs.existsSync(skill));
 		assert.equal(fs.readFileSync(skill + '.bak', 'utf8'), 'keep me');
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('promote-memory appends to the target, is idempotent, and skips errored analyses', () => {
+test('promote-memory appends to the target, is idempotent, and skips errored analyses', async () => {
 	const root = tmp();
 	try {
 		fs.writeFileSync(path.join(root, 'AGENTS.md'), '# Agents\n');
@@ -100,33 +100,33 @@ test('promote-memory appends to the target, is idempotent, and skips errored ana
 			promotionTarget: { path: 'AGENTS.md', exists: true },
 			promotionGroups: [{ displaySubject: 'Build', representativeFact: 'run pnpm build', repeatCount: 2, citations: [] }],
 		} as unknown as ServerMemoriesAnalysis;
-		const [item] = collectBacklog({ workspaceRoot: root, serverMemories: analysis });
+		const [item] = await collectBacklog({ workspaceRoot: root, serverMemories: analysis });
 		assert.equal(item.kind, 'promote-memory');
-		writeChangeSet(item.apply(), root, { dryRun: false });
+		await writeChangeSet((await item.apply()), root, { dryRun: false });
 		const text = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
 		assert.ok(text.startsWith('# Agents\n') && text.includes('run pnpm build'));
-		assert.equal(item.apply().changes.length, 0);
-		assert.equal(collectBacklog({ workspaceRoot: root, serverMemories: { ...analysis, error: 'boom' } }).length, 0);
+		assert.equal((await item.apply()).changes.length, 0);
+		assert.equal((await collectBacklog({ workspaceRoot: root, serverMemories: { ...analysis, error: 'boom' } })).length, 0);
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('writeChangeSet refuses paths outside the workspace and stale modifies', () => {
+test('writeChangeSet refuses paths outside the workspace and stale modifies', async () => {
 	const root = tmp(); const other = tmp();
 	try {
 		const outside = path.join(other, 'x.txt');
-		const r = writeChangeSet({ changes: [{ action: 'create', path: outside, after: 'x' }], notes: [] }, root, { dryRun: false });
+		const r = await writeChangeSet({ changes: [{ action: 'create', path: outside, after: 'x' }], notes: [] }, root, { dryRun: false });
 		assert.equal(r.applied.length, 0);
 		assert.ok(!fs.existsSync(outside));
 		const f = path.join(root, 'f.txt');
 		fs.writeFileSync(f, 'changed');
-		const stale = writeChangeSet({ changes: [{ action: 'modify', path: f, before: 'old', after: 'new' }], notes: [] }, root, { dryRun: false });
+		const stale = await writeChangeSet({ changes: [{ action: 'modify', path: f, before: 'old', after: 'new' }], notes: [] }, root, { dryRun: false });
 		assert.equal(stale.skipped.length, 1);
 		assert.equal(fs.readFileSync(f, 'utf8'), 'changed');
 	} finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(other, { recursive: true, force: true }); }
 });
 
-test('empty input gives an empty backlog; helpers behave', () => {
-	assert.deepEqual(collectBacklog({ workspaceRoot: os.tmpdir() }), []);
+test('empty input gives an empty backlog; helpers behave', async () => {
+	assert.deepEqual(await collectBacklog({ workspaceRoot: os.tmpdir() }), []);
 	assert.equal(isInsideWorkspace('/a/b', '/a/b/c'), true);
 	assert.equal(isInsideWorkspace('/a/b', '/a/bc'), false);
 	assert.equal(removeMcpServerFromJson('not json', 'x'), undefined);
@@ -134,10 +134,10 @@ test('empty input gives an empty backlog; helpers behave', () => {
 	assert.match(describeChangeSet({ changes: [{ action: 'create', path: '/p', after: 'a' }], notes: ['n'] }), /create \/p\n\+ a\nnote: n/);
 });
 
-test('toBacklogJson withholds prompt-derived skill names unless prompts are included', () => {
+test('toBacklogJson withholds prompt-derived skill names unless prompts are included', async () => {
 	const root = tmp();
 	try {
-		const items = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
+		const items = await collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
 		const redacted = toBacklogJson(items, false);
 		assert.equal(redacted.promptsIncluded, false);
 		assert.ok(!JSON.stringify(redacted).includes('release-notes'));
@@ -151,11 +151,11 @@ test('toBacklogJson withholds prompt-derived skill names unless prompts are incl
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('redactChangeSet hides file contents but keeps the change structure', () => {
+test('redactChangeSet hides file contents but keeps the change structure', async () => {
 	const root = tmp();
 	try {
-		const [item] = collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
-		const plan = item.apply();
+		const [item] = await collectBacklog({ workspaceRoot: root, repeatedTasks: report(cluster()) });
+		const plan = (await item.apply());
 		const redacted = redactChangeSet(plan);
 		assert.equal(redacted.changes.length, plan.changes.length);
 		assert.equal(redacted.changes[0].action, 'create');
@@ -169,13 +169,13 @@ test('redactChangeSet hides file contents but keeps the change structure', () =>
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('writeChangeSet dry run reports no-clobber violations instead of promising them', () => {
+test('writeChangeSet dry run reports no-clobber violations instead of promising them', async () => {
 	const root = tmp();
 	try {
 		const f = path.join(root, 'f.txt');
 		fs.writeFileSync(f, 'changed on disk');
 		// A stale modify and an already-existing create are both refused by the dry run.
-		const dry = writeChangeSet({
+		const dry = await writeChangeSet({
 			changes: [
 				{ action: 'modify', path: f, before: 'old', after: 'new' },
 				{ action: 'create', path: f, after: 'something else' },
@@ -187,19 +187,19 @@ test('writeChangeSet dry run reports no-clobber violations instead of promising 
 		assert.deepEqual(dry.skipped.map(s => s.slice(s.lastIndexOf(': ') + 2)), ['changed since it was planned', 'already exists', 'source file is gone']);
 		assert.equal(fs.readFileSync(f, 'utf8'), 'changed on disk');
 		// A matching modify passes the dry run and still writes nothing.
-		const ok = writeChangeSet({ changes: [{ action: 'modify', path: f, before: 'changed on disk', after: 'new' }], notes: [] }, root);
+		const ok = await writeChangeSet({ changes: [{ action: 'modify', path: f, before: 'changed on disk', after: 'new' }], notes: [] }, root);
 		assert.equal(ok.applied.length, 1);
 		assert.equal(fs.readFileSync(f, 'utf8'), 'changed on disk');
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('writeChangeSet revalidates paths at write time, including through a symlink', () => {
+test('writeChangeSet revalidates paths at write time, including through a symlink', async () => {
 	const root = tmp(); const outside = tmp();
 	try {
 		const target = path.join(outside, 'secret.txt');
 		fs.writeFileSync(target, 'outside');
 		// Lexical escape is refused without any filesystem help.
-		const escape = writeChangeSet({ changes: [{ action: 'create', path: path.join(root, '..', 'escape.txt'), after: 'x' }], notes: [] }, root, { dryRun: false });
+		const escape = await writeChangeSet({ changes: [{ action: 'create', path: path.join(root, '..', 'escape.txt'), after: 'x' }], notes: [] }, root, { dryRun: false });
 		assert.equal(escape.applied.length, 0);
 		assert.ok(escape.skipped[0].includes('outside the workspace'));
 		// A symlink inside the workspace that points outside is refused too — but only
@@ -212,31 +212,31 @@ test('writeChangeSet revalidates paths at write time, including through a symlin
 			link = undefined;
 		}
 		if (link) {
-			const viaLink = writeChangeSet({ changes: [{ action: 'modify', path: link, before: 'outside', after: 'pwned' }], notes: [] }, root, { dryRun: false });
+			const viaLink = await writeChangeSet({ changes: [{ action: 'modify', path: link, before: 'outside', after: 'pwned' }], notes: [] }, root, { dryRun: false });
 			assert.equal(viaLink.applied.length, 0);
 			assert.ok(viaLink.skipped[0].includes('outside the workspace'));
 			assert.equal(fs.readFileSync(target, 'utf8'), 'outside');
-			const dryViaLink = writeChangeSet({ changes: [{ action: 'create', path: link, after: 'x' }], notes: [] }, root, { dryRun: true });
+			const dryViaLink = await writeChangeSet({ changes: [{ action: 'create', path: link, after: 'x' }], notes: [] }, root, { dryRun: true });
 			assert.equal(dryViaLink.applied.length, 0);
 		}
 	} finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
 });
 
-test('remove-unused-mcp plans the .bak preservation before the edit that removes the entry', () => {
+test('remove-unused-mcp plans the .bak preservation before the edit that removes the entry', async () => {
 	const root = tmp();
 	try {
 		const file = path.join(root, '.vscode', 'mcp.json');
 		fs.mkdirSync(path.dirname(file));
 		fs.writeFileSync(file, '{"servers":{"old":{},"keep":{}}}');
-		const [item] = collectBacklog({ workspaceRoot: root, curation: curation(root) });
-		const plan = item.apply();
+		const [item] = await collectBacklog({ workspaceRoot: root, curation: curation(root) });
+		const plan = (await item.apply());
 		assert.equal(plan.changes.length, 2);
 		assert.deepEqual(plan.changes.map(c => c.action), ['create', 'modify']);
 		assert.equal(plan.changes[0].path, `${file}.bak`);
 		assert.equal(plan.changes[0].after, '{"servers":{"old":{},"keep":{}}}');
 		// A second apply after the write has nothing left to remove.
-		writeChangeSet(plan, root, { dryRun: false });
-		const replan = item.apply();
+		await writeChangeSet(plan, root, { dryRun: false });
+		const replan = (await item.apply());
 		assert.equal(replan.changes.length, 0);
 		assert.ok(replan.notes[0].includes('not editable'));
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -1,0 +1,40 @@
+/** Boundary tests for workspaceHelpers (mutation-testing issue #3311). Synthetic data only. */
+import test, { after } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as path from 'path';
+import { extractWorkspaceIdFromSessionPath, getRepoDisplayName, parseCodeWorkspaceFolders } from '../workspaceHelpers';
+
+test('extractWorkspaceIdFromSessionPath: marker followed by a segment, last, or missing', () => {
+	assert.equal(extractWorkspaceIdFromSessionPath('/u/Code/User/workspaceStorage/abc123/chatSessions/s.json'), 'abc123');
+	assert.equal(extractWorkspaceIdFromSessionPath('/u/Code/User/workspaceStorage/abc123'), 'abc123');
+	assert.equal(extractWorkspaceIdFromSessionPath('/u/Code/User/workspaceStorage'), undefined);
+	assert.equal(extractWorkspaceIdFromSessionPath('/u/Code/User/globalStorage/x'), undefined);
+});
+
+test('getRepoDisplayName: SSH, colon-before-at, and exactly two or one path parts', () => {
+	assert.equal(getRepoDisplayName('git@github.com:owner/repo.git'), 'owner/repo');
+	assert.equal(getRepoDisplayName('https://github.com/owner/repo'), 'owner/repo');
+	assert.equal(getRepoDisplayName('https://github.com/a/b/owner/repo'), 'owner/repo');
+	assert.equal(getRepoDisplayName('https://github.com/repo'), 'repo');
+	assert.equal(getRepoDisplayName('https://user:pw@host.example/owner/repo'), 'owner/repo');
+	assert.equal(getRepoDisplayName('Unknown'), 'Unknown');
+});
+
+const dirs: string[] = [];
+after(() => { for (const d of dirs) { fs.rmSync(d, { recursive: true, force: true }); } });
+
+test('parseCodeWorkspaceFolders: null, string, {} and non-array folders yield no folders', () => {
+	// Probe paths under the OS temp dir may be refused, so keep fixtures beside the compiled test.
+	const dir = fs.mkdtempSync(path.join(__dirname, 'ws-folders-'));
+	dirs.push(dir);
+	const write = (content: string): string => {
+		const file = path.join(dir, `w${dirs.length}-${Math.random().toString(36).slice(2)}.code-workspace`);
+		fs.writeFileSync(file, content);
+		return file;
+	};
+	for (const content of ['null', '"text"', '{}', '{"folders":"x"}']) {
+		assert.deepEqual(parseCodeWorkspaceFolders(write(content)), [], content);
+	}
+	assert.deepEqual(parseCodeWorkspaceFolders(write('{"folders":[{"path":"sub"}]}')), [path.join(dir, 'sub')]);
+});

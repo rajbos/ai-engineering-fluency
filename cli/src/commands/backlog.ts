@@ -28,7 +28,7 @@ const DEFAULT_WINDOW_DAYS = 30;
 interface ApplyOptions { apply: string; write?: boolean; pr?: boolean }
 
 /** `--apply <id>`: dry-run preview, `--write`, or `--pr`. */
-function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): void {
+async function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): Promise<void> {
 	const item = items.find(i => i.id === options.apply);
 	if (!item) {
 		process.stderr.write(`No backlog item with id "${sanitizeForDisplay(String(options.apply))}". Run \`backlog\` to list ids.\n`);
@@ -38,7 +38,7 @@ function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): voi
 	if (options.pr) {
 		try {
 			const run = (cmd: 'git' | 'gh', args: string[]) => execFileSync(trustedExecutable(cmd), args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-			const pr = openBacklogPr(item, cwd, run);
+			const pr = await openBacklogPr(item, cwd, run);
 			process.stdout.write(`Opened ${sanitizeForDisplay(pr.url ?? `a pull request from ${pr.branch}`)}\n`);
 		} catch (err) {
 			process.stderr.write(`backlog --pr failed: ${sanitizeForDisplay(err instanceof Error ? err.message : String(err))}\n`);
@@ -46,8 +46,8 @@ function runApply(items: BacklogItem[], options: ApplyOptions, cwd: string): voi
 		}
 		return;
 	}
-	const changeSet = item.apply();
-	const result = writeChangeSet(changeSet, cwd, { dryRun: !options.write });
+	const changeSet = await item.apply();
+	const result = await writeChangeSet(changeSet, cwd, { dryRun: !options.write });
 	process.stdout.write(`${sanitizeForDisplay(item.title)}\n${sanitizeBlockForTerminal(describeChangeSet({ changes: result.applied, notes: changeSet.notes }))}\n`);
 	for (const s of result.skipped) { process.stdout.write(`skipped: ${sanitizeForDisplay(s)}\n`); }
 	process.stdout.write(result.dryRun
@@ -82,10 +82,10 @@ export const backlogCommand = new Command('backlog')
 			? await buildServerMemoriesAnalysis(cwd, options.repo, 100)
 			: undefined;
 
-		const items = collectBacklog({ workspaceRoot: cwd, repeatedTasks: stats?.repeatedTasks, curation, serverMemories });
+		const items = await collectBacklog({ workspaceRoot: cwd, repeatedTasks: stats?.repeatedTasks, curation, serverMemories });
 
 		if (options.apply) {
-			runApply(items, options, cwd);
+			await runApply(items, options, cwd);
 			return;
 		}
 

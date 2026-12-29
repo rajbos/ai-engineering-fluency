@@ -23,7 +23,7 @@
  * Pure Node (fs/path/crypto), no VS Code API, so the extension and the CLI share it.
  */
 import * as crypto from 'crypto';
-import * as fs from 'fs';
+import { promises as fsp } from 'fs';
 import * as path from 'path';
 
 import { resolveSkillTarget, suggestSkillName, describeCadence } from './repeatedTasks';
@@ -58,7 +58,7 @@ export interface BacklogItem {
 	title: string;
 	evidence: string;
 	/** Plan the change. Reads the workspace, never writes. */
-	apply(): ChangeSet;
+	apply(): Promise<ChangeSet>;
 }
 
 export interface BacklogInput {
@@ -116,30 +116,34 @@ export function isInsideWorkspace(root: string, target: string): boolean {
 }
 
 /** Resolve through symlinks where the path exists, so a link cannot escape the workspace. */
-function realInsideWorkspace(root: string, target: string): boolean {
+async function realInsideWorkspace(root: string, target: string): Promise<boolean> {
 	if (!isInsideWorkspace(root, target)) { return false; }
 	try {
 		let probe = path.resolve(target);
-		while (!fs.existsSync(probe)) {
+		while (!(await pathExists(probe))) {
 			const parent = path.dirname(probe);
 			if (parent === probe) { return false; }
 			probe = parent;
 		}
-		return isInsideWorkspace(fs.realpathSync(root), fs.realpathSync(probe));
+		return isInsideWorkspace(await fsp.realpath(root), await fsp.realpath(probe));
 	} catch {
 		return false;
 	}
 }
 
-function readIfExists(file: string): string | undefined {
-	try { return fs.readFileSync(file, 'utf8'); } catch { return undefined; }
+async function pathExists(file: string): Promise<boolean> {
+	try { await fsp.access(file); return true; } catch { return false; }
 }
 
-function firstFreePath(base: string): string {
-	if (!fs.existsSync(base)) { return base; }
+async function readIfExists(file: string): Promise<string | undefined> {
+	try { return await fsp.readFile(file, 'utf8'); } catch { return undefined; }
+}
+
+async function firstFreePath(base: string): Promise<string> {
+	if (!(await pathExists(base))) { return base; }
 	for (let i = 1; i < 1000; i++) {
 		const candidate = `${base}.${i}`;
-		if (!fs.existsSync(candidate)) { return candidate; }
+		if (!(await pathExists(candidate))) { return candidate; }
 	}
 	return `${base}.${Date.now()}`;
 }
@@ -172,21 +176,21 @@ export function buildSkillScaffold(cluster: RepeatedTaskCluster, name: string): 
 	].join('\n');
 }
 
-function createSkillItem(cluster: RepeatedTaskCluster, root: string): BacklogItem | undefined {
+async function createSkillItem(cluster: RepeatedTaskCluster, root: string): Promise<BacklogItem | undefined> {
 	const name = suggestSkillName(cluster);
 	const skillFile = path.join(root, ...WORKSPACE_SKILLS_DIR, name, 'SKILL.md');
-	if (fs.existsSync(skillFile)) { return undefined; }
+	if (await pathExists(skillFile)) { return undefined; }
 	const scope = resolveSkillTarget(cluster).kind === 'workspace' ? 'one repository' : 'several repositories';
 	return {
 		id: backlogItemId('create-skill', name),
 		kind: 'create-skill',
 		title: `Create skill "${name}"`,
 		evidence: `${cluster.sessionCount} similar sessions across ${scope}${cluster.recurrence ? `, recurring ${describeCadence(cluster.recurrence)}` : ''}`,
-		apply: () => {
-			if (!realInsideWorkspace(root, skillFile)) {
+		apply: async () => {
+			if (!(await realInsideWorkspace(root, skillFile))) {
 				return { changes: [], notes: [`Skipped: ${skillFile} is outside the workspace.`] };
 			}
-			if (fs.existsSync(skillFile)) { return { changes: [], notes: [`Skill already exists: ${skillFile}`] }; }
+			if (await pathExists(skillFile)) { return { changes: [], notes: [`Skill already exists: ${skillFile}`] }; }
 			return { changes: [{ action: 'create', path: skillFile, after: buildSkillScaffold(cluster, name) }], notes: [] };
 		},
 	};
@@ -220,19 +224,19 @@ function removeMcpItem(server: string, configFiles: string[], windowDays: number
 		kind: 'remove-unused-mcp',
 		title: `Remove unused MCP server "${server}"`,
 		evidence: `No tool of this server was called in the last ${windowDays} days; it is configured in ${inWorkspace.length} workspace file(s)`,
-		apply: () => {
+		apply: async () => {
 			const changes: FileChange[] = [];
 			const notes: string[] = [];
 			for (const file of inWorkspace) {
-				const before = readIfExists(file);
+				const before = await readIfExists(file);
 				if (before === undefined) { continue; }
-				const after = realInsideWorkspace(root, file) ? removeMcpServerFromJson(before, server) : undefined;
+				const after = (await realInsideWorkspace(root, file)) ? removeMcpServerFromJson(before, server) : undefined;
 				if (after === undefined) {
 					notes.push(`Skipped ${file}: not editable as strict JSON or server not found. Remove "${server}" by hand.`);
 					continue;
 				}
 				// The whole original file is kept next to it, so nothing the user wrote is lost.
-				changes.push({ action: 'create', path: firstFreePath(`${file}.bak`), after: before });
+				changes.push({ action: 'create', path: await firstFreePath(`${file}.bak`), after: before });
 				changes.push({ action: 'modify', path: file, before, after });
 			}
 			return { changes, notes };
@@ -252,12 +256,12 @@ function removeSkillItem(name: string, skillFiles: string[], windowDays: number,
 		kind: 'remove-unused-skill',
 		title: `Disable unused skill "${name}"`,
 		evidence: `Not invoked in the last ${windowDays} days; its description is loaded into every session`,
-		apply: () => {
+		apply: async () => {
 			const changes: FileChange[] = [];
 			const notes: string[] = [];
 			for (const file of inWorkspace) {
-				if (!fs.existsSync(file) || !realInsideWorkspace(root, file)) { notes.push(`Skipped ${file}.`); continue; }
-				changes.push({ action: 'rename', path: file, renameTo: firstFreePath(`${file}.bak`) });
+				if (!(await pathExists(file)) || !(await realInsideWorkspace(root, file))) { notes.push(`Skipped ${file}.`); continue; }
+				changes.push({ action: 'rename', path: file, renameTo: await firstFreePath(`${file}.bak`) });
 			}
 			return { changes, notes };
 		},
@@ -278,9 +282,9 @@ function promoteMemoryItem(analysis: ServerMemoriesAnalysis, root: string): Back
 		kind: 'promote-memory',
 		title: `Promote ${analysis.promotionGroups.length} repeated Copilot memories into ${target.path}`,
 		evidence: `${analysis.promotionCandidateCount} stored memories are not yet documented; ${analysis.repeatedGroupCount} were re-learned more than once`,
-		apply: () => {
-			if (!realInsideWorkspace(root, file)) { return { changes: [], notes: [`Skipped: ${file} is not safely inside the workspace.`] }; }
-			const before = readIfExists(file);
+		apply: async () => {
+			if (!(await realInsideWorkspace(root, file))) { return { changes: [], notes: [`Skipped: ${file} is not safely inside the workspace.`] }; }
+			const before = await readIfExists(file);
 			if (before === undefined) { return { changes: [{ action: 'create', path: file, after: markdown }], notes: [] }; }
 			if (before.includes(markdown.trim())) { return { changes: [], notes: [`${target.path} already contains these memories.`] }; }
 			const sep = before.endsWith('\n') ? '\n' : '\n\n';
@@ -304,10 +308,10 @@ function curationItems(curation: ToolCurationAnalysis, root: string): BacklogIte
 }
 
 /** Collect backlog items from whatever insight data is available; missing inputs yield no items. */
-export function collectBacklog(input: BacklogInput): BacklogItem[] {
+export async function collectBacklog(input: BacklogInput): Promise<BacklogItem[]> {
 	const root = path.resolve(input.workspaceRoot);
 	const candidates = [
-		...(input.repeatedTasks?.clusters ?? []).map(c => createSkillItem(c, root)),
+		...(await Promise.all((input.repeatedTasks?.clusters ?? []).map(c => createSkillItem(c, root)))),
 		...(input.curation ? curationItems(input.curation, root) : []),
 		input.serverMemories ? promoteMemoryItem(input.serverMemories, root) : undefined,
 	];
@@ -327,30 +331,30 @@ export interface WriteResult {
 }
 
 /** Apply one planned change; returns a skip reason, or undefined when written. */
-function writeOne(change: FileChange): string | undefined {
+async function writeOne(change: FileChange): Promise<string | undefined> {
 	if (change.action === 'rename') {
-		if (!change.renameTo || fs.existsSync(change.renameTo)) { return 'rename target exists'; }
-		fs.renameSync(change.path, change.renameTo);
+		if (!change.renameTo || await pathExists(change.renameTo)) { return 'rename target exists'; }
+		await fsp.rename(change.path, change.renameTo);
 		return undefined;
 	}
 	if (change.action === 'create') {
-		fs.mkdirSync(path.dirname(change.path), { recursive: true });
+		await fsp.mkdir(path.dirname(change.path), { recursive: true });
 		try {
 			// 'wx' fails atomically when the file exists, so nothing is overwritten.
-			fs.writeFileSync(change.path, change.after ?? '', { encoding: 'utf8', flag: 'wx' });
+			await fsp.writeFile(change.path, change.after ?? '', { encoding: 'utf8', flag: 'wx' });
 		} catch { return 'already exists'; }
 		return undefined;
 	}
 	// modify: compare and rewrite through one descriptor so the file cannot change in between.
-	let fd: number | undefined;
+	let handle: Awaited<ReturnType<typeof fsp.open>> | undefined;
 	try {
-		fd = fs.openSync(change.path, 'r+');
-		if (fs.readFileSync(fd, 'utf8') !== change.before) { return 'changed since it was planned'; }
-		fs.ftruncateSync(fd, 0);
-		fs.writeSync(fd, change.after ?? '', 0, 'utf8');
+		handle = await fsp.open(change.path, 'r+');
+		if (await handle.readFile('utf8') !== change.before) { return 'changed since it was planned'; }
+		await handle.truncate(0);
+		await handle.write(change.after ?? '', 0, 'utf8');
 		return undefined;
 	} catch { return 'could not be updated'; } finally {
-		if (fd !== undefined) { fs.closeSync(fd); }
+		await handle?.close();
 	}
 }
 
@@ -360,19 +364,19 @@ function writeOne(change: FileChange): string | undefined {
  * instead of promising it. `create` must not overwrite anything, `modify` must find
  * exactly the planned `before`, `rename` needs the source present and the target free.
  */
-function checkWritePrecondition(change: FileChange): string | undefined {
+async function checkWritePrecondition(change: FileChange): Promise<string | undefined> {
 	if (change.action === 'rename') {
 		if (!change.renameTo) { return 'rename target missing'; }
-		if (!fs.existsSync(change.path)) { return 'source file is gone'; }
-		if (fs.existsSync(change.renameTo)) { return 'rename target exists'; }
+		if (!(await pathExists(change.path))) { return 'source file is gone'; }
+		if (await pathExists(change.renameTo)) { return 'rename target exists'; }
 		return undefined;
 	}
 	if (change.action === 'create') {
-		return fs.existsSync(change.path) ? 'already exists' : undefined;
+		return (await pathExists(change.path)) ? 'already exists' : undefined;
 	}
-	if (!fs.existsSync(change.path)) { return 'file is gone'; }
+	if (!(await pathExists(change.path))) { return 'file is gone'; }
 	try {
-		return fs.readFileSync(change.path, 'utf8') === change.before ? undefined : 'changed since it was planned';
+		return (await fsp.readFile(change.path, 'utf8')) === change.before ? undefined : 'changed since it was planned';
 	} catch {
 		return 'could not be read';
 	}
@@ -384,15 +388,14 @@ function checkWritePrecondition(change: FileChange): string | undefined {
  * the no-clobber precondition is evaluated even in a dry run, so a preview cannot promise
  * a change that the real write would refuse.
  */
-export function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, options: { dryRun?: boolean } = {}): WriteResult {
+export async function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, options: { dryRun?: boolean } = {}): Promise<WriteResult> {
 	const dryRun = options.dryRun !== false;
 	const applied: FileChange[] = [];
 	const skipped: string[] = [];
 	for (const change of changeSet.changes) {
 		const targets = [change.path, ...(change.renameTo ? [change.renameTo] : [])];
-		const reason = targets.every(t => realInsideWorkspace(workspaceRoot, t))
-			? checkWritePrecondition(change)
-			: 'outside the workspace';
+		const inside = (await Promise.all(targets.map(t => realInsideWorkspace(workspaceRoot, t)))).every(Boolean);
+		const reason = inside ? await checkWritePrecondition(change) : 'outside the workspace';
 		if (reason) {
 			skipped.push(`${change.path}: ${reason}`);
 			continue;
@@ -400,7 +403,7 @@ export function writeChangeSet(changeSet: ChangeSet, workspaceRoot: string, opti
 		if (!dryRun) {
 			// writeOne re-checks a `modify` through one open descriptor, so a file that
 			// changes between the precondition above and the write is still not clobbered.
-			const writeFailure = writeOne(change);
+			const writeFailure = await writeOne(change);
 			if (writeFailure) { skipped.push(`${change.path}: ${writeFailure}`); continue; }
 		}
 		applied.push(change);

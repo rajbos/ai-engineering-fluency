@@ -11,7 +11,7 @@ function setup(statusOutput = '', head = 'main') {
 	const file = path.join(root, '.github', 'skills', 'x', 'SKILL.md');
 	const item: BacklogItem = {
 		id: 'create-skill-abc', kind: 'create-skill', title: 'Create skill "x"', evidence: '3 sessions',
-		apply: () => ({ changes: [{ action: 'create', path: file, after: 'hi' }], notes: [] }),
+		apply: async () => ({ changes: [{ action: 'create', path: file, after: 'hi' }], notes: [] }),
 	};
 	const calls: string[][] = [];
 	const run: CommandRunner = (cmd, args) => {
@@ -24,10 +24,10 @@ function setup(statusOutput = '', head = 'main') {
 	return { root, file, item, calls, run };
 }
 
-test('opens a PR from a new branch, commits only touched paths, never merges', () => {
+test('opens a PR from a new branch, commits only touched paths, never merges', async () => {
 	const { root, file, item, calls, run } = setup();
 	try {
-		const r = openBacklogPr(item, root, run);
+		const r = await openBacklogPr(item, root, run);
 		assert.equal(r.branch, backlogBranchName(item));
 		assert.equal(r.url, 'https://github.com/o/r/pull/7');
 		assert.ok(fs.existsSync(file));
@@ -40,24 +40,24 @@ test('opens a PR from a new branch, commits only touched paths, never merges', (
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('refuses a dirty tree and a detached HEAD without touching anything', () => {
+test('refuses a dirty tree and a detached HEAD without touching anything', async () => {
 	const dirty = setup(' M a.txt');
 	const detached = setup('', 'HEAD');
 	try {
-		assert.throws(() => openBacklogPr(dirty.item, dirty.root, dirty.run), /uncommitted/);
+		await assert.rejects(openBacklogPr(dirty.item, dirty.root, dirty.run), /uncommitted/);
 		assert.ok(!dirty.calls.some(c => c[1] === 'switch'));
-		assert.throws(() => openBacklogPr(detached.item, detached.root, detached.run), /Detached HEAD/);
+		await assert.rejects(openBacklogPr(detached.item, detached.root, detached.run), /Detached HEAD/);
 		assert.ok(!fs.existsSync(detached.file));
 	} finally { fs.rmSync(dirty.root, { recursive: true, force: true }); fs.rmSync(detached.root, { recursive: true, force: true }); }
 });
 
-test('an empty change set is an error, and a failed write returns to the base branch', () => {
+test('an empty change set is an error, and a failed write returns to the base branch', async () => {
 	const s = setup();
 	try {
-		const empty: BacklogItem = { ...s.item, apply: () => ({ changes: [], notes: ['already exists'] }) };
-		assert.throws(() => openBacklogPr(empty, s.root, s.run), /already exists/);
-		const outside: BacklogItem = { ...s.item, apply: () => ({ changes: [{ action: 'create', path: path.join(os.tmpdir(), 'elsewhere.txt'), after: 'x' }], notes: [] }) };
-		assert.throws(() => openBacklogPr(outside, s.root, s.run), /Nothing was written/);
+		const empty: BacklogItem = { ...s.item, apply: async () => ({ changes: [], notes: ['already exists'] }) };
+		await assert.rejects(openBacklogPr(empty, s.root, s.run), /already exists/);
+		const outside: BacklogItem = { ...s.item, apply: async () => ({ changes: [{ action: 'create', path: path.join(os.tmpdir(), 'elsewhere.txt'), after: 'x' }], notes: [] }) };
+		await assert.rejects(openBacklogPr(outside, s.root, s.run), /Nothing was written/);
 		assert.ok(s.calls.some(c => c[1] === 'branch' && c[2] === '-D'));
 		assert.ok(!s.calls.some(c => c[1] === 'push'));
 	} finally { fs.rmSync(s.root, { recursive: true, force: true }); }
