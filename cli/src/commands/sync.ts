@@ -13,31 +13,17 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import { spawn } from 'child_process';
 import * as os from 'os';
-import * as path from 'path';
 
 import { runWithConcurrency, type SessionData } from '../analysis';
 import { loadCache } from '../cliCache';
 import { getCacheDir } from '../dataDir';
 import { discoverSessionFiles, processSessionFileForSync } from '../helpers';
-import { releaseRefreshLock, tryAcquireRefreshLock } from './segment';
 import { statSessionFile } from '../sessionProcessing';
-import {
-	detectSyncEnvironment,
-	isSyncThrottled,
-	readSyncState,
-	requireSyncRepository,
-	resolveSyncToken,
-	storedInstallationId,
-	syncTitlesEnabled,
-	uploadUsage,
-	writeSyncState,
-	SYNC_TOKEN_ENV,
-	type SyncState,
-	type SyncUploadResult,
-} from '../usageSyncRun';
+import { currentSyncEnvironment, requireSyncRepository, resolveSyncToken, SYNC_TOKEN_ENV } from '../usageSyncRun';
 import { createSessionAttributesCache } from '../../../src/sessionRepository';
-import { dedupeUsageRows, type UsageSyncEnvironment, type UsageSyncRow } from '../../../src/usageSync';
+import { dedupeUsageRows, type UsageSyncRow } from '../../../src/usageSync';
 import { buildSessionUsageRows, hasUsageToSync } from '../../../src/usageSyncRows';
+import { isSyncThrottled, readSyncState, runUsageSync, syncTitlesEnabled, type UsageSyncRunResult } from '../../../src/usageSyncUpload';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 interface SyncOptions {
@@ -48,7 +34,6 @@ interface SyncOptions {
 
 /** How long `--now` waits for a sync that is already running, which may have missed the last turn. */
 const LOCK_WAIT_MS = 5_000;
-const LOCK_POLL_MS = 250;
 
 /** One row per day the session was used. */
 export function sessionUsageRows(data: SessionData, repository: string | undefined, homeDir: string = os.homedir(), withTitle: boolean = syncTitlesEnabled()): UsageSyncRow[] {
@@ -61,7 +46,7 @@ async function isUnreadable(file: string): Promise<boolean> {
 }
 
 /** The rows of these session files, and how many could not be read. `parse` is only replaced in tests. */
-export async function collectUsageRows(files: string[], parse: typeof processSessionFileForSync = processSessionFileForSync): Promise<{ rows: UsageSyncRow[]; unreadable: number }> {
+export async function collectUsageRows(files: string[], parse: typeof processSessionFileForSync = processSessionFileForSync, withTitles: boolean = syncTitlesEnabled()): Promise<{ rows: UsageSyncRow[]; unreadable: number }> {
 	const walkCache = createSessionAttributesCache();
 	let unreadable = 0;
 	const perFile = await runWithConcurrency(files, async file => {
@@ -70,41 +55,27 @@ export async function collectUsageRows(files: string[], parse: typeof processSes
 			if (await isUnreadable(file)) { unreadable++; }
 			return [];
 		}
-		return hasUsageToSync(session.data) ? sessionUsageRows(session.data, session.repository) : [];
+		return hasUsageToSync(session.data) ? sessionUsageRows(session.data, session.repository, undefined, withTitles) : [];
 	});
 	return { rows: dedupeUsageRows(perFile.flatMap(rows => rows ?? [])), unreadable };
 }
 
-async function acquireLock(lockPath: string, waitMs: number): Promise<boolean> {
-	const deadline = Date.now() + waitMs;
-	while (!tryAcquireRefreshLock(lockPath)) {
-		if (Date.now() >= deadline) { return false; }
-		await new Promise(resolve => setTimeout(resolve, LOCK_POLL_MS));
-	}
-	return true;
-}
-
-type SyncResult = (SyncUploadResult | { status: 'throttled' } | { status: 'busy' }) & { environment?: UsageSyncEnvironment; unreadable?: number };
-
-async function runSync(repository: string, options: SyncOptions, useCache: boolean): Promise<SyncResult> {
-	const lockPath = path.join(getCacheDir(), 'usage-sync.lock');
-	if (!await acquireLock(lockPath, options.now ? LOCK_WAIT_MS : 0)) { return { status: 'busy' }; }
-	try {
-		// Both under the lock: a first run creates the environment's ID, and a run that just
-		// finished may have changed the state.
-		const environment = detectSyncEnvironment();
-		const previous = readSyncState(repository, environment.id);
-		if (!options.now && isSyncThrottled(previous)) { return { status: 'throttled' }; }
-		const state: SyncState = { ...previous, lastRunAt: new Date().toISOString() };
-		// Saved before the work, so a failing sync is not retried on every statusline refresh.
-		writeSyncState(state);
-		if (useCache) { loadCache(); }
-		const { rows, unreadable } = await collectUsageRows(await discoverSessionFiles());
-		const result = await uploadUsage({ repository, environment, rows, state, getToken: () => resolveSyncToken(repository), saveState: writeSyncState });
-		return { ...result, environment, unreadable };
-	} finally {
-		releaseRefreshLock(lockPath);
-	}
+function runSync(repository: string, options: SyncOptions, useCache: boolean): Promise<UsageSyncRunResult> {
+	return runUsageSync({
+		host: 'cli',
+		repository,
+		dataDir: getCacheDir(),
+		env: process.env,
+		hostname: os.hostname(),
+		force: options.now,
+		lockWaitMs: options.now ? LOCK_WAIT_MS : 0,
+		titles: syncTitlesEnabled(),
+		collectRows: async withTitles => {
+			if (useCache) { loadCache(); }
+			return collectUsageRows(await discoverSessionFiles(), processSessionFileForSync, withTitles);
+		},
+		getToken: () => resolveSyncToken(repository),
+	});
 }
 
 /** The same sync in a process that outlives this one: hooks can have as little as 1.5 seconds. */
@@ -119,7 +90,7 @@ function spawnDetachedSync(options: SyncOptions, globalArgs: string[]): void {
 	child.unref();
 }
 
-function describeResult(result: SyncResult, repository: string): { text: string; failed?: boolean } {
+function describeResult(result: UsageSyncRunResult, repository: string): { text: string; failed?: boolean } {
 	switch (result.status) {
 		case 'synced': return { text: `Synced ${result.months.join(', ')} to ${repository} as "${result.environment?.name}" (${result.environment?.type}).` };
 		case 'unchanged': return { text: `Nothing new to sync to ${repository}.` };
@@ -135,8 +106,8 @@ async function syncAction(options: SyncOptions, command: Command): Promise<void>
 	if (options.detach) {
 		// Checked here too, so a throttled run costs no extra process. Without the lock this may not
 		// create an ID; an installation that has none has never synced and is not throttled.
-		const environment = detectSyncEnvironment(undefined, undefined, undefined, () => storedInstallationId() ?? '');
-		if (options.now || !isSyncThrottled(readSyncState(repository, environment.id))) {
+		const environment = await currentSyncEnvironment();
+		if (options.now || !isSyncThrottled(await readSyncState(getCacheDir(), repository, environment.id))) {
 			spawnDetachedSync(options, [...(globals.cache === false ? ['--no-cache'] : []), ...(globals.wsl === false ? ['--no-wsl'] : [])]);
 		}
 		return;

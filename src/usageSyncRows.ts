@@ -1,8 +1,9 @@
 /**
  * The rows a session gets in the private usage repository (docs/specs/private-repo-sync.md): one
- * per day it was used. Shared by the CLI, which uploads them, and the VS Code extension, which
- * compares them with what other environments uploaded.
+ * per day it was used. Shared by the CLI and the VS Code extension: the same session must give the
+ * same rows in both, as they upload to the same files.
  */
+import { toLocalDayKey } from './utils/dayKeys';
 import { getPricingSourceForEditor } from './chartDataBuilder';
 import type { ImportedSessionNumbers } from './extensionSessionCache';
 import modelPricingData from './modelPricing.json';
@@ -20,6 +21,27 @@ export interface SyncableSession extends ImportedSessionNumbers {
 	file: string;
 	editorSource: string;
 	syncDetails?: { title?: string; lastActivity?: string };
+}
+
+/** Tools whose session title is a name the user or the tool gave it. Others can fall back to the text of the first prompt. */
+const TOOLS_WITH_REAL_TITLES = new Set(['claudecode']);
+
+/**
+ * What `sync` uploads of a session's metadata. `adapterId` is the adapter that handles the file.
+ * The logs of Copilot Chat and Copilot CLI have no adapter that reads the time of the last event,
+ * so it is left out for them: only the session database has it.
+ */
+export function syncSessionDetails(adapterId: string | undefined, file: string, meta: { title?: string | null; lastInteraction?: string | null } | undefined): { title?: string; lastActivity?: string } {
+	const hasLastActivity = adapterId !== undefined && adapterId !== 'copilotchat' && (adapterId !== 'copilotcli' || file.includes('#'));
+	return {
+		...(meta?.title && TOOLS_WITH_REAL_TITLES.has(adapterId ?? '') ? { title: meta.title } : {}),
+		...(meta?.lastInteraction && hasLastActivity ? { lastActivity: meta.lastInteraction } : {}),
+	};
+}
+
+/** VS Code can tell which app started a Copilot CLI session. The CLI can't, so that is not uploaded. */
+function syncEditor(editor: string): string {
+	return editor === 'MS Scout (Copilot CLI)' ? 'Copilot CLI' : editor;
 }
 
 const MODEL_COUNTS = ['inputTokens', 'outputTokens', 'cachedReadTokens', 'cacheCreationTokens', 'cacheCreation1hTokens'] as const;
@@ -99,6 +121,18 @@ function hasCounts(row: UsageSyncRow): boolean {
 		|| Object.values(row.models).some(model => Object.values(model).some(count => count > 0));
 }
 
+/**
+ * A session without dated usage gets the day its file changed, and for one in a database that is any
+ * day another session was used. Its usage can't be later than its last activity, so it goes there.
+ * Otherwise it would move to another month, and one host's month could hold it next to the other's.
+ */
+function datedRows(rows: UsageSyncRow[], lastActivity: string | undefined): UsageSyncRow[] {
+	const last = new Date(lastActivity ?? NaN);
+	if (rows.length !== 1 || Number.isNaN(last.getTime())) { return rows; }
+	const lastDay = toLocalDayKey(last);
+	return rows[0].day > lastDay ? [{ ...rows[0], day: lastDay }] : rows;
+}
+
 /** One row per day the session was used. */
 export function buildSessionUsageRows(data: SyncableSession, repository: string | undefined, homeDir: string, withTitle: boolean): UsageSyncRow[] {
 	const exactCost = data.copilotNanoAiu > 0 ? data.copilotNanoAiu * NANO_AIU_TO_DOLLARS : undefined;
@@ -117,7 +151,7 @@ export function buildSessionUsageRows(data: SyncableSession, repository: string 
 		.map(([day, rollup], i): UsageSyncRow => ({
 			session,
 			day,
-			editor: data.editorSource,
+			editor: syncEditor(data.editorSource),
 			...(identity ? { repository: identity } : {}),
 			interactions: turns[i],
 			tokens: tokens[i],
@@ -125,7 +159,7 @@ export function buildSessionUsageRows(data: SyncableSession, repository: string 
 			models: syncModels(models[i]),
 		}))
 		.filter(hasCounts);
-	return withSessionDetails(rows, {
+	return withSessionDetails(datedRows(rows, data.syncDetails?.lastActivity), {
 		title: withTitle ? syncTitle(data.syncDetails?.title) : undefined,
 		lastActivity: data.syncDetails?.lastActivity,
 		parent: syncParentSessionId(data.file, homeDir),

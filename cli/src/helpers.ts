@@ -23,6 +23,7 @@ import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, sortedDailyStats, sessionLocFromUsageAnalysis, isEventOnlyRollup, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
+import { syncSessionDetails } from '../../src/usageSyncRows';
 import { repositoryOrRecorded } from '../../src/workItemCollector';
 import { createSessionAttributesCache, resolveSessionAttributes, resolveSessionRepository, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
@@ -659,17 +660,12 @@ export async function processSessionFileAndRepository(filePath: string, walkCach
 	return { data, repository: await repositoryOrRecorded(data.repository, getEcosystems(), filePath).catch(() => undefined) };
 }
 
-/** Tools whose session title is a name the user or the tool gave it. Others can fall back to the text of the first prompt. */
-const TOOLS_WITH_REAL_TITLES = new Set(['claudecode']);
-
 /** A session's title and last activity as `sync` uploads them. Throws when its adapter cannot read it. */
 async function readSyncDetails(filePath: string, activityMs: number | undefined): Promise<NonNullable<SessionData['syncDetails']>> {
 	const adapter = getEcosystems().find(e => e.handles(filePath));
 	const meta = await adapter?.getMeta(filePath);
-	const title = adapter && TOOLS_WITH_REAL_TITLES.has(adapter.id) ? meta?.title : undefined;
 	return {
-		...(title ? { title } : {}),
-		...(meta?.lastInteraction ? { lastActivity: meta.lastInteraction } : {}),
+		...syncSessionDetails(adapter?.id, filePath, meta),
 		...(activityMs !== undefined ? { activityMs } : {}),
 	};
 }

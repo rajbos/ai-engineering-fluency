@@ -29,7 +29,7 @@ import type {
   BackendStorageInfo, CopilotCliOtelComparison, DiagnosticsData, DiagnosticsViewState, GitHubAuthStatus, GlobalStateCounters,
   ModelUsageRow, OtelDeltaPeriod, QuotaEntitlements, SessionFileDetails, SessionFolder, SkippedSessionFileRow,
 } from "./diagnosticsTypes";
-import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, ENVIRONMENTS_SETUP_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
+import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, ENVIRONMENTS_SETUP_BUTTON, ENVIRONMENTS_UPLOAD_OFF_BUTTON, ENVIRONMENTS_UPLOAD_ON_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
 import { renderFolderAnalysisResults, renderFolderAnalyzerTab } from "./pathAnalyzerTab";
 import { editorCountsFromFiles, renderModelUsageEditorOptions, renderModelUsageResults, renderModelUsageTab } from "./pricingCheckTab";
 import {
@@ -979,6 +979,9 @@ function handleGlobalClickEvent(event: MouseEvent): void {
     // Only the access button may bring up VS Code's sign-in prompt.
     requestSyncedUsage(target.id === ENVIRONMENTS_ACCESS_BUTTON);
   }
+  if (target.id === ENVIRONMENTS_UPLOAD_ON_BUTTON || target.id === ENVIRONMENTS_UPLOAD_OFF_BUTTON) {
+    vscode.postMessage({ command: "setSyncedUsageUpload", enabled: target.id === ENVIRONMENTS_UPLOAD_ON_BUTTON });
+  }
   if (target.id === ENVIRONMENTS_SETUP_BUTTON) {
     vscode.postMessage({ command: "setUpSyncedUsage" });
   }
@@ -1148,8 +1151,10 @@ function handleSyncedUsage(message: DiagMessage): void {
   const focusedId = document.activeElement?.id;
   replaceTabContent("environments", renderEnvironmentsTab("usage", currentSyncedUsage), () => {
     // The buttons are replaced too; the one just pressed keeps the keyboard focus.
-    if (focusedId === ENVIRONMENTS_CHECK_BUTTON || focusedId === ENVIRONMENTS_ACCESS_BUTTON || focusedId === ENVIRONMENTS_SETUP_BUTTON) {
-      (document.getElementById(focusedId) ?? document.getElementById(ENVIRONMENTS_CHECK_BUTTON))?.focus();
+    if (focusedId?.startsWith("btn-environments-")) {
+      const swapped = focusedId === ENVIRONMENTS_UPLOAD_ON_BUTTON ? ENVIRONMENTS_UPLOAD_OFF_BUTTON : ENVIRONMENTS_UPLOAD_ON_BUTTON;
+      const replacement = document.getElementById(focusedId) ?? (focusedId.includes("-upload-") ? document.getElementById(swapped) : null);
+      (replacement ?? document.getElementById(ENVIRONMENTS_CHECK_BUTTON))?.focus();
     }
   });
 }

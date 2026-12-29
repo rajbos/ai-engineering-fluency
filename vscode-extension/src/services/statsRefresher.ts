@@ -56,6 +56,7 @@ import type { StatusBarPresenter } from './statusBarPresenter';
 import type { WorktreeService } from './worktreeService';
 import { t as l10nT } from '../l10n';
 import type { StatsStore } from './statsStore';
+import type { UsageUploader } from './usageUploader';
 
 const l10n = { t: l10nT };
 
@@ -98,6 +99,8 @@ export interface StatsRefresherHost {
 	/** Token, cost and activity totals per period and per day. */
 	readonly periodStats: Pick<PeriodStatsService, 'calculateDailyStats' | 'calculateDetailedStats'>;
 	readonly backend: BackendFacade | undefined;
+	/** Uploads this machine's usage to the user's private repository, when that is turned on. */
+	readonly usageUploader: Pick<UsageUploader, 'upload'>;
 	/** Stat a session file, handling virtual paths for both OpenCode and Crush. */
 	statSessionFile(sessionFile: string): Promise<import('fs').Stats>;
 	log(message: string): void;
@@ -1359,6 +1362,9 @@ export class StatsRefresher {
 
 		const refreshElapsedSec = ((Date.now() - refreshStartMs) / 1000).toFixed(1);
 		this.host.log(`⏱️ Full refresh (${isLeader ? 'leader' : 'follower'}) completed in ${refreshElapsedSec}s: ${sessionFiles.length} session file(s) discovered, ${preloaded.length} loaded`);
+
+		// Leader-only: a follower can still hold an older parse of a session, and would upload that.
+		if (isLeader) { void this.host.usageUploader.upload(sessionFiles); }
 
 		// Skip the one-time full-year backfill when this run's discovery can't be trusted to be
 		// complete — see isDiscoveryUntrustworthyForBackfill() for why. Leader-only: unlike the

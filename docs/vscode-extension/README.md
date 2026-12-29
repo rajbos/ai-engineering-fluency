@@ -50,17 +50,20 @@ To authenticate, open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and s
 
 ### Usage of Your Other Machines and Containers (Opt-in)
 
-The CLI's [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) uploads the usage of each machine or container to a private GitHub repository you own. The extension can show that usage next to this machine's:
+The usage of all your machines and containers can be collected in a private GitHub repository you own. The extension can upload this machine's usage there, as the CLI's [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) does, and shows the usage of the others next to it:
 
 1. Create a private GitHub repository. It can be empty.
-2. Run `ai-engineering-fluency sync` on each machine and container whose usage you want to see.
-3. Open **Diagnostics → Environments**, click **Choose repository…**, sign in to GitHub when VS Code asks, and pick the repository.
+2. Open **Diagnostics → Environments**, click **Choose repository…**, sign in to GitHub when VS Code asks, and pick the repository. This uploads nothing.
+3. Upload the usage of each machine and container you want to see: click **Upload this machine's usage** on the same tab there, or run `ai-engineering-fluency sync` on it.
 
 Your choice is saved in your **user** settings as `aiEngineeringFluency.usageSync.repository`. Only a private repository is accepted there. You can also set it to `<owner>/<repository>` yourself; then click **Allow access to the repository** the first time. Clear the setting to turn the view off.
 
 The tab shows the last 30 days: totals per environment, and the sessions that ran elsewhere with the name of their environment. A session that two environments uploaded is counted once.
 
-- **Reads only.** The extension uploads nothing: this machine's usage reaches the repository only when you run `ai-engineering-fluency sync` on it. GitHub is not contacted until you click **Choose repository…** or set the repository, and after that only when you use the tab.
+- **Uploading is a separate choice.** It is off until you click **Upload this machine's usage** or set `aiEngineeringFluency.usageSync.upload` in your user settings, on each machine: Settings Sync does not copy it. VS Code then uploads in the background, at most every 15 minutes, and checks every time that the repository is still private.
+- **What is uploaded:** per session and day the tokens, turns, cost, models, editor and repository name, a hashed session ID, the time of the last activity, the titles of Claude Code sessions, and this machine's name. The first upload has your whole history. Never prompts, responses, file names or local paths. A generated title can say what a prompt was about: set `aiEngineeringFluency.usageSync.uploadTitles` to `false` to leave titles out.
+- **Together with the CLI:** VS Code and `sync` on one machine count as one environment and take turns. If you gave the machine a name with `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT`, run `sync` once before you turn on uploading here, because VS Code may not see that name. Keep the CLI up to date: version 0.10.0 removes the titles from sessions it uploads again, and VS Code puts them back the next time.
+- **When GitHub is contacted:** not until you choose or set the repository. After that only when you use the tab, and for uploads if you turned those on. A background upload never asks you to sign in.
 - **Sign-in:** VS Code's GitHub sign-in with access to your repositories (the `repo` scope). The extension does not store the token. If VS Code uses an account that cannot read the repository, pick another one with **Accounts: Manage Extension Account Preferences** in the Command Palette.
 - **Offline:** the last fetched usage is shown, with the time it was checked.
 - **This view only.** All other views and the fluency score still cover this machine; tool usage of other environments is not uploaded.

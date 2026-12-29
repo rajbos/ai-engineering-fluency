@@ -1,7 +1,7 @@
 /**
  * The Diagnostics "Environments" tab's host side: this machine's usage together with what the
- * CLI's `sync` command uploaded from other machines and containers to the user's private GitHub
- * repository. Reads only; nothing is uploaded. Design: docs/specs/private-repo-sync.md.
+ * other machines and containers uploaded to the user's private GitHub repository. Reads only; the
+ * upload is usageUploader.ts, with a setting of its own. Design: docs/specs/private-repo-sync.md.
  *
  * Until `aiEngineeringFluency.usageSync.repository` is set the tab only offers the setup
  * (syncedUsageSetup.ts), and GitHub is not asked before the user clicks. After that it is asked only while
@@ -9,45 +9,35 @@
  * silently; VS Code's consent prompt appears only after a click. It is never stored, logged or
  * posted. Fetching, combining and counting are the CLI's shared code (src/usageSyncReport.ts).
  */
-import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { getDataDirPath } from '../../../src/dataDir';
-import { extensionEntryNumbers } from '../../../src/extensionSessionCache';
 import { getTimeWindowStartDayKey } from '../../../src/timeWindows';
-import type { SessionFileCache } from '../../../src/types';
-import { dedupeUsageRows, type UsageSyncEnvironment, type UsageSyncRow } from '../../../src/usageSync';
-import { CONTAINER_MARKER_FILES, describeSyncEnvironment, INSTALLATION_ID_FILE, lastSyncedEnvironmentId, matchThisMachine, parseInstallationId, SYNC_STATE_FILE } from '../../../src/usageSyncEnvironment';
+import type { UsageSyncEnvironment, UsageSyncRow } from '../../../src/usageSync';
+import { detectSyncEnvironment, INSTALLATION_ID_FILE, lastSyncedEnvironmentId, matchThisMachine, parseInstallationId, SYNC_STATE_FILE } from '../../../src/usageSyncEnvironment';
 import { parseSyncRepository, type UsageSyncGithubDeps } from '../../../src/usageSyncGithub';
 import { buildSyncedUsageReport, loadSyncedUsage, parseSyncedUsageCopy, usageByEnvironment, type LoadedSyncedUsage, type SyncedUsageCopy } from '../../../src/usageSyncReport';
-import { buildSessionUsageRows, hasUsageToSync } from '../../../src/usageSyncRows';
-import { toLocalDayKey } from '../../../src/utils/dayKeys';
-import { dedupeByNormalizedKeyKeepGreatest } from '../../../src/utils/pathUtils';
+import { syncTitlesEnabled } from '../../../src/usageSyncUpload';
+import { replacePrivateFile } from '../../../src/utils/privateFs';
 import type { PanelSlots } from '../panels/panelSlots';
-import { PUBLIC_GITHUB_AUTH_PROVIDER_ID } from '../serverMemoriesPolicy';
 import type { SyncedUsageTab, SyncedUsageView } from '../syncedUsageView';
-import { readUserLevelSetting } from '../userLevelSettings';
-import { yieldToEventLoop } from '../utils/promises';
+import { localUsageRows, type LocalUsageHost } from './localUsageRows';
 import { chooseSyncRepository, createDefaultSyncedUsageSetupDeps, type SyncedUsageSetupDeps } from './syncedUsageSetup';
+import { getSyncedUsageToken, usageSyncSetting } from './usageSyncAccess';
 
-/** The same scopes as the Copilot Dreaming checks, so one approval covers both. */
-export const SYNCED_USAGE_SCOPES = ['read:user', 'repo'];
 const COPY_FILE = 'usage-sync-remote.json';
-/** Sessions converted between two pauses, so a large cache does not hold up the extension host. */
-const SESSIONS_PER_SLICE = 100;
 
 /** What {@link SyncedUsageService} needs from the extension; `CopilotTokenTracker` provides it. */
-export interface SyncedUsageServiceHost {
+export interface SyncedUsageServiceHost extends LocalUsageHost {
 	readonly panels: Pick<PanelSlots, 'diagnostics'>;
 	/** Set when the user disconnected GitHub here. */
 	readonly github: { readonly _githubSignedOutByUser: boolean };
-	readonly cacheManager: { readonly cache: ReadonlyMap<string, SessionFileCache> };
+	readonly usageUploader: { readonly lastError: string | undefined };
 	readonly context: { readonly globalStorageUri: vscode.Uri };
 	/** Whether this machine's sessions are still being read. */
 	readonly statsLoading: { readonly active: boolean; whenSettled(): Promise<void> };
-	getEditorTypeFromPath(filePath: string): string;
 	isSampleDataModeActive(): boolean;
 	log(message: string): void;
 }
@@ -56,6 +46,9 @@ export interface SyncedUsageServiceHost {
 export interface SyncedUsageDeps {
 	/** The setting as the user typed it. */
 	repositorySetting(): string;
+	uploadSetting(): { enabled: boolean; titles: boolean };
+	/** Turn the upload on or off at user level. */
+	saveUpload(enabled: boolean): Promise<void>;
 	/** A GitHub token with the `repo` scope: silently, or with VS Code's prompt when `prompt`. */
 	getToken(prompt: boolean): Promise<string | undefined>;
 	/** The file's text, or undefined when it cannot be read. */
@@ -71,30 +64,14 @@ export interface SyncedUsageDeps {
 	setup: SyncedUsageSetupDeps;
 }
 
-/** Replaces the file in one step, so another window never reads half of it. */
-async function writePrivate(file: string, text: string): Promise<void> {
-	await fs.promises.mkdir(path.dirname(file), { recursive: true });
-	const temporary = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-	try {
-		await fs.promises.writeFile(temporary, text, { mode: 0o600 });
-		await fs.promises.rename(temporary, file);
-	} catch (error) {
-		await fs.promises.rm(temporary, { force: true });
-		throw error;
-	}
-}
-
 export function createDefaultSyncedUsageDeps(host: SyncedUsageServiceHost): SyncedUsageDeps {
 	return {
-		repositorySetting: () => String(readUserLevelSetting<unknown>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'usageSync.repository', '') ?? ''),
-		getToken: async prompt => {
-			const silent = await vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, SYNCED_USAGE_SCOPES, { silent: true });
-			if (silent || !prompt) { return silent?.accessToken; }
-			// createIfNone rejects when the user declines the consent dialog: treat that as no session.
-			try { return (await vscode.authentication.getSession(PUBLIC_GITHUB_AUTH_PROVIDER_ID, SYNCED_USAGE_SCOPES, { createIfNone: true })).accessToken; } catch { return undefined; }
-		},
+		repositorySetting: () => usageSyncSetting('repository', ''),
+		uploadSetting: () => ({ enabled: usageSyncSetting('upload', false), titles: usageSyncSetting('uploadTitles', true) && syncTitlesEnabled() }),
+		saveUpload: async enabled => { await vscode.workspace.getConfiguration('aiEngineeringFluency').update('usageSync.upload', enabled, vscode.ConfigurationTarget.Global); },
+		getToken: getSyncedUsageToken,
 		readText: file => fs.promises.readFile(file, 'utf8').catch(() => undefined),
-		writePrivate,
+		writePrivate: replacePrivateFile,
 		exists: file => fs.promises.access(file).then(() => true, () => false),
 		env: process.env,
 		hostname: os.hostname(),
@@ -103,25 +80,6 @@ export function createDefaultSyncedUsageDeps(host: SyncedUsageServiceHost): Sync
 		post: view => { void host.panels.diagnostics?.webview.postMessage({ command: 'syncedUsage', view }); },
 		setup: createDefaultSyncedUsageSetupDeps(),
 	};
-}
-
-/** Whether any of the session's usage can fall on or after `since`. */
-function reachesPeriod(entry: SessionFileCache, since: string): boolean {
-	return toLocalDayKey(new Date(entry.mtime)) >= since || Object.keys(entry.dailyRollups ?? {}).some(day => day >= since);
-}
-
-/** This machine's rows since `since`, as the CLI would upload them, from the sessions already parsed. */
-export async function localUsageRows(host: Pick<SyncedUsageServiceHost, 'cacheManager' | 'getEditorTypeFromPath'>, since: string, homeDir: string): Promise<UsageSyncRow[]> {
-	const rows: UsageSyncRow[] = [];
-	const sessions = dedupeByNormalizedKeyKeepGreatest(host.cacheManager.cache, entry => entry.mtime)
-		.filter(([, entry]) => !entry.detailsOnly && reachesPeriod(entry, since));
-	for (const [index, [file, entry]] of sessions.entries()) {
-		if (index > 0 && index % SESSIONS_PER_SLICE === 0) { await yieldToEventLoop(); }
-		const session = { ...extensionEntryNumbers(entry, new Date(entry.mtime)), file, editorSource: host.getEditorTypeFromPath(file), syncDetails: entry.lastInteraction ? { lastActivity: entry.lastInteraction } : {} };
-		// Titles are left out: this machine's sessions are only counted here, not listed.
-		if (hasUsageToSync(session)) { rows.push(...buildSessionUsageRows(session, entry.repository, homeDir, false)); }
-	}
-	return dedupeUsageRows(rows);
 }
 
 export class SyncedUsageService {
@@ -160,7 +118,7 @@ export class SyncedUsageService {
 	async load(prompt = false): Promise<void> {
 		if (this.tab() !== 'usage') { return; }
 		const load = ++this.latest;
-		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post(view); } };
+		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post({ ...view, upload: this.uploadStatus() }); } };
 		const repository = parseSyncRepository(this.deps.repositorySetting().trim());
 		if (!repository) { post({ problem: 'invalid-repository' }); return; }
 		try {
@@ -175,12 +133,25 @@ export class SyncedUsageService {
 		}
 	}
 
+	private uploadStatus(): SyncedUsageView['upload'] {
+		const { enabled, titles } = this.deps.uploadSetting();
+		const { lastError } = this.host.usageUploader;
+		return { enabled, titles, ...(enabled && lastError ? { error: lastError } : {}) };
+	}
+
+	/** Turn the upload of this machine's usage on or off. Only called for a click. */
+	async setUpload(enabled: boolean): Promise<void> {
+		if (this.tab() !== 'usage') { return; }
+		await this.deps.saveUpload(enabled);
+		await this.load();
+	}
+
 	private async loadFrom(repository: string, prompt: boolean, post: (view: SyncedUsageView) => void): Promise<void> {
 		const { deps } = this;
 		const copyPath = path.join(this.host.context.globalStorageUri.fsPath, COPY_FILE);
 		const since = getTimeWindowStartDayKey('last30', deps.now());
 		const stored = parseSyncedUsageCopy(await deps.readText(copyPath), repository);
-		const [detected, lastSynced, rows] = await Promise.all([this.detectEnvironment(), this.lastSyncedId(repository), localUsageRows(this.host, since, deps.homeDir)]);
+		const [detected, lastSynced, rows] = await Promise.all([this.detectEnvironment(), this.lastSyncedId(repository), localUsageRows(this.host, { homeDir: deps.homeDir, since, titles: false })]);
 		const viewOf = (copy: SyncedUsageCopy): SyncedUsageView => ({
 			...(this.host.statsLoading.active ? { scanning: true as const } : {}),
 			...(copy.checkedAt ? { checkedAt: copy.checkedAt, report: this.reportOf(copy, matchThisMachine(copy, detected, lastSynced), rows, since) } : {}),
@@ -209,14 +180,10 @@ export class SyncedUsageService {
 		return { since, total, environments, sessions: sessions.filter(session => !session.thisMachine) };
 	}
 
-	/** Read without creating anything: only `sync` gives an installation its ID. */
+	/** Read without creating anything: only an upload gives an installation its ID. */
 	private async detectEnvironment(): Promise<UsageSyncEnvironment> {
-		const { env, hostname, homeDir } = this.deps;
-		const [id, ...markers] = await Promise.all([
-			this.deps.readText(path.join(getDataDirPath(homeDir), INSTALLATION_ID_FILE)),
-			...CONTAINER_MARKER_FILES.map(file => this.deps.exists(file)),
-		]);
-		return describeSyncEnvironment({ env, hostname, hasContainerMarker: () => markers.includes(true), installationId: () => parseInstallationId(id ?? '') ?? '' });
+		const { env, hostname, homeDir, readText, exists } = this.deps;
+		return detectSyncEnvironment({ env, hostname, exists, installationId: async () => parseInstallationId(await readText(path.join(getDataDirPath(homeDir), INSTALLATION_ID_FILE)) ?? '') ?? '' });
 	}
 
 	private async lastSyncedId(repository: string): Promise<string | undefined> {

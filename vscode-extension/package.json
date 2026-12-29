@@ -54,6 +54,8 @@
         "aiEngineeringFluency.sampleDataDirectory",
         "aiEngineeringFluency.digest.webhookUrl",
         "aiEngineeringFluency.usageSync.repository",
+        "aiEngineeringFluency.usageSync.upload",
+        "aiEngineeringFluency.usageSync.uploadTitles",
         "aiEngineeringFluency.optimizationBacklog.includePromptContent",
         "aiEngineeringFluency.wsl.scanRunningDistros",
         "aiEngineeringFluency.windsurf.enabled"
@@ -595,6 +597,19 @@
           "scope": "application",
           "default": "",
           "description": "%config.usageSync.repository.description%"
+        },
+        "aiEngineeringFluency.usageSync.upload": {
+          "type": "boolean",
+          "scope": "application",
+          "ignoreSync": true,
+          "default": false,
+          "description": "%config.usageSync.upload.description%"
+        },
+        "aiEngineeringFluency.usageSync.uploadTitles": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "%config.usageSync.uploadTitles.description%"
         },
         "aiEngineeringFluency.sampleDataDirectory": {
           "type": "string",

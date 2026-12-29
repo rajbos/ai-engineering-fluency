@@ -16,7 +16,7 @@ import { discoverSessionFiles } from '../helpers';
 import { mkdirPrivateSync } from '../privateFsSync';
 import { ProgressTracker } from '../progress';
 import { collectUsageRows } from './sync';
-import { detectSyncEnvironment, requireSyncRepository, resolveSyncToken, storedInstallationId, SYNC_TOKEN_ENV } from '../usageSyncRun';
+import { currentSyncEnvironment, requireSyncRepository, resolveSyncToken, SYNC_TOKEN_ENV } from '../usageSyncRun';
 import { buildSyncedUsageReport, loadSyncedUsage as loadSyncedUsageCopy, parseSyncedUsageCopy, usageByEnvironment, type SyncedUsageCopy, type SyncedUsageReport, type SyncedUsageSession } from '../../../src/usageSyncReport';
 import type { UsageSyncGithubDeps } from '../../../src/usageSyncGithub';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
@@ -149,7 +149,7 @@ async function reportAction(options: SyncReportOptions): Promise<void> {
 	if (unreadable > 0) { warnings.push(`${unreadable} session file(s) on this machine could not be read.`); }
 
 	// Without the sync lock no ID may be created; a machine that has none never uploaded under it.
-	const environment = detectSyncEnvironment(undefined, undefined, undefined, () => storedInstallationId() ?? '');
+	const environment = await currentSyncEnvironment();
 	const report = buildSyncedUsageReport(usageByEnvironment(copy, environment, rows), firstDay(days, new Date()));
 	for (const warning of warnings) { process.stderr.write(`${chalk.yellow(sanitizeForDisplay(warning))}\n`); }
 	process.stdout.write(json ? JSON.stringify({ ...report, checkedAt: copy.checkedAt, warnings }) : formatSyncedUsageReport(report, limit));

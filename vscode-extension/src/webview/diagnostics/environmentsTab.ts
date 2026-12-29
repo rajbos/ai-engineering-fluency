@@ -1,4 +1,4 @@
-/** The Environments tab: this machine's usage next to what `sync` uploaded from other machines and containers. */
+/** The Environments tab: this machine's usage next to what other machines and containers uploaded. */
 import type { SyncedUsageProblem, SyncedUsageTab, SyncedUsageView } from "../../syncedUsageView";
 import { renderDataTable, type DataTableColumn } from "../shared/dataTable";
 import { escapeHtml, formatAbsoluteDate, formatAbsoluteDateTime, formatCost, formatNumber } from "../shared/formatUtils";
@@ -8,6 +8,8 @@ import { formatTokenCount } from "./diagnosticsFormat";
 export const ENVIRONMENTS_CHECK_BUTTON = "btn-environments-check";
 export const ENVIRONMENTS_ACCESS_BUTTON = "btn-environments-access";
 export const ENVIRONMENTS_SETUP_BUTTON = "btn-environments-setup";
+export const ENVIRONMENTS_UPLOAD_ON_BUTTON = "btn-environments-upload-on";
+export const ENVIRONMENTS_UPLOAD_OFF_BUTTON = "btn-environments-upload-off";
 
 const CREATE_REPOSITORY_URL = "https://github.com/new?visibility=private";
 const SYNC_GUIDE_URL = "https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#sync--sync-to-a-private-repository";
@@ -112,12 +114,22 @@ function renderControls(view: SyncedUsageView): string {
   return `<div class="environments-status"><span role="status">${escapeHtml(statusText(view))}</span>${access}${check}${change}</div>`;
 }
 
-const infoBox = (): string => `<div class="info-box"><div class="info-box-title">🖥️ ${html("title")}</div><div>${html("intro")}</div><div>${html("uploadNote")}</div></div>`;
+/** Whether VS Code uploads this machine's usage, and what that sends, next to the button that changes it. */
+function renderUpload({ upload, problem }: SyncedUsageView): string {
+  if (!upload || problem === "invalid-repository") { return ""; }
+  const status = upload.enabled ? html(upload.titles ? "upload.on" : "upload.onWithoutTitles") : html("upload.off");
+  const button = upload.enabled
+    ? `<button class="button secondary" id="${ENVIRONMENTS_UPLOAD_OFF_BUTTON}">⏹️ ${html("upload.stop")}</button>`
+    : `<button class="button secondary" id="${ENVIRONMENTS_UPLOAD_ON_BUTTON}">☁️ ${html("upload.start")}</button>`;
+  return `<div class="environments-status"><span>${status}</span>${button}</div>${upload.error ? `<div class="info-box environments-notice">${html("upload.failed", upload.error)}</div>` : ""}`;
+}
+
+const infoBox = (note = ""): string => `<div class="info-box"><div class="info-box-title">🖥️ ${html("title")}</div><div>${html("intro")}</div>${note}</div>`;
 
 /** Shown until a repository is chosen. It asks GitHub for nothing. */
 function renderSetup(): string {
   return `<div id="tab-environments" class="tab-content">
-${infoBox()}
+${infoBox(`<div>${html("uploadNote")}</div>`)}
 <h3>${html("setup.title")}</h3>
 <ol class="environments-steps">
 <li>${html("setup.stepCreate")} <a href="${CREATE_REPOSITORY_URL}">${html("setup.createLink")}</a></li>
@@ -136,6 +148,7 @@ export function renderEnvironmentsTab(tab: SyncedUsageTab, view: SyncedUsageView
   return `<div id="tab-environments" class="tab-content">
 ${infoBox()}
 ${renderControls(current)}
+${renderUpload(current)}
 ${notices(current).map(notice => `<div class="info-box environments-notice">${escapeHtml(notice)}</div>`).join("")}
 ${report ? `<h3>${html("totalsTitle", report.since)}</h3>${renderTotals(report)}<h3>${html("sessionsTitle")}</h3>${renderSessions(report.sessions)}` : ""}
 </div>`;
