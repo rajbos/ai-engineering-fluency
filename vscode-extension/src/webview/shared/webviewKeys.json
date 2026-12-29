@@ -495,6 +495,8 @@
   "efficiency.modelMix.canonicalId",
   "details.editorSection.show",
   "details.editorSection.hide",
+  "details.editorSection.diagnosticsHint",
+  "details.editorSection.diagnosticsLink",
   "details.provider.costThisMonth",
   "details.provider.costThisMonthIncluding",
   "details.provider.cloudAgentPart",

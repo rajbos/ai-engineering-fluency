@@ -78,7 +78,7 @@ type SavedSettings = {
 	editorOtherExpanded: boolean;
 };
 
-async function renderDetails(data: Record<string, unknown>): Promise<{ doc: Document; saved: SavedSettings[] }> {
+async function renderDetails(data: Record<string, unknown>): Promise<{ doc: Document; saved: SavedSettings[]; posted: string[] }> {
 	const bundle = await bundleDetailsWebview();
 	const dom = new JSDOM('<!DOCTYPE html><html><body><div id="root"></div></body></html>', {
 		runScripts: 'outside-only',
@@ -86,9 +86,11 @@ async function renderDetails(data: Record<string, unknown>): Promise<{ doc: Docu
 		url: 'https://example.org/',
 	});
 	const saved: SavedSettings[] = [];
+	const posted: string[] = [];
 	const window = dom.window as any;
 	window.acquireVsCodeApi = () => ({
 		postMessage(message: { command: string; settings?: SavedSettings }) {
+			posted.push(message.command);
 			if (message.command === 'saveSortSettings' && message.settings) { saved.push(message.settings); }
 		},
 		getState: () => undefined,
@@ -101,7 +103,7 @@ async function renderDetails(data: Record<string, unknown>): Promise<{ doc: Docu
 	window.__INITIAL_DETAILS__ = data;
 	window.eval(bundle);
 	for (let i = 0; i < 5; i++) { await new Promise((resolve) => setImmediate(resolve)); }
-	return { doc: window.document as Document, saved };
+	return { doc: window.document as Document, saved, posted };
 }
 
 function tableIn(doc: Document, sectionId: string): HTMLTableElement {
@@ -223,6 +225,17 @@ test('mixed-format JetBrains editor rows do not claim API usage is unavailable',
 	heading?.click();
 	assert.ok(doc.getElementById('editor-usage-table')?.classList.contains('hidden'));
 	assert.equal((saved.at(-1) as unknown as { editorSectionCollapsed: boolean }).editorSectionCollapsed, true);
+});
+
+test('the editor list links to Diagnostics, and the link survives a sort re-render', async () => {
+	const { doc, posted } = await renderDetails(detailsData({ editors: { 'Claude Code': 200, 'VS Code': 100 } }));
+	clickSort(editorTable(doc), 'name');
+	const link = doc.querySelector<HTMLAnchorElement>('#editor-usage-table a.editor-diagnostics-link');
+	assert.ok(link, 'the Usage by Editor section should link to Diagnostics');
+	assert.equal(link.textContent, 'See where its sessions were found in Diagnostics');
+	assert.match(link.parentElement?.textContent ?? '', /^Not sure why an editor is listed\? /);
+	link.click();
+	assert.equal(posted.filter(command => command === 'showDiagnostics').length, 1);
 });
 
 const NINE_MODELS: Tokens = { 'a-small': 1, 'b-small': 2, 'c-mid': 50, 'd-big': 900, 'e-big': 800, 'f-big': 700, 'g-mid': 60, 'h-big': 600, 'z-top': 5000 };

@@ -535,6 +535,8 @@
   "usage.claudeDesktopCoverage.tooltip": "Claude Desktop lists every session it knows about, but this extension can only measure sessions whose transcript is still on this machine. Two things remove a transcript from local disk:\n\n• Claude Code deletes transcripts older than its retention window (the cleanupPeriodDays setting, 30 days by default). Raise it in ~/.claude/settings.json to keep more history measurable.\n• Sessions that ran in the cloud never write a transcript to this machine at all.\n\nThese sessions are not missing from your account — they are just not measurable locally.",
   "details.editorSection.show": "Show Usage by Editor",
   "details.editorSection.hide": "Hide Usage by Editor",
+  "details.editorSection.diagnosticsHint": "Not sure why an editor is listed?",
+  "details.editorSection.diagnosticsLink": "See where its sessions were found in Diagnostics",
   "details.provider.costThisMonth": "Cost this month",
   "details.provider.costThisMonthIncluding": "Cost this month (incl. {0})",
   "details.provider.cloudAgentPart": "{0} cloud agent",

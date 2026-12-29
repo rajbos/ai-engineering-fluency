@@ -1233,7 +1233,6 @@ test('l10n: main refresh loading step labels resolve in zh-cn', () => {
 	}
 });
 
-
 test('l10n: Copilot Fusion routing keys resolve in zh-cn', () => {
 	mock.setLanguage('zh-cn');
 	try {
@@ -2768,7 +2767,6 @@ test('l10n: Team Server panel practice-insights strings resolve in English and z
 	}
 });
 
-
 test('l10n: cross-session search strings resolve in English and zh-cn', () => {
 	const translations = [
 		['search.placeholder', 'Search all sessions…', '搜索所有会话…'],
@@ -3056,6 +3054,25 @@ test('l10n: Details untracked Copilot cost strings resolve in English and zh-cn'
 			assert.equal(t(key, ...args), english, `English value for ${key}`);
 			mock.setLanguage('zh-cn');
 			assert.equal(t(key, ...args), chinese, `zh-cn value for ${key}`);
+		}
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
+test('l10n: Details "Usage by Editor" link to Diagnostics resolves in English and zh-cn', () => {
+	const translations: Array<[string, string, string]> = [
+		['details.editorSection.diagnosticsHint', 'Not sure why an editor is listed?', '不确定为什么会列出某个编辑器？'],
+		['details.editorSection.diagnosticsLink', 'See where its sessions were found in Diagnostics', '在诊断中查看其会话的来源位置'],
+	];
+	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
+	try {
+		for (const [key, english, chinese] of translations) {
+			assert.ok(webviewKeys.includes(key), `${key} is in webviewKeys.json`);
+			mock.setLanguage('en');
+			assert.equal(t(key), english, `English value for ${key}`);
+			mock.setLanguage('zh-cn');
+			assert.equal(t(key), chinese, `zh-cn value for ${key}`);
 		}
 	} finally {
 		mock.setLanguage('en');
