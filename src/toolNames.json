@@ -1849,7 +1849,7 @@
   ,"create_remote_session": "Create Remote Session"
   ,"getComparisonModels": "Get Comparison Models"
   ,"getExtensionState": "Get Extension State"
-  ,"getNotebookSummary": "Get Notebook Summary"
+  ,"getNotebookSummary": "Get Notebook Summary (getNotebookSummary)"
   ,"hoverElement": "Hover Element"
   ,"image_generation": "Image Generation"
   ,"installNotebookPackages": "Install Notebook Packages"
