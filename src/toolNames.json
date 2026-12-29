@@ -1862,4 +1862,5 @@
   ,"ccd_connectors": "CCD Connectors"
   ,"mcp__ccd_connectors__session_connectors_status": "CCD Connectors: Session Connectors Status"
   ,"home-assistant": "Home: Assistant"
+  ,"search_code_subagent": "Search Subagent"
 }
