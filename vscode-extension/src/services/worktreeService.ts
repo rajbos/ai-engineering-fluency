@@ -43,6 +43,7 @@ import { t as l10nT } from '../l10n';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
 import { trustedExecutable } from '../../../src/utils/trustedExecutable';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -771,7 +772,7 @@ export class WorktreeService {
     const mainRepoRoot = await this.resolveMainRepoRoot(worktreePath);
     if (!mainRepoRoot || path.resolve(mainRepoRoot).toLowerCase() === path.resolve(worktreePath).toLowerCase()) {
       const reason = `Could not safely locate the main repository for "${worktreePath}". Remove it manually with "git worktree remove".`;
-      vscode.window.showErrorMessage(reason);
+      vscode.window.showErrorMessage(plainNotificationText(reason));
       finish("error", reason);
       return;
     }
@@ -781,13 +782,13 @@ export class WorktreeService {
 
     if (!result.ok) {
       const reason = result.stderr || l10n.t('usage.worktreeCleanup.unknownError');
-      vscode.window.showErrorMessage(`Could not delete worktree: ${reason}`);
+      vscode.window.showErrorMessage(plainNotificationText(`Could not delete worktree: ${reason}`));
       finish("error", reason);
       return;
     }
 
     this.host.log(`🗑️ Deleted worktree: ${worktreePath}`);
-    vscode.window.showInformationMessage(`Deleted worktree "${branch}" (${repoLabel}).`);
+    vscode.window.showInformationMessage(plainNotificationText(`Deleted worktree "${branch}" (${repoLabel}).`));
     post({ command: "worktreeDeleted", path: worktreePath });
     finish("deleted");
   }
@@ -801,7 +802,7 @@ export class WorktreeService {
     const worktreePath = checkWebviewLocalPath(typeof message?.path === "string" ? message.path.trim() : undefined, "openWorktreeInEditor", m => this.host.log(m)) ?? "";
     if (!worktreePath) { return; }
     if (!(await isLocalDirectory(worktreePath))) {
-      vscode.window.showErrorMessage(`Could not open "${worktreePath}" — the folder no longer exists or is not on this machine.`);
+      vscode.window.showErrorMessage(plainNotificationText(`Could not open "${worktreePath}" — the folder no longer exists or is not on this machine.`));
       return;
     }
     await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(worktreePath), { forceNewWindow: true });

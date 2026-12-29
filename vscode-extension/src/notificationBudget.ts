@@ -23,6 +23,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { t } from './l10n';
 import { localDateKey } from './whatsNew/announcer';
+import { plainNotificationText } from './utils/notificationText';
 
 export type UnsolicitedNotificationKind =
 	| 'welcome'
@@ -153,9 +154,9 @@ export async function showWithTurnOff(
 ): Promise<string | undefined> {
 	const turnOff = t('notifications.dontShowThese');
 	const show = severity === 'warning' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
-	const choice = await show(message, ...actions, turnOff);
+	const choice = await show(plainNotificationText(message), ...actions, turnOff);
 	if (choice !== turnOff) { return choice; }
 	await vscode.workspace.getConfiguration('aiEngineeringFluency').update(settingKey, false, vscode.ConfigurationTarget.Global);
-	void vscode.window.showInformationMessage(t('notifications.turnedOff', `aiEngineeringFluency.${settingKey}`));
+	void vscode.window.showInformationMessage(plainNotificationText(t('notifications.turnedOff', `aiEngineeringFluency.${settingKey}`)));
 	return undefined;
 }

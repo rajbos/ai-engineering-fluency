@@ -28,6 +28,20 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <h3>0.8.0</h3>
+        <ul>
+            <li>New Efficiency view: cost and behavior trends per week, model and editor, a month-vs-month comparison and cost attribution. The Efficiency button is shown again and opens it</li>
+            <li>New Work Items view, opened from the Work Items action in the tool window title bar: recent agent sessions grouped into pull requests, issues and branches across editors, with status, editors, sessions, tokens and last activity per item</li>
+            <li>The Diagnostics view is now available: copy the diagnostic report, open a GitHub issue, see which session folders were searched, and view or clear the cache. Settings, the Path Analyzer and Pricing Check stay VS Code only</li>
+            <li>Usage Analysis shows the Workspace Health tab for the open project (customization files and tool curation); the Cloud Agent tab, which has no data source in JetBrains IDEs, is hidden</li>
+            <li>The Fluency Score copy and share buttons (LinkedIn, Bluesky, Mastodon) work</li>
+            <li>Large session histories now load: the first CLI run gets 10 minutes (was 2), a run that times out is retried once and continues from the CLI's cache, and the first load no longer starts two full scans at once</li>
+            <li>Load errors show the CLI's message as plain text, and the retry buttons on the error card work</li>
+            <li>Security: the bundled CLI is extracted to the IDE's per-user system folder instead of the shared temp folder, and every panel runs under a nonce-based Content Security Policy</li>
+            <li>Updated shared webview bundles: friendly model names and a Model / Family grouping in Chart → By Model, a Cost by Task Category table in Usage Analysis → Activity, and GitHub Copilot app project sessions counted only for the days inside each period</li>
+            <li>Updated bundled CLI: much faster on large histories; GitHub Copilot chats in JetBrains IDEs that run on the Copilot runtime are labelled JetBrains instead of Copilot CLI; Copilot CLI and Claude Code sessions that span several days put their tokens and cost on the day they were used; Mistral Vibe desktop and Antigravity token counts are corrected; this month's GitHub Copilot cost includes usage counted outside this machine when the VS Code extension or the CLI's <code>credit-ledger</code> command stored a quota reading</li>
+            <li>The data folder is now <code>~/.ai-engineering-fluency</code>: settings and caches are copied over on first use, and that first run parses your session files again, which can take several minutes on a long history</li>
+        </ul>
         <h3>0.7.0</h3>
         <ul>
             <li>Updated shared webview bundles: official editor logos instead of emoji, sessions from the GitHub Copilot app labelled Copilot App, one "sessions in the last 30 days" number in every view, a vendor filter on the model leaderboard, a Fluency Score that follows the surface you work on, and an About group in Diagnostics</li>

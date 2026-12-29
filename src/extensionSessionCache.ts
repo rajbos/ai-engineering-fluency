@@ -526,6 +526,33 @@ function retainedDailyRollups(
 	return { dailyRollups: normalized };
 }
 
+/** What a session counts for: its totals, models, exact cost and split over days, without the view attributes. */
+export type ImportedSessionNumbers = Pick<ImportedSessionParse,
+	'tokens' | 'thinkingTokens' | 'actualTokens' | 'interactions' | 'modelUsage' | 'copilotNanoAiu' | 'dailyFractions' | 'dailyInteractions' | 'dailyExactUsage' | 'dailyRollups' | 'dailyCompactions'>;
+
+/** The numbers of an extension entry in the CLI/desktop shape; unlike the full conversion it needs no usage analysis. */
+export function extensionEntryNumbers(entry: SessionFileCache, lastModified: Date): ImportedSessionNumbers {
+	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
+	const dailyRollups = importedDailyRollups(entry);
+	const exactCostDollars = isCount(entry.copilotExactCostDollars)
+		? entry.copilotExactCostDollars
+		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
+	const daySplit = importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified, exactCostDollars);
+	const tokens = actualTokens > 0 ? actualTokens : entry.tokens;
+	return {
+		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.
+		tokens,
+		thinkingTokens: isCount(entry.thinkingTokens) ? entry.thinkingTokens : 0,
+		actualTokens,
+		interactions: entry.interactions,
+		modelUsage: entry.modelUsage,
+		copilotNanoAiu: exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0,
+		...daySplit,
+		...retainedDailyRollups(dailyRollups, { tokens, actualTokens, exactCostDollars }, daySplit.dailyInteractions),
+		...dailyCompactionsFromRollups(entry.dailyRollups),
+	};
+}
+
 /**
  * Converts a current extension entry (see {@link isExtensionEntryCurrent}) into the CLI/desktop
  * session parse, deriving the view attributes (task category, lines of code, sub-agent calls,
@@ -534,31 +561,14 @@ function retainedDailyRollups(
  */
 export function convertExtensionSessionEntry(entry: SessionFileCache, lastModified: Date): { data: ImportedSessionParse; usageAnalysis: SessionUsageAnalysis } {
 	const usageAnalysis = entry.usageAnalysis as SessionUsageAnalysis;
-	const actualTokens = isCount(entry.actualTokens) ? entry.actualTokens : 0;
-	const dailyRollups = importedDailyRollups(entry);
-	const exactCostDollars = isCount(entry.copilotExactCostDollars)
-		? entry.copilotExactCostDollars
-		: Object.values(dailyRollups ?? {}).reduce((sum, day) => sum + (isCount(day.copilotExactCostDollars) ? day.copilotExactCostDollars : 0), 0);
-	const nanoAiu = exactCostDollars > 0 ? Math.round(exactCostDollars / NANO_AIU_TO_DOLLARS) : 0;
 	const subAgentCalls = countSessionSubAgentCalls(usageAnalysis);
-	const daySplit = importedDailySplit(entry.dailyRollups, actualTokens, entry.interactions, lastModified, exactCostDollars);
-	const tokens = actualTokens > 0 ? actualTokens : entry.tokens;
 	const data: ImportedSessionParse = {
-		// The desktop's parse keeps the actual (API-reported) total as its token count when there is one.
-		tokens,
-		thinkingTokens: isCount(entry.thinkingTokens) ? entry.thinkingTokens : 0,
-		actualTokens,
-		interactions: entry.interactions,
-		modelUsage: entry.modelUsage,
-		copilotNanoAiu: nanoAiu,
-		...daySplit,
-		...retainedDailyRollups(dailyRollups, { tokens, actualTokens, exactCostDollars }, daySplit.dailyInteractions),
+		...extensionEntryNumbers(entry, lastModified),
 		...(typeof entry.repository === 'string' && entry.repository ? { repository: entry.repository } : {}),
 		...resolveSessionTaskAttribution(usageAnalysis, entry.title),
 		...sessionLocFromUsageAnalysis(usageAnalysis),
 		...(subAgentCalls > 0 ? { subAgentCalls } : {}),
 		...importedCompactions(entry),
-		...dailyCompactionsFromRollups(entry.dailyRollups),
 		usageAnalysis: toEfficiencySessionAnalysis(usageAnalysis),
 		...(entry.repositoryResolved === true && typeof entry.repository === 'string' && entry.repository ? { viewAttributesResolved: true as const } : {}),
 	};

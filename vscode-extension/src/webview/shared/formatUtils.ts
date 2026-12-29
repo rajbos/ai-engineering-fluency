@@ -272,6 +272,15 @@ export function formatAbsoluteDate(input: string | number | Date): string {
 	return then.toLocaleDateString(currentLocale, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/** {@link formatAbsoluteDate} with the time of day. */
+export function formatAbsoluteDateTime(input: string | number | Date): string {
+	const then = input instanceof Date ? input : new Date(input);
+	if (!Number.isFinite(then.getTime())) {
+		return '—';
+	}
+	return then.toLocaleString(currentLocale, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 /**
  * Converts markdown links to HTML anchor tags while escaping other HTML.
  * Converts [text](url) to <a href="url" target="_blank" rel="noopener noreferrer">text</a>

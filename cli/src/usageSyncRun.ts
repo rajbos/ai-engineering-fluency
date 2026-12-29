@@ -16,13 +16,13 @@ import {
 	parseUsageSyncFile,
 	serializeUsageSyncFile,
 	sha256Hex,
-	syncEnvironmentId,
 	usageSyncMonths,
 	usageSyncPath,
 	USAGE_SYNC_VERSION,
 	type UsageSyncEnvironment,
 	type UsageSyncRow,
 } from '../../src/usageSync';
+import { CONTAINER_MARKER_FILES, describeSyncEnvironment, INSTALLATION_ID_FILE, parseInstallationId, SYNC_STATE_FILE } from '../../src/usageSyncEnvironment';
 import { assertPrivateRepository, listRepositoryFiles, parseSyncRepository, updateRepositoryFile, type UsageSyncGithubDeps } from '../../src/usageSyncGithub';
 import { trustedExecutable } from '../../src/utils/trustedExecutable';
 import { writeFileAtomic } from './cliCache';
@@ -31,7 +31,7 @@ import { mkdirPrivateSync } from './privateFsSync';
 
 export const SYNC_REPO_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_REPO';
 export const SYNC_TOKEN_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_TOKEN';
-export const SYNC_ENVIRONMENT_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT';
+const SYNC_TITLES_ENV = 'AI_ENGINEERING_FLUENCY_SYNC_TITLES';
 
 export const SYNC_INTERVAL_MS = 15 * 60_000;
 const CREDENTIAL_TIMEOUT_MS = 5_000;
@@ -45,23 +45,24 @@ export function syncRepositoryFromEnv(env: NodeJS.ProcessEnv = process.env): str
 	return repository;
 }
 
-function environmentType(env: NodeJS.ProcessEnv, exists: (file: string) => boolean): string {
-	if (env.CODESPACES === 'true') { return 'codespace'; }
-	if (env.GITHUB_ACTIONS === 'true' || env.CI === 'true') { return 'ci'; }
-	if (env.REMOTE_CONTAINERS === 'true' || env.DEVCONTAINER === 'true') { return 'devcontainer'; }
-	if (env.KUBERNETES_SERVICE_HOST || env.container || exists('/.dockerenv') || exists('/run/.containerenv')) { return 'container'; }
-	return env.WSL_DISTRO_NAME ? 'wsl' : 'local';
+/** The repository to sync to. Throws when sync is not set up. */
+export function requireSyncRepository(env: NodeJS.ProcessEnv = process.env): string {
+	const repository = syncRepositoryFromEnv(env);
+	if (!repository) { throw new Error(`Sync is off. Set ${SYNC_REPO_ENV}=<owner>/<repository> to a private GitHub repository you own.`); }
+	return repository;
 }
 
-const INSTALLATION_ID = /^[0-9a-f]{32}$/;
+/** Whether session titles are uploaded. A title can say what a prompt was about, so it can be turned off. */
+export function syncTitlesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !['0', 'false', 'off', 'no'].includes((env[SYNC_TITLES_ENV] ?? '').trim().toLowerCase());
+}
 
-function installationIdPath(): string { return path.join(getCacheDir(), 'usage-sync-id'); }
+function installationIdPath(): string { return path.join(getCacheDir(), INSTALLATION_ID_FILE); }
 
 /** The random ID of this installation, or undefined when there is none yet or it is damaged. Changes nothing. */
 export function storedInstallationId(filePath: string = installationIdPath()): string | undefined {
 	try {
-		const stored = fs.readFileSync(filePath, 'utf8').trim();
-		return INSTALLATION_ID.test(stored) ? stored : undefined;
+		return parseInstallationId(fs.readFileSync(filePath, 'utf8'));
 	} catch {
 		return undefined;
 	}
@@ -82,10 +83,8 @@ export function ensureInstallationId(filePath: string = installationIdPath()): s
 }
 
 /**
- * Where this is running: a name the user chose, else the codespace's or the host's. A chosen name
- * is the whole identity, so a rebuilt container continues under it. Hostnames are not unique (WSL
- * has the one of Windows), so there the type and the installation count too. By default an
- * installation without an ID gets one, which needs the sync lock.
+ * Where this is running (see describeSyncEnvironment). By default an installation without an ID
+ * gets one, which needs the sync lock.
  */
 export function detectSyncEnvironment(
 	env: NodeJS.ProcessEnv = process.env,
@@ -93,11 +92,7 @@ export function detectSyncEnvironment(
 	exists: (file: string) => boolean = fs.existsSync,
 	installationId: () => string = ensureInstallationId,
 ): UsageSyncEnvironment {
-	const type = environmentType(env, exists);
-	const unique = env[SYNC_ENVIRONMENT_ENV]?.trim() || (type === 'codespace' && env.CODESPACE_NAME?.trim());
-	if (unique) { return { id: syncEnvironmentId(unique), name: unique, type }; }
-	const name = hostname || type;
-	return { id: syncEnvironmentId(name, `${type}\n${installationId()}`), name, type };
+	return describeSyncEnvironment({ env, hostname, hasContainerMarker: () => CONTAINER_MARKER_FILES.some(exists), installationId });
 }
 
 function usableToken(value: string | undefined): string | undefined {
@@ -148,7 +143,7 @@ export interface SyncState {
 	kept?: Record<string, string[]>;
 }
 
-export function syncStatePath(): string { return path.join(getCacheDir(), 'usage-sync.json'); }
+export function syncStatePath(): string { return path.join(getCacheDir(), SYNC_STATE_FILE); }
 
 /** The entries of a stored per-month record that are usable. Months become part of a request URL, so nothing else gets through. */
 function monthEntries<T>(record: unknown, isValue: (value: unknown) => value is T): Record<string, T> {

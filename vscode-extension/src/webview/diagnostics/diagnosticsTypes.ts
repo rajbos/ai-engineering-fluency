@@ -128,6 +128,8 @@ export type DiagnosticsData = {
   isDebugMode?: boolean;
   globalStateCounters?: GlobalStateCounters;
   githubAuth?: GitHubAuthStatus;
+  /** Usage of other environments is set up (VS Code only), so the Environments tab is shown. */
+  syncedUsageEnabled?: boolean;
   sessionFolders?: SessionFolder[];
   displaySettings?: DisplaySettings;
   quotaEntitlements?: QuotaEntitlements;

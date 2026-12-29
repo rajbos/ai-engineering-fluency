@@ -9,6 +9,7 @@ import type { LocalViewRegressionRunner } from '../services/localViewRegressionR
 import type { GitHubAccountService } from '../services/githubAccountService';
 import type { ViewNavigator } from '../services/viewNavigator';
 import type { InsightsService } from '../services/insightsService';
+import { plainNotificationText } from '../utils/notificationText';
 
 /** What this module needs from the extension; `CopilotTokenTracker` provides it. */
 export interface DiagnosticAndAuthCommandsHost {
@@ -30,7 +31,7 @@ async function handleWindsurfDiagnosticsCommand(tokenTracker: DiagnosticAndAuthC
     });
     await vscode.window.showTextDocument(doc);
   } catch (error) {
-    vscode.window.showErrorMessage(`Failed to run Windsurf diagnostics: ${error instanceof Error ? error.message : String(error)}`);
+    vscode.window.showErrorMessage(plainNotificationText(`Failed to run Windsurf diagnostics: ${error instanceof Error ? error.message : String(error)}`));
   }
 }
 

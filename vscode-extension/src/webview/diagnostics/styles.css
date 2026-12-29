@@ -300,6 +300,14 @@ body {
 	color: var(--text-muted);
 }
 
+.environments-status {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin: 12px 0;
+}
+
 .usage-source-table-note {
 	font-size: 11px;
 	color: var(--text-muted);

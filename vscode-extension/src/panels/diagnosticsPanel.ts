@@ -40,6 +40,7 @@ import type { GitHubAccountService } from '../services/githubAccountService';
 import type { InsightsService } from '../services/insightsService';
 import type { LocalViewRegressionRunner } from '../services/localViewRegressionRunner';
 import { StartupNotices } from '../services/startupNotices';
+import type { SyncedUsageService } from '../services/syncedUsageService';
 import type { StatusBarPresenter } from '../services/statusBarPresenter';
 import type { WorktreeService } from '../services/worktreeService';
 import { TtftScanResultCache } from '../ttftAnalysisCache';
@@ -61,6 +62,7 @@ import { t as l10nT } from '../l10n';
 import type { UsageStatsService } from '../services/usageStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
 import type { StatsStore } from '../services/statsStore';
+import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
 
@@ -95,6 +97,8 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	readonly usageAnalysisPanel: Pick<UsageAnalysisPanel, 'checkWebviewSessionFile'>;
 	/** The plain-text diagnostic report. */
 	readonly diagnosticReport: Pick<DiagnosticReportBuilder, 'generateDiagnosticReport'>;
+	/** Usage of other environments, from the user's private repository; off without its setting. */
+	readonly syncedUsage: Pick<SyncedUsageService, 'isEnabled' | 'load'>;
 	readonly backend: BackendFacade | undefined;
 	getRepositoryUrl(): string;
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
@@ -231,9 +235,19 @@ export class DiagnosticsPanel {
       pickFolder: () => this.host.dispatch('pickFolder:diagnostics', () => this.diagHandlePickFolder()),
       analyzeFolder: () => this.host.dispatch('analyzeFolder:diagnostics', () => this.diagHandleAnalyzeFolder(message)),
       analyzeModelUsage: () => this.diagHandleAnalyzeModelUsage(message),
+      // Not behind dispatch(): its in-flight guard would drop the click that allows access while a load runs.
+      loadSyncedUsage: () => this.host.syncedUsage.load(message.signIn === true),
     };
     if (simpleCommands[message.command]) { await simpleCommands[message.command](); return; }
     await this.handleDiagnosticConditionalCommand(message);
+  }
+
+  /** The Environments tab comes and goes with its setting, and an open tab must not keep another repository's usage. */
+  rerenderForSettingChange(): void {
+    const panel = this.host.panels.diagnostics;
+    if (!panel) { return; }
+    panel.webview.html = this.getDiagnosticReportHtml(panel.webview, "Loading...", [], [], [], null);
+    void this.loadDiagnosticDataInBackground(panel);
   }
 
   private async refreshDiagnosticsPanel(): Promise<void> {
@@ -249,7 +263,7 @@ export class DiagnosticsPanel {
       case "reportNewEditorPath":
         if (message.path) { await this.host.dispatch('reportNewEditorPath:diagnostics', () => this.diagHandleReportNewEditorPath(message.path)); } break;
       case "openSessionFile":
-        { const file = await this.host.usageAnalysisPanel.checkWebviewSessionFile(message.file, 'openSessionFile:diagnostics'); if (file) { await this.host.dispatch('openSessionFile:diagnostics', async () => { try { await this.host.logViewerPanel.showLogViewer(file); } catch { vscode.window.showErrorMessage("Could not open log viewer: " + file); } }); } } break;
+        { const file = await this.host.usageAnalysisPanel.checkWebviewSessionFile(message.file, 'openSessionFile:diagnostics'); if (file) { await this.host.dispatch('openSessionFile:diagnostics', async () => { try { await this.host.logViewerPanel.showLogViewer(file); } catch { vscode.window.showErrorMessage(plainNotificationText("Could not open log viewer: " + file)); } }); } } break;
       case "openFormattedJsonlFile":
         { const file = await this.host.usageAnalysisPanel.checkWebviewSessionFile(message.file, 'openFormattedJsonlFile:diagnostics'); if (file) { await this.host.dispatch('openFormattedJsonlFile:diagnostics', () => this.diagHandleOpenFormattedJsonlFile(file)); } } break;
       case "revealPath":
@@ -300,7 +314,7 @@ export class DiagnosticsPanel {
       await this.host.logViewerPanel.showFormattedJsonlFile(file);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      vscode.window.showErrorMessage("Could not open formatted file: " + file + " (" + errorMsg + ")");
+      vscode.window.showErrorMessage(plainNotificationText("Could not open formatted file: " + file + " (" + errorMsg + ")"));
     }
   }
 
@@ -316,7 +330,7 @@ export class DiagnosticsPanel {
         // Only a genuinely missing path is "gone"; permission/IO errors fall through to the reveal attempt.
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code === "ENOENT" || code === "ENOTDIR") {
-          vscode.window.showWarningMessage(l10n.t('usage.worktreeCleanup.revealMissing', normalized));
+          vscode.window.showWarningMessage(plainNotificationText(l10n.t('usage.worktreeCleanup.revealMissing', normalized)));
           return;
         }
       }
@@ -328,7 +342,7 @@ export class DiagnosticsPanel {
         if (isDirectory) { await vscode.env.openExternal(vscode.Uri.file(normalized)); }
       }
     } catch {
-      vscode.window.showErrorMessage("Could not reveal: " + pathToReveal);
+      vscode.window.showErrorMessage(plainNotificationText("Could not reveal: " + pathToReveal));
     }
   }
 
@@ -401,13 +415,13 @@ export class DiagnosticsPanel {
 
   private async diagHandleSetDebugCounter(key: string, value: number): Promise<void> {
     await this.host.context.globalState.update(key, value);
-    vscode.window.showInformationMessage(`Set ${key} = ${value}`);
+    vscode.window.showInformationMessage(plainNotificationText(`Set ${key} = ${value}`));
     await this.showDiagnosticReport();
   }
 
   private async diagHandleSetDebugFlag(key: string, value: boolean): Promise<void> {
     await this.host.context.globalState.update(key, value);
-    vscode.window.showInformationMessage(`Set ${key} = ${value}`);
+    vscode.window.showInformationMessage(plainNotificationText(`Set ${key} = ${value}`));
     await this.showDiagnosticReport();
   }
 
@@ -1010,6 +1024,7 @@ export class DiagnosticsPanel {
       // The GitHub Auth tab's first paint. Without it the tab said "Not Authenticated" until the
       // whole diagnostics load finished, even with a session already restored.
       githubAuth: this.host.github.getGitHubAuthStatus(),
+      syncedUsageEnabled: this.host.syncedUsage.isEnabled(),
       ...this.host.navigation.buildAboutGroupData(),
       ...this.host.getWebviewLocaleFields(),
     }).replace(/</g, "\\u003c");

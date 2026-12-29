@@ -16,6 +16,7 @@ import { validateTeamAlias, type BackendUserIdentityMode } from '../identity';
 import { CredentialService } from './credentialService';
 import { DataPlaneService } from './dataPlaneService';
 import { readUserLevelSetting } from '../../userLevelSettings';
+import { plainNotificationText } from '../../utils/notificationText';
 
 interface ResourceGroupResult {
 	resourceGroup: string;
@@ -95,7 +96,7 @@ export class AzureResourceService {
 			return true;
 		} catch (e: unknown) {
 			vscode.window.showErrorMessage(
-				`Azure authentication failed. Sign in using Azure CLI (az login) or VS Code Azure Account, then retry. Details: ${safeStringifyError(e)}`
+				plainNotificationText(`Azure authentication failed. Sign in using Azure CLI (az login) or VS Code Azure Account, then retry. Details: ${safeStringifyError(e)}`)
 			);
 			return false;
 		}
@@ -169,7 +170,7 @@ export class AzureResourceService {
 			await resourceClient.resourceGroups.createOrUpdate(name, { location: loc });
 		} catch (e: unknown) {
 			vscode.window.showErrorMessage(
-				`Failed to create resource group. You may need 'Contributor' on the subscription or appropriate RG permissions. Details: ${safeStringifyError(e)}`
+				plainNotificationText(`Failed to create resource group. You may need 'Contributor' on the subscription or appropriate RG permissions. Details: ${safeStringifyError(e)}`)
 			);
 			return null;
 		}
@@ -290,7 +291,7 @@ export class AzureResourceService {
 				return this._handlePolicyBlockedStorageCreation(e, saNames, resourceGroup);
 			}
 			vscode.window.showErrorMessage(
-				`Failed to create storage account. You may need 'Storage Account Contributor' (or 'Contributor') on the resource group. Details: ${safeStringifyError(e)}`
+				plainNotificationText(`Failed to create storage account. You may need 'Storage Account Contributor' (or 'Contributor') on the resource group. Details: ${safeStringifyError(e)}`)
 			);
 			return null;
 		}
@@ -309,7 +310,7 @@ export class AzureResourceService {
 
 		if (saNames.length === 0) {
 			vscode.window.showErrorMessage(
-				`No existing Storage accounts were found in resource group '${resourceGroup}'. Create one externally that complies with your org policies (including Shared Key disabled), then re-run the wizard.`
+				plainNotificationText(`No existing Storage accounts were found in resource group '${resourceGroup}'. Create one externally that complies with your org policies (including Shared Key disabled), then re-run the wizard.`)
 			);
 			return null;
 		}
@@ -490,7 +491,7 @@ export class AzureResourceService {
 			await this.dataPlaneService.validateAccess(finalSettings, creds.tableCredential);
 			return true;
 		} catch (e: unknown) {
-			vscode.window.showErrorMessage(`Backend sync configured, but access validation failed: ${safeStringifyError(e)}`);
+			vscode.window.showErrorMessage(plainNotificationText(`Backend sync configured, but access validation failed: ${safeStringifyError(e)}`));
 			return false;
 		}
 	}
@@ -579,7 +580,7 @@ export class AzureResourceService {
 			this.deps.startTimerIfEnabled();
 			await this.deps.syncToBackendStore(true);
 		}
-		vscode.window.showInformationMessage(`Sharing profile updated to: ${picked.profile}`);
+		vscode.window.showInformationMessage(plainNotificationText(`Sharing profile updated to: ${picked.profile}`));
 	}
 
 	private buildProfileOptions() {

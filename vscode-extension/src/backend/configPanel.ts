@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { getNonce } from '../utils/webviewUtils';
 import { safeJsonForInlineScript } from '../utils/html';
 import type { BackendConfigDraft } from './configurationFlow';
+import { plainNotificationText } from '../utils/notificationText';
 
 export interface BackendConfigPanelState {
 	draft: BackendConfigDraft;
@@ -1040,7 +1041,7 @@ export class BackendConfigPanel implements vscode.Disposable {
 			});
 		} catch (error: unknown) {
 			const msg = error instanceof Error ? error.message : String(error);
-			vscode.window.showErrorMessage(`Failed to save backend settings: ${msg}`);
+			vscode.window.showErrorMessage(plainNotificationText(`Failed to save backend settings: ${msg}`));
 		}
 	}
 

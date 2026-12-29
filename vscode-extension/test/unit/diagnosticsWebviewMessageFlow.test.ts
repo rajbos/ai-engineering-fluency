@@ -832,3 +832,93 @@ test('GitHub Auth tab: a githubAuthUpdated push (e.g. sign-out in VS Code\'s Acc
 	await harness.settle();
 	assert.ok(harness.text('#tab-github')?.includes('Not Authenticated'));
 });
+
+/** What the host posts for the Environments tab; synthetic. */
+function syncedUsageView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	const usage = { sessions: 1, interactions: 4, tokens: 1500, costUsd: 0.25 };
+	return {
+		checkedAt: '2026-12-28T10:00:00.000Z',
+		report: {
+			since: '2026-11-29',
+			total: { sessions: 2, interactions: 8, tokens: 3000, costUsd: 0.5 },
+			environments: [{ id: 'laptop-1', name: 'Laptop', type: 'local', thisMachine: true, ...usage }, { id: 'box-1', name: 'Box', type: 'container', thisMachine: false, ...usage }],
+			sessions: [
+				{ environment: 'Box', environmentId: 'box-1', thisMachine: false, session: 'abcdef1234567890', title: '<img src=x onerror=alert(1)>', editor: 'Claude Code', repository: 'github.com/octo/app', models: [], lastActivity: '2026-12-27T09:00:00.000Z', interactions: 4, tokens: 1500, costUsd: 0.25, subAgents: 2 },
+				{ environment: 'Box', environmentId: 'box-1', thisMachine: false, session: 'fedcba0987654321', editor: 'Copilot CLI', models: [], lastActivity: '2026-12-26', interactions: 1, tokens: 10, costUsd: 0, subAgents: 0 },
+			],
+		},
+		...overrides,
+	};
+}
+
+const loadRequests = (harness: Harness): unknown[] =>
+	// Copied out of the jsdom realm, whose objects are never deep-equal to ours.
+	structuredClone(harness.posted.filter(message => message.command === 'loadSyncedUsage').map(({ command, signIn }) => ({ command, signIn })));
+const ENVIRONMENTS_TAB = '.tab[data-tab="environments"]';
+
+test('Environments tab: absent without the setting, also when a link asks for it', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData(), { activeTab: 'environments' });
+	await harness.settle();
+	harness.post({ command: 'switchTab', tab: 'environments' });
+	assert.equal(harness.window.document.querySelector(ENVIRONMENTS_TAB), null);
+	assert.ok(harness.window.document.getElementById('tab-report').classList.contains('active'));
+	assert.deepEqual(loadRequests(harness), []);
+});
+
+test('Environments tab: asks for the usage when opened, and lists other environments and their sessions', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageEnabled: true }));
+	await harness.settle();
+	const { document } = harness.window;
+	assert.deepEqual(loadRequests(harness), [], 'nothing is requested before the tab is opened');
+
+	document.querySelector(ENVIRONMENTS_TAB).click();
+	assert.deepEqual(loadRequests(harness), [{ command: 'loadSyncedUsage', signIn: false }]);
+	assert.ok(harness.text('#tab-environments [role="status"]')?.includes('Checking GitHub'));
+
+	harness.post({ command: 'syncedUsage', view: syncedUsageView() });
+	assert.ok(document.getElementById('tab-environments').classList.contains('active'), 'the new content stays open');
+	const rendered = harness.text('#tab-environments') ?? '';
+	for (const expected of ['Laptop (this machine)', 'Box', 'container', '<img src=x onerror=alert(1)>', '(no title, fedcba09)', 'github.com/octo/app', 'Dec 26, 2026', '1.5K', '$0.25']) {
+		assert.ok(rendered.includes(expected), `shows ${expected}: ${rendered}`);
+	}
+	assert.equal(document.querySelector('#tab-environments img'), null, 'an uploaded title is text, never markup');
+
+	// Newest first; a click on the header sorts the other way round.
+	const firstTitle = (): string => document.querySelectorAll('#tab-environments table')[1].querySelector('tbody tr td:nth-child(3)').textContent;
+	assert.ok(firstTitle().includes('<img'));
+	document.querySelectorAll('#tab-environments table')[1].querySelector('thead button').click();
+	assert.ok(firstTitle().includes('no title'));
+});
+
+test('Environments tab: only the access button may prompt for a sign-in, and a refresh asks again', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageEnabled: true }), { activeTab: 'environments' });
+	await harness.settle();
+	const { document } = harness.window;
+	assert.equal(loadRequests(harness).length, 1, 'a tab that is restored loads too');
+
+	harness.post({ command: 'syncedUsage', view: { problem: 'no-access' } });
+	document.getElementById('btn-environments-access').click();
+	assert.deepEqual(loadRequests(harness).at(-1), { command: 'loadSyncedUsage', signIn: true });
+
+	harness.post({ command: 'syncedUsage', view: syncedUsageView({ refreshing: true }) });
+	harness.post({ command: 'diagnosticDataLoaded' });
+	assert.equal(loadRequests(harness).length, 2, 'a check that is still running is not repeated');
+
+	harness.post({ command: 'syncedUsage', view: syncedUsageView({ problem: 'failed', detail: 'GitHub answered HTTP 500', unreadable: 1, saveFailed: true, scanning: true }) });
+	assert.equal(document.getElementById('btn-environments-access'), null);
+	const rendered = harness.text('#tab-environments') ?? '';
+	for (const expected of ['GitHub answered HTTP 500', '1 uploaded file(s)', 'not available offline', 'still being read', 'Laptop (this machine)']) { assert.ok(rendered.includes(expected), expected); }
+
+	const check = document.getElementById('btn-environments-check');
+	check.focus();
+	check.click();
+	assert.deepEqual(loadRequests(harness).at(-1), { command: 'loadSyncedUsage', signIn: false });
+	harness.post({ command: 'syncedUsage', view: syncedUsageView() });
+	assert.equal(document.activeElement.id, 'btn-environments-check', 'keyboard focus stays on the button');
+
+	harness.post({ command: 'diagnosticDataLoaded' });
+	assert.equal(loadRequests(harness).length, 4);
+});
