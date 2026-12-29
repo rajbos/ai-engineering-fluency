@@ -841,6 +841,19 @@ toggleEditorSection();
 });
 }
 
+/** Points from the editor list to Diagnostics, which shows the folder each editor's sessions were found in (#2873). */
+function buildEditorDiagnosticsHint(): HTMLElement {
+const hint = el('div', 'editor-diagnostics-hint', `${localize('details.editorSection.diagnosticsHint')} `);
+const link = el('a', 'editor-diagnostics-link', localize('details.editorSection.diagnosticsLink'));
+link.setAttribute('href', '#');
+link.addEventListener('click', (event: MouseEvent) => {
+event.preventDefault();
+vscode.postMessage({ command: 'showDiagnostics' });
+});
+hint.append(link);
+return hint;
+}
+
 const TOP_N_EDITORS = 5;
 
 function buildEditorUsageSection(stats: DetailedStats): HTMLElement | null {
@@ -874,6 +887,7 @@ const tableContainer = el('div');
 tableContainer.id = 'editor-usage-table';
 mountUsageTable(tableContainer, () => editorTableOptions(stats, visibleEditors), () => { editorOtherExpanded = !editorOtherExpanded; });
 if (editorSectionCollapsed) { tableContainer.classList.add('hidden'); }
+tableContainer.append(buildEditorDiagnosticsHint());
 section.append(tableContainer);
 
 wireEditorSectionToggle(heading, tableContainer, chevron);

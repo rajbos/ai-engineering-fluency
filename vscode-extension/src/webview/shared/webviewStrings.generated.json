@@ -495,6 +495,8 @@
   "efficiency.modelMix.canonicalId": "Model ID: {0}",
   "details.editorSection.show": "Show Usage by Editor",
   "details.editorSection.hide": "Hide Usage by Editor",
+  "details.editorSection.diagnosticsHint": "Not sure why an editor is listed?",
+  "details.editorSection.diagnosticsLink": "See where its sessions were found in Diagnostics",
   "details.provider.costThisMonth": "Cost this month",
   "details.provider.costThisMonthIncluding": "Cost this month (incl. {0})",
   "details.provider.cloudAgentPart": "{0} cloud agent",
