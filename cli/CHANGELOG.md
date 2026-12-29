@@ -4,11 +4,17 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 ### Features
 - New `sync report` command: shows the usage of all environments that `sync` to your private repository together with this machine's, per environment and per repository, and lists the sessions that ran elsewhere. A session is counted once, only changed files are fetched, and it works offline with the last fetched data. `--days`, `--limit` and `--json`
 
 ### Changed
 - `sync` also uploads when a session was last active, which session a sub-agent belongs to and, for Claude Code, the session's title. A generated title can say what a prompt was about: set `AI_ENGINEERING_FLUENCY_SYNC_TITLES=off` to leave titles out. The first sync after this update adds them for sessions whose logs still exist, which reads every session file once and can take a few minutes on a long history
+
+### Bug Fixes
+- `diagnostics --json` lists a session folder that several tools share (such as Claude Code and Claude Desktop) once per tool with its own file count, instead of under the name of one of them (#3304)
+- Insights in `usage-analysis --json` name GitHub Copilot connector tools without the ID in their tool name (#3318)
 
 ## [0.10.0] - 2026-12-27
 
