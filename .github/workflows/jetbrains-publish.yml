@@ -154,6 +154,10 @@ jobs:
   build-cli-macos-x64:
     name: Build CLI (macOS x64)
     runs-on: macos-15-intel   # Intel (x64) macOS runner; macos-13 is no longer available
+    env:
+      # Run the pnpm from tooling/pnpm as is. By default it switches to the version in
+      # the packageManager field, and pnpm 11.2.2 has no native binary for darwin-x64.
+      pnpm_config_pm_on_fail: ignore
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -164,12 +168,15 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: '.nvmrc'
+          # Not .nvmrc: in Node 24.24.0 for Intel Macs, postject has too little room to inject
+          # the CLI, and the binary crashes on start (https://github.com/nodejs/node/issues/68460).
+          # 24.23.0 lacks the 24.24.0 security fixes: go back to .nvmrc once a fixed release is out.
+          node-version: '24.23.0'
           package-manager-cache: false # CI-05: no shared cache in publish runs
 
       # pnpm/action-setup's self-installer fails on the Intel runner (pnpm 11.2.2
       # ERR_PNPM_ENGINE_IDENTITY_UNVERIFIABLE for @pnpm/exe.darwin-x64), so install
-      # the same version through npm here and skip the pnpm store cache. The
+      # pnpm through npm here and skip the pnpm store cache. The
       # version is pinned (with an integrity hash) in tooling/pnpm/.
       - name: Setup pnpm
         run: |
