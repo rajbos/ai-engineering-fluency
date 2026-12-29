@@ -4,6 +4,8 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-29
+
 ### Features
 - Diagnostics → **Environments**: usage of your other machines and containers next to this one, from a private GitHub repository you own. It shows the last 30 days: totals per environment, and the sessions that ran elsewhere with the name of their environment. Until you choose that repository, the tab explains the setup and has a **Choose repository…** button that lists your private repositories and saves the choice in your user settings (`aiEngineeringFluency.usageSync.repository`). GitHub is not contacted before that. It uses VS Code's GitHub sign-in, and shows the last fetched usage when you are offline
 - Diagnostics → **Environments** can also upload this machine's usage to that repository in the background, at most every 15 minutes, without the CLI. Off by default and separate from choosing the repository: click **Upload this machine's usage** or set `aiEngineeringFluency.usageSync.upload`. It uploads the same as the CLI's `sync`: numbers, models, editor and repository names, and Claude Code session titles, never prompts or file paths. `aiEngineeringFluency.usageSync.uploadTitles` leaves the titles out. The extension and the CLI on one machine share one environment and take turns
@@ -19,6 +21,10 @@ All notable changes to the VS Code extension will be documented in this file.
 - Wrapped keeps showing the year that ended (all of 2026) until December 1, instead of switching to the new year on February 1. The **Wrapped** button is in the navigation row in December and January; the command `AI Engineering Fluency: Show Wrapped (Your Year in Review)` works all year
 
 ### Bug Fixes
+- Diagnostics lists a session folder that several tools share (such as Claude Code and Claude Desktop) once per tool with its own count, and Details → Usage by Editor links to it (#3304)
+- GitHub Copilot connector tools show a readable name without the ID in their tool name (#3318)
+- Skill Suggestions leave out sessions that another session or agent started (#3187)
+- Usage Analysis → GitHub → Billing shows the coverage analysis as a table, with cost and AI Credits in their own columns (#3223)
 - Team Server: usage from a dev container or a second computer no longer overwrites your other machines' usage. The machine ID sent to the Team Server is now a hash of the computer's hostname, the same for the extension and the desktop app. Needs an updated Team Server too
 - Team Server: Copilot CLI, Claude Code and other CLI sessions are uploaded under their git repository instead of one shared "copilot-cli" or "unknown" workspace, so the same repository matches across clones, worktrees and containers. Azure Storage sync is unchanged
 - Security (CWE-94): session titles, file paths, automation names, account and provider names are shown as plain text in the status bar tooltips. Links, images or formatting in them were rendered before, and a link could run a VS Code command when clicked. The tooltips no longer allow command links at all

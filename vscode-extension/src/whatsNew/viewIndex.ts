@@ -238,7 +238,9 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 				children: [
 					{ id: 'usage.repos', title: 'Repository PRs', description: 'Pull requests from the last 30 days that AI authored or was asked to review.', keywords: ['pull requests', 'review'], nav: { tab: 'repos' } },
 					{ id: 'usage.agent', title: 'Cloud Agent', description: 'Copilot cloud agent tasks and sessions from the last 30 days, with credits and premium requests.', keywords: ['coding agent', 'copilot agent'], nav: { tab: 'agent' } },
-					{ id: 'usage.billing', title: 'AI Billing Coverage', description: 'Copilot API credit balance and per-account budgets against locally tracked Copilot cost.', keywords: ['budget', 'credits', 'premium requests'], nav: { tab: 'billing' } },
+					{ id: 'usage.billing', title: 'AI Billing Coverage', description: 'Copilot API credit balance and per-account budgets against locally tracked Copilot cost.', keywords: ['budget', 'credits', 'premium requests'], nav: { tab: 'billing' }, children: [
+						{ id: 'usage.billing.credit-ledger', title: 'Daily gap ledger', description: 'Per day, the AI Credits GitHub counted against what this machine used, and what the difference was spent on.', keywords: ['ai credits', 'gap', 'unexplained', 'code review'], nav: { anchor: 'credit-ledger' }, condition: 'VS Code only, once a credit ledger exists' },
+					] },
 				],
 			},
 			{
@@ -256,6 +258,7 @@ export const VIEW_INDEX: readonly ViewIndexView[] = [
 						children: [
 							{ id: 'usage.tools.skill-suggestions', title: 'Skill Suggestions', description: 'Prompts you keep repeating that would make good reusable skills.', keywords: ['repeated prompts'], nav: { anchor: 'section-skill-suggestions' }, condition: 'When repeated prompts are found' },
 							{ id: 'usage.insights.scheduled-automations', title: 'Scheduled automations', description: 'Claude Code scheduled tasks and Copilot automations on this machine: schedule, last run, success rate and what failed runs cost.', keywords: ['cron', 'recurring'], nav: { anchor: 'section-scheduled-automations' }, condition: 'When scheduled automations are found' },
+							{ id: 'usage.insights.copilot-projects', title: 'Copilot projects', description: 'Long-running GitHub Copilot app projects and the sessions they started, with active days, tokens, cost and context compactions.', keywords: ['coordinator', 'child sessions', 'vibe'], nav: { anchor: 'section-copilot-projects' }, condition: 'When a project session was found' },
 							{ id: 'usage.insights.optimization', title: 'Optimization', description: 'Suggested clean-ups you can preview and apply: skills for repeated tasks, unused MCP servers and skills, and Copilot memories worth keeping.', keywords: ['backlog', 'clean up'], nav: { anchor: 'section-optimization-backlog' } },
 						],
 					},

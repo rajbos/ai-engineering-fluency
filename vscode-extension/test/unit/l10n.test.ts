@@ -544,13 +544,25 @@ test('l10n: What\'s New 0.22.3 headline resolves in English and zh-cn', () => {
 	}
 });
 
-test('l10n: What\'s New 0.22.4 Copilot Dreaming entry resolves in English and zh-cn', () => {
-	assert.match(t('whatsNew.release.0.22.4.headline'), /^Check whether Copilot Dreaming is running/);
+test('l10n: What\'s New 0.23.0 entries resolve in English and zh-cn', () => {
+	assert.match(t('whatsNew.release.0.23.0.headline'), /^See the usage of your other machines and containers/);
+	assert.equal(t('whatsNew.feature.diagnostics.environments.title'), 'Environments');
+	assert.match(t('whatsNew.feature.diagnostics.environments.description'), /private GitHub repository you own/);
+	assert.equal(t('whatsNew.feature.usage.credit-ledger.title'), 'Daily gap ledger');
+	assert.match(t('whatsNew.feature.usage.credit-ledger.description'), /still unexplained/);
+	assert.equal(t('whatsNew.feature.usage.copilot-projects.title'), 'Copilot projects');
+	assert.match(t('whatsNew.feature.usage.copilot-projects.description'), /including the sessions it started/);
 	assert.equal(t('whatsNew.feature.usage.copilot-dreaming.title'), 'Copilot Dreaming');
 	assert.match(t('whatsNew.feature.usage.copilot-dreaming.description'), /which need SSO approval/);
 	mock.setLanguage('zh-cn');
 	try {
-		assert.match(t('whatsNew.release.0.22.4.headline'), /^检查 Copilot Dreaming 是否在为你和你的仓库运行/);
+		assert.match(t('whatsNew.release.0.23.0.headline'), /^将其他机器和容器的用量与本机并排查看/);
+		assert.equal(t('whatsNew.feature.diagnostics.environments.title'), '环境');
+		assert.match(t('whatsNew.feature.diagnostics.environments.description'), /GitHub 私有仓库/);
+		assert.equal(t('whatsNew.feature.usage.credit-ledger.title'), '每日差额账本');
+		assert.match(t('whatsNew.feature.usage.credit-ledger.description'), /仍无法解释/);
+		assert.equal(t('whatsNew.feature.usage.copilot-projects.title'), 'Copilot 项目');
+		assert.match(t('whatsNew.feature.usage.copilot-projects.description'), /包括它启动的会话/);
 		assert.match(t('whatsNew.feature.usage.copilot-dreaming.description'), /SSO 授权/);
 	} finally {
 		mock.setLanguage('en');
