@@ -11,7 +11,7 @@ import type {
 	UsageAnalysisStats,
 } from '../../../src/types';
 import { buildUsageAnalysisViewData as _buildUsageAnalysisViewData } from '../../../src/usageAnalysisViewBuilder';
-import { buildOptimizationBacklogPayload, handleBacklogMessage, type OptimizationBacklogHostDeps } from '../backend/optimizationBacklog';
+import { OptimizationBacklogPayloadCache, handleBacklogMessage, type OptimizationBacklogHostDeps } from '../backend/optimizationBacklog';
 import { handleWebviewSearchSessions, type SessionSearchCommandDeps } from '../backend/sessionSearchCommands';
 import { DARK_FACTORY_CACHE_KEY, isReportStale, parseCacheEntry, readinessScopeKey, scanDarkFactoryReadiness, withSessionCounts } from '../darkFactoryService';
 import { computeApiBalance } from '../githubAccountBudgets';
@@ -101,7 +101,12 @@ export class UsageAnalysisPanel {
 	/** The CLI's gap ledger for the Billing tab, read in the background; a change re-posts the stats. */
 	private readonly creditLedger = new CreditLedgerViewCache(() => this.repostAnalysisStats());
 
-	constructor(private readonly host: UsageAnalysisPanelHost) {}
+	/** The Optimization backlog payload, rebuilt in the background when its inputs change; a change re-posts the stats. */
+	private readonly backlogPayloadCache: OptimizationBacklogPayloadCache;
+
+	constructor(private readonly host: UsageAnalysisPanelHost) {
+		this.backlogPayloadCache = new OptimizationBacklogPayloadCache(this.optimizationBacklogHostDeps(), () => this.repostAnalysisStats());
+	}
 
 	/** Sends the open panel the current stats again, so host-only fields that changed (the ledger) show without a recalculation. */
 	private repostAnalysisStats(): void {
@@ -440,7 +445,7 @@ export class UsageAnalysisPanel {
 			// (desktop/JetBrains/VS sidecars) omit this and the webview hides the search box.
 			searchSupported: true,
 			serverMemoriesAnalysis: this.host.serverMemories.buildServerMemoriesView(),
-			optimizationBacklog: buildOptimizationBacklogPayload(this.optimizationBacklogHostDeps()),
+			optimizationBacklog: this.backlogPayloadCache.current() ?? null,
 			copilotApiBalance: this._buildCopilotApiBalance(),
 			accountBudgets: this.host.github._accountBudgets,
 			// Tracked costs only: the Billing tab compares them with the API balance itself.
@@ -464,7 +469,7 @@ export class UsageAnalysisPanel {
 			includePromptContent: () => readUserLevelSetting<boolean>(vscode.workspace.getConfiguration('aiEngineeringFluency'), 'optimizationBacklog.includePromptContent', false),
 			postMessage: (message) => { void this.host.panels.analysis?.webview.postMessage(message); },
 			log: (message) => this.host.log(message),
-			refreshAnalysis: () => { void this.refreshAnalysisPanel(); },
+			refreshAnalysis: () => { this.backlogPayloadCache.invalidate(); void this.refreshAnalysisPanel(); },
 		};
 	}
 
