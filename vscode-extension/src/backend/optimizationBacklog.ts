@@ -56,11 +56,11 @@ export interface CollectedBacklog {
 }
 
 /** Collect the backlog for the open workspace from the current insight inputs. Null when no folder is open. */
-export function collectExtensionBacklog(deps: OptimizationBacklogHostDeps): CollectedBacklog | null {
+export async function collectExtensionBacklog(deps: OptimizationBacklogHostDeps): Promise<CollectedBacklog | null> {
 	const workspaceRoot = deps.getWorkspaceRoot();
 	if (!workspaceRoot) { return null; }
 	const stats = deps.getUsageStats();
-	const items = collectBacklog({
+	const items = await collectBacklog({
 		workspaceRoot,
 		repeatedTasks: stats?.repeatedTasks,
 		curation: stats?.curationAnalysis,
@@ -70,10 +70,73 @@ export function collectExtensionBacklog(deps: OptimizationBacklogHostDeps): Coll
 }
 
 /** The `optimizationBacklog` field of the usage payload; null when no workspace is open. */
-export function buildOptimizationBacklogPayload(deps: OptimizationBacklogHostDeps): BacklogJson | null {
-	const collected = collectExtensionBacklog(deps);
+export async function buildOptimizationBacklogPayload(deps: OptimizationBacklogHostDeps): Promise<BacklogJson | null> {
+	const collected = await collectExtensionBacklog(deps);
 	if (!collected) { return null; }
 	return toBacklogJson(collected.items, deps.includePromptContent());
+}
+
+/**
+ * The last backlog payload built, for the panel's synchronous payload builders (the backlog
+ * reads the disk asynchronously). `current()` returns it at once and, when the insight inputs
+ * it was built from have changed (or `invalidate()` was called after an apply), rebuilds it in
+ * the background; a changed result calls `onChange` so the panel re-posts its stats. Undefined
+ * until the first build ends, which the webview treats as "no backlog yet".
+ */
+export class OptimizationBacklogPayloadCache {
+	private value: BacklogJson | null | undefined;
+	private loading = false;
+	private loadedKey: string | undefined;
+	private identities = new WeakMap<object, number>();
+	private nextIdentity = 1;
+
+	constructor(
+		private readonly deps: OptimizationBacklogHostDeps,
+		private readonly onChange: () => void,
+	) {}
+
+	/** Force the next `current()` to rebuild (the disk changed under the cached items). */
+	invalidate(): void { this.loadedKey = undefined; }
+
+	current(): BacklogJson | null | undefined {
+		const key = this.inputKey();
+		if (!this.loading && key !== this.loadedKey) { void this.reload(key); }
+		return this.value;
+	}
+
+	private identity(value: object | null | undefined): number {
+		if (!value) { return 0; }
+		let id = this.identities.get(value);
+		if (id === undefined) { id = this.nextIdentity++; this.identities.set(value, id); }
+		return id;
+	}
+
+	/** Identity of every input the backlog is derived from, so an unchanged render never rebuilds. */
+	private inputKey(): string {
+		const stats = this.deps.getUsageStats();
+		return [
+			this.deps.getWorkspaceRoot() ?? '',
+			this.identity(stats),
+			this.identity(this.deps.getServerMemoriesAnalysis()),
+			this.deps.includePromptContent(),
+		].join('|');
+	}
+
+	private async reload(key: string): Promise<void> {
+		this.loading = true;
+		try {
+			const next = await buildOptimizationBacklogPayload(this.deps);
+			const changed = JSON.stringify(next) !== JSON.stringify(this.value);
+			this.value = next;
+			this.loadedKey = key;
+			if (changed) { this.onChange(); }
+		} catch (err) {
+			this.loadedKey = key; // retried when the inputs change, not on every render
+			this.deps.log(`Optimization backlog collection failed: ${errorText(err)}`);
+		} finally {
+			this.loading = false;
+		}
+	}
 }
 
 /** Messages the Optimization section posts (the webview side mirrors these command names). */
@@ -84,12 +147,12 @@ function errorText(err: unknown): string {
 }
 
 /** Answer a `backlogPreview`: plan the item, dry-run it, and reply with the (redacted) change set. */
-function handleBacklogPreview(deps: OptimizationBacklogHostDeps, root: string, item: BacklogItem, id: string): void {
+async function handleBacklogPreview(deps: OptimizationBacklogHostDeps, root: string, item: BacklogItem, id: string): Promise<void> {
 	try {
 		// apply() only plans (reads); the dry run then validates every path and the
 		// no-clobber preconditions without writing anything.
-		const changeSet = item.apply();
-		const dryRun = writeChangeSet(changeSet, root, { dryRun: true });
+		const changeSet = await item.apply();
+		const dryRun = await writeChangeSet(changeSet, root, { dryRun: true });
 		const promptsIncluded = deps.includePromptContent();
 		const payload = promptsIncluded ? changeSet : redactChangeSet(changeSet);
 		deps.postMessage({
@@ -109,17 +172,17 @@ function handleBacklogPreview(deps: OptimizationBacklogHostDeps, root: string, i
 }
 
 /** Answer a `backlogApply`: plan again from a fresh read, dry-run first, write only when clean. */
-function handleBacklogApply(deps: OptimizationBacklogHostDeps, root: string, item: BacklogItem, id: string): void {
+async function handleBacklogApply(deps: OptimizationBacklogHostDeps, root: string, item: BacklogItem, id: string): Promise<void> {
 	try {
-		const changeSet = item.apply();
-		const dryRun = writeChangeSet(changeSet, root, { dryRun: true });
+		const changeSet = await item.apply();
+		const dryRun = await writeChangeSet(changeSet, root, { dryRun: true });
 		if (dryRun.skipped.length > 0) {
 			// All-or-nothing per item: one change failing its precondition refuses the write.
 			deps.log(`Optimization backlog apply refused for ${id}: ${dryRun.skipped.join('; ')}`);
 			deps.postMessage({ command: 'backlogApplied', id, ok: false, applied: [], skipped: dryRun.skipped, notes: changeSet.notes });
 			return;
 		}
-		const result = writeChangeSet(changeSet, root, { dryRun: false });
+		const result = await writeChangeSet(changeSet, root, { dryRun: false });
 		deps.postMessage({
 			command: 'backlogApplied',
 			id,
@@ -140,13 +203,13 @@ function handleBacklogApply(deps: OptimizationBacklogHostDeps, root: string, ite
  * Answer one `backlogPreview` / `backlogApply` message from the Optimization section.
  * Unknown commands and ids are ignored here — the contract check pins the wiring.
  */
-export function handleBacklogMessage(deps: OptimizationBacklogHostDeps, message: { command?: unknown; id?: unknown }): void {
+export async function handleBacklogMessage(deps: OptimizationBacklogHostDeps, message: { command?: unknown; id?: unknown }): Promise<void> {
 	const command = typeof message?.command === 'string' ? message.command : '';
 	const id = typeof message?.id === 'string' ? message.id : '';
 	if ((command !== 'backlogPreview' && command !== 'backlogApply') || !id) { return; }
 	// Re-collect on every message: the item list is rebuilt from the current stats, so a
 	// button rendered from a stale payload cannot apply an item that no longer exists.
-	const collected = collectExtensionBacklog(deps);
+	const collected = await collectExtensionBacklog(deps);
 	const item = collected?.items.find(i => i.id === id);
 	if (!collected || !item) {
 		deps.postMessage({
@@ -158,8 +221,8 @@ export function handleBacklogMessage(deps: OptimizationBacklogHostDeps, message:
 		return;
 	}
 	if (command === 'backlogPreview') {
-		handleBacklogPreview(deps, collected.workspaceRoot, item, id);
+		await handleBacklogPreview(deps, collected.workspaceRoot, item, id);
 	} else {
-		handleBacklogApply(deps, collected.workspaceRoot, item, id);
+		await handleBacklogApply(deps, collected.workspaceRoot, item, id);
 	}
 }

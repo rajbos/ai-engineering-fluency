@@ -40,8 +40,8 @@ function prBody(item: BacklogItem, changeSet: ChangeSet): string {
 }
 
 /** Create the branch, write, commit, push and open the PR. Throws a readable Error on any refusal. */
-export function openBacklogPr(item: BacklogItem, workspaceRoot: string, run: CommandRunner): BacklogPrResult {
-	const changeSet = item.apply();
+export async function openBacklogPr(item: BacklogItem, workspaceRoot: string, run: CommandRunner): Promise<BacklogPrResult> {
+	const changeSet = await item.apply();
 	if (changeSet.changes.length === 0) {
 		throw new Error(`Nothing to change for ${item.id}: ${changeSet.notes.join(' ') || 'the change set is empty.'}`);
 	}
@@ -55,7 +55,7 @@ export function openBacklogPr(item: BacklogItem, workspaceRoot: string, run: Com
 	run('git', ['switch', '-c', branch]);
 	let paths: string[];
 	try {
-		const written = writeChangeSet(changeSet, workspaceRoot, { dryRun: false });
+		const written = await writeChangeSet(changeSet, workspaceRoot, { dryRun: false });
 		if (written.applied.length === 0) { throw new Error(`Nothing was written: ${written.skipped.join('; ')}`); }
 		paths = [...new Set(written.applied.flatMap(c => [c.path, ...(c.renameTo ? [c.renameTo] : [])]))]
 			.map(p => path.relative(workspaceRoot, p));
