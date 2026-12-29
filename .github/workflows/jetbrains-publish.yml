@@ -168,7 +168,10 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: '.nvmrc'
+          # Not .nvmrc: in Node 24.24.0 for Intel Macs, postject has too little room to inject
+          # the CLI, and the binary crashes on start (https://github.com/nodejs/node/issues/68460).
+          # 24.23.0 lacks the 24.24.0 security fixes: go back to .nvmrc once a fixed release is out.
+          node-version: '24.23.0'
           package-manager-cache: false # CI-05: no shared cache in publish runs
 
       # pnpm/action-setup's self-installer fails on the Intel runner (pnpm 11.2.2
