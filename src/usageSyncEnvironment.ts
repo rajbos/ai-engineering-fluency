@@ -1,7 +1,6 @@
 /**
  * Which environment this is in the private usage repository (docs/specs/private-repo-sync.md).
- * Only decides: the caller reads the files, so the CLI can do that synchronously and the VS Code
- * extension without blocking.
+ * Only decides: the caller reads the files.
  */
 import { syncEnvironmentId, type UsageSyncEnvironment } from './usageSync';
 import type { SyncedUsageCopy } from './usageSyncReport';
@@ -52,6 +51,20 @@ export function describeSyncEnvironment(facts: SyncEnvironmentFacts): UsageSyncE
 	if (unique) { return { id: syncEnvironmentId(unique), name: unique, type }; }
 	const name = hostname || type;
 	return { id: syncEnvironmentId(name, `${type}\n${installationId()}`), name, type };
+}
+
+/** {@link describeSyncEnvironment} for callers that read files without blocking. The ID is only asked for when it is needed. */
+export async function detectSyncEnvironment({ env, hostname, exists, installationId }: {
+	env: NodeJS.ProcessEnv;
+	hostname: string;
+	exists: (file: string) => Promise<boolean>;
+	installationId: () => Promise<string>;
+}): Promise<UsageSyncEnvironment> {
+	const markers = await Promise.all(CONTAINER_MARKER_FILES.map(exists));
+	let needsId = false;
+	const describe = (id: string): UsageSyncEnvironment => describeSyncEnvironment({ env, hostname, hasContainerMarker: () => markers.includes(true), installationId: () => { needsId = true; return id; } });
+	const environment = describe('');
+	return needsId ? describe(await installationId()) : environment;
 }
 
 /** The environment the last `sync` to this repository used, from its state file. */

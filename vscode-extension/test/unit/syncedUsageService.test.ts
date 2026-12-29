@@ -6,8 +6,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { createDefaultSyncedUsageDeps, localUsageRows, SyncedUsageService, SYNCED_USAGE_SCOPES, type SyncedUsageDeps, type SyncedUsageServiceHost } from '../../src/services/syncedUsageService';
+import { localUsageRows } from '../../src/services/localUsageRows';
+import { SYNCED_USAGE_SCOPES } from '../../src/services/usageSyncAccess';
+import { createDefaultSyncedUsageDeps, SyncedUsageService, type SyncedUsageDeps, type SyncedUsageServiceHost } from '../../src/services/syncedUsageService';
 import type { SyncedUsageView } from '../../src/syncedUsageView';
+import type { IEcosystemAdapter } from '../../../src/ecosystemAdapter';
 import type { SessionFileCache } from '../../../src/types';
 import { serializeUsageSyncFile, sha256Hex, syncEnvironmentId, syncSessionId, type UsageSyncEnvironment, type UsageSyncRow } from '../../../src/usageSync';
 import * as vscodeApi from 'vscode';
@@ -58,6 +61,8 @@ interface Options {
 	setting?: string;
 	sampleData?: boolean;
 	signedOut?: boolean;
+	upload?: boolean;
+	uploadError?: string;
 	token?: (prompt: boolean) => Promise<string | undefined>;
 	files?: Record<string, string>;
 	cache?: Array<[string, SessionFileCache]>;
@@ -72,6 +77,8 @@ function harness(options: Options = {}) {
 	const logs: string[] = [];
 	const warnings: string[] = [];
 	const requests: string[] = [];
+	const upload = { enabled: options.upload ?? false };
+	const uploads: Array<SyncedUsageView['upload']> = [];
 	const disk: Record<string, string> = { [path.join(DATA_DIR, 'usage-sync-id')]: INSTALLATION, ...options.files };
 	const loading = { active: false, settle: () => { /* replaced by whenSettled */ }, whenSettled: (): Promise<void> => new Promise(resolve => { loading.settle = resolve; }) };
 	const host: SyncedUsageServiceHost = {
@@ -81,21 +88,26 @@ function harness(options: Options = {}) {
 		context: { globalStorageUri: { fsPath: STORAGE } as vscode.Uri },
 		statsLoading: loading,
 		getEditorTypeFromPath: () => 'Claude Code',
+		ecosystems: [], findEcosystem: () => null,
+		usageUploader: { lastError: options.uploadError },
 		isSampleDataModeActive: () => options.sampleData ?? false,
 		log: message => { logs.push(message); },
 	};
 	const deps: SyncedUsageDeps = {
 		repositorySetting: () => options.setting ?? REPOSITORY,
+		uploadSetting: () => ({ enabled: upload.enabled, titles: true }),
+		saveUpload: async enabled => { upload.enabled = enabled; },
 		getToken: options.token ?? (async () => TOKEN),
 		readText: async file => disk[file],
 		writePrivate: async (file, text) => { disk[file] = text; },
 		exists: async () => false,
 		env: options.env ?? {}, hostname: 'laptop', homeDir: HOME, now: () => NOW,
 		github: { fetchFn: options.fetchFn ?? repositoryFetch(options.remote ?? [[BOX, [row('box-session', '2026-12-21', 50, { title: 'Fix the example' })]]], requests) },
-		post: view => { views.push(view); },
+		// Without what every view says about the upload, which has a test of its own.
+		post: ({ upload: status, ...view }) => { views.push(view); uploads.push(status); },
 		setup: { pickRepository: async () => assert.fail('no picker is expected'), saveRepository: async () => assert.fail('nothing may be saved'), warn: message => { warnings.push(message); }, ...options.setup },
 	};
-	return { warnings, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
+	return { warnings, uploads, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
 }
 
 const names = (view: SyncedUsageView): string[] => view.report?.environments.map(e => `${e.name}:${e.thisMachine}:${e.tokens}`) ?? [];
@@ -193,6 +205,20 @@ test('numbers shown during a scan are marked, and shown again when it is done', 
 	assert.equal(h.views[3].scanning, undefined);
 });
 
+test('every view says whether this machine is uploaded, and a click changes only that setting', async () => {
+	const h = harness({ uploadError: 'HTTP 500' });
+	await h.service.load();
+	assert.deepEqual(h.uploads.at(-1), { enabled: false, titles: true }, 'an old error does not matter when it is off');
+	await h.service.setUpload(true);
+	assert.deepEqual(h.uploads.at(-1), { enabled: true, titles: true, error: 'HTTP 500' });
+	await h.service.setUpload(false);
+	assert.equal(h.uploads.at(-1)?.enabled, false);
+
+	const unset = harness({ setting: '' });
+	unset.deps.saveUpload = async () => assert.fail('without a repository there is nothing to turn on');
+	await unset.service.setUpload(true);
+});
+
 test('an unexpected error is shown, and logged without its message', async () => {
 	const h = harness();
 	h.deps.readText = async () => { throw new Error(`cannot read ${REPOSITORY}`); };
@@ -202,13 +228,14 @@ test('an unexpected error is shown, and logged without its message', async () =>
 });
 
 test('local rows: sessions of the period with real numbers, each once, under the ID the CLI uploads', async () => {
-	const host = { getEditorTypeFromPath: () => 'Claude Code', cacheManager: { cache: new Map([
+	const adapter = { id: 'claudecode' } as unknown as IEcosystemAdapter;
+	const host = { ecosystems: [adapter], findEcosystem: () => adapter, getEditorTypeFromPath: () => 'Claude Code', cacheManager: { cache: new Map([
 		[LOCAL_FILE, entry('2026-12-20', 100, { lastInteraction: '2026-12-20T11:00:00.000Z', repository: 'https://github.com/octo/app.git', title: 'Private title' })],
 		[path.join(HOME, 'old.jsonl'), entry('2026-01-02', 5)],
 		[path.join(HOME, 'placeholder.jsonl'), entry('2026-12-20', 9, { detailsOnly: true })],
 		[path.join(HOME, 'empty.jsonl'), entry('2026-12-20', 0, { interactions: 0, dailyRollups: undefined, modelUsage: {} })],
 	]) } };
-	const rows = await localUsageRows(host, '2026-11-29', HOME);
+	const rows = await localUsageRows(host, { homeDir: HOME, since: '2026-11-29', titles: false });
 	assert.equal(rows.length, 1);
 	assert.deepEqual(
 		[rows[0].session, rows[0].day, rows[0].tokens, rows[0].interactions, rows[0].repository, rows[0].lastActivity, rows[0].title],

@@ -14,7 +14,9 @@
  * Editor-neutral and asynchronous (blocking calls are linted out of `src/`); the CLI's synchronous
  * twins live in `cli/src/privateFsSync.ts` and share these modes.
  */
+import { randomBytes } from 'crypto';
 import * as fs from 'fs';
+import * as path from 'path';
 
 /** Mode for files that hold session content, paths or secrets: owner read/write only. */
 export const PRIVATE_FILE_MODE = 0o600;
@@ -47,4 +49,17 @@ export async function restrictFileToOwner(filePath: string): Promise<void> {
 export async function writePrivateTempFile(tempPath: string, content: string): Promise<void> {
 	await fs.promises.writeFile(tempPath, content, { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
 	await restrictFileToOwner(tempPath);
+}
+
+/** Write `content` to `filePath` owner-only and in one step, so another process never reads half of it. */
+export async function replacePrivateFile(filePath: string, content: string): Promise<void> {
+	await mkdirPrivate(path.dirname(filePath));
+	const temporary = `${filePath}.${randomBytes(6).toString('hex')}.tmp`;
+	try {
+		await writePrivateTempFile(temporary, content);
+		await fs.promises.rename(temporary, filePath);
+	} catch (error) {
+		await fs.promises.rm(temporary, { force: true });
+		throw error;
+	}
 }

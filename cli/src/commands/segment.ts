@@ -24,6 +24,7 @@ import { writeFileAtomic } from '../cliCache';
 import { mkdirPrivateSync } from '../privateFsSync';
 import { getBudgetConfig } from '../config';
 import { getCacheDir } from '../dataDir';
+import { releasePidLock, tryAcquirePidLock } from '../../../src/pidFileLock';
 import { computeBudgetStatus, formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
 
 // Resolved on use, not at import: resolving runs the legacy-folder migration, and program.ts
@@ -32,12 +33,6 @@ const segmentCacheDir = (): string => getCacheDir();
 const segmentCachePath = (): string => path.join(segmentCacheDir(), 'omp-segment-cache.json');
 const segmentLockPath = (): string => path.join(segmentCacheDir(), 'omp-segment-refresh.lock');
 const DEFAULT_TTL_MINUTES = 5;
-/**
- * A refresh lock is abandoned once its owner process has exited. This upper bound only guards
- * against a reused PID; a full first-time scan of a large session history can take many minutes.
- */
-export const REFRESH_LOCK_MAX_AGE_MS = 60 * 60_000;
-
 export interface SegmentCacheFile {
 	updatedAt: string;
 	formatted: string;
@@ -94,121 +89,12 @@ function writeSegmentCache(entry: SegmentCacheFile): void {
 	}
 }
 
-/** True when a process with this PID is running. EPERM means it exists but belongs to someone else. */
-export function isProcessAlive(pid: number): boolean {
-	if (!Number.isInteger(pid) || pid <= 0) { return false; }
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === 'EPERM';
-	}
-}
-
-interface LockSnapshot {
-	content: string;
-	mtimeMs: number;
-}
-
-function readLock(lockPath: string): LockSnapshot | null {
-	let fd: number | undefined;
-	try {
-		fd = fs.openSync(lockPath, 'r');
-		const { mtimeMs } = fs.fstatSync(fd);
-		return { content: fs.readFileSync(fd, 'utf-8'), mtimeMs };
-	} catch {
-		return null;
-	} finally {
-		if (fd !== undefined) { fs.closeSync(fd); }
-	}
-}
-
-/**
- * A lock is abandoned when the PID it names is no longer running, or when it is older than
- * maxAgeMs (guards against PID reuse). A lock without a readable PID (still being written)
- * only counts as abandoned once it is older than a few seconds.
- */
-function isLockAbandoned(lock: LockSnapshot, maxAgeMs: number, now: number, isAlive: (pid: number) => boolean): boolean {
-	const ageMs = now - lock.mtimeMs;
-	if (ageMs > maxAgeMs) { return true; }
-	const pid = Number.parseInt(lock.content, 10);
-	if (!Number.isInteger(pid) || pid <= 0) { return ageMs > 5_000; }
-	return !isAlive(pid);
-}
-
-/**
- * Remove an abandoned lock so that exactly one caller can take it over. The lock is first
- * renamed to a unique name (only one rename of the same file succeeds), and the renamed file
- * is checked to still be the lock judged abandoned; if a fresh lock was renamed by mistake it
- * is put back with linkSync, which fails rather than overwrite a lock created in the meantime.
- */
-function removeAbandonedLock(lockPath: string, judged: LockSnapshot): boolean {
-	const claimed = `${lockPath}.${process.pid}.${Date.now()}.stale`;
-	try {
-		fs.renameSync(lockPath, claimed);
-	} catch {
-		return false;
-	}
-	const renamed = readLock(claimed);
-	if (!renamed || renamed.content !== judged.content || renamed.mtimeMs !== judged.mtimeMs) {
-		try { fs.linkSync(claimed, lockPath); } catch { /* a newer lock exists; leave it */ }
-		fs.rmSync(claimed, { force: true });
-		return false;
-	}
-	fs.rmSync(claimed, { force: true });
-	return true;
-}
-
-export interface LockOptions {
-	maxAgeMs?: number;
-	now?: number;
-	isAlive?: (pid: number) => boolean;
-	ownerPid?: number;
-}
-
-/**
- * Atomically create the refresh lock, recording ownerPid in it. Returns false when another
- * live refresh holds it. Abandoned locks (owner process gone, or older than maxAgeMs) are taken over.
- */
-export function tryAcquireRefreshLock(lockPath: string = segmentLockPath(), options: LockOptions = {}): boolean {
-	const maxAgeMs = options.maxAgeMs ?? REFRESH_LOCK_MAX_AGE_MS;
-	const isAlive = options.isAlive ?? isProcessAlive;
-	const ownerPid = options.ownerPid ?? process.pid;
-	try {
-		fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-	} catch {
-		return false;
-	}
-	for (let attempt = 0; attempt < 3; attempt++) {
-		try {
-			fs.writeFileSync(lockPath, String(ownerPid), { flag: 'wx' });
-			return true;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { return false; }
-		}
-		const lock = readLock(lockPath);
-		if (lock && !isLockAbandoned(lock, maxAgeMs, options.now ?? Date.now(), isAlive)) { return false; }
-		if (lock && !removeAbandonedLock(lockPath, lock)) { return false; }
-	}
-	return false;
-}
-
 /** Hand a held lock over to another process (e.g. the detached refresh worker). */
 function transferRefreshLock(newOwnerPid: number, lockPath: string = segmentLockPath()): void {
 	try {
 		fs.writeFileSync(lockPath, String(newOwnerPid));
 	} catch {
 		// If this fails the lock still names our PID and is taken over once we exit
-	}
-}
-
-/** Remove the refresh lock if it is still owned by ownerPid. Best-effort — never throws. */
-export function releaseRefreshLock(lockPath: string = segmentLockPath(), ownerPid: number = process.pid): void {
-	try {
-		if (fs.readFileSync(lockPath, 'utf-8').trim() !== String(ownerPid)) { return; }
-		fs.rmSync(lockPath, { force: true });
-	} catch {
-		// Best-effort: a leftover lock is taken over once its owner process is gone
 	}
 }
 
@@ -491,7 +377,7 @@ async function runBackgroundRefresh(): Promise<void> {
 	try {
 		writeSegmentCache(await computeSegmentEntry());
 	} finally {
-		releaseRefreshLock();
+		await releasePidLock(segmentLockPath());
 	}
 }
 
@@ -509,18 +395,18 @@ async function serveSegment(options: SegmentOptions, ttl: number, globalArgs: st
 		// Serve the cached value right away, even when expired; an expired value is
 		// recomputed by one detached process instead of blocking every prompt render
 		emitSegment(cached.entry, options, true);
-		if (!cached.fresh && tryAcquireRefreshLock() && !spawnBackgroundRefresh(globalArgs)) {
-			releaseRefreshLock();
+		if (!cached.fresh && await tryAcquirePidLock(segmentLockPath()) && !spawnBackgroundRefresh(globalArgs)) {
+			await releasePidLock(segmentLockPath());
 		}
 		return;
 	}
 
 	// No cached value yet: compute it here unless another refresh is already doing so
-	if (!tryAcquireRefreshLock()) { return; }
+	if (!await tryAcquirePidLock(segmentLockPath())) { return; }
 	try {
 		await computeAndEmit(options);
 	} finally {
-		releaseRefreshLock();
+		await releasePidLock(segmentLockPath());
 	}
 }
 

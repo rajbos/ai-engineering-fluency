@@ -165,6 +165,7 @@ import { GitHubAccountService } from './services/githubAccountService';
 import { CreditLedgerCollector } from './services/creditLedgerCollector';
 import { GitHubActivityService } from './services/githubActivityService';
 import { SyncedUsageService } from './services/syncedUsageService';
+import { UsageUploader } from './services/usageUploader';
 import { WorktreeService } from './services/worktreeService';
 import { ViewNavigator } from './services/viewNavigator';
 import { InsightsService } from './services/insightsService';
@@ -453,6 +454,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	readonly efficiencyPanel: EfficiencyPanel = new EfficiencyPanel(this);
 	/** The Team Dashboard view. */
 	readonly dashboardPanel: DashboardPanel = new DashboardPanel(this);
+	/** Uploads this machine's usage to the user's private repository, when that is turned on. */
+	readonly usageUploader: UsageUploader = new UsageUploader(this);
 	/** Usage of the user's other environments, for the Diagnostics view. */
 	readonly syncedUsage: SyncedUsageService = new SyncedUsageService(this);
 	/** The Usage Analysis view. */
@@ -1106,7 +1109,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		context.subscriptions.push(
 			vscode.workspace.onDidChangeConfiguration(e => {
 				if (e.affectsConfiguration('aiEngineeringFluency.display')) { this.refreshOpenPanelsForSettingChange(); }
-				if (e.affectsConfiguration('aiEngineeringFluency.usageSync')) { this.diagnosticsPanel.rerenderForSettingChange(); }
+				if (e.affectsConfiguration('aiEngineeringFluency.usageSync.repository')) { this.diagnosticsPanel.rerenderForSettingChange(); }
 				// Budget/alert settings change the status bar text, color and tooltip (issue #2804)
 				if (e.affectsConfiguration('aiEngineeringFluency.budget') || e.affectsConfiguration('aiEngineeringFluency.alerts')) { this.refreshOpenPanelsForSettingChange(); }
 				// Repointing the Enterprise host changes *which identity's* data the activity caches

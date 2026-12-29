@@ -874,7 +874,7 @@ test('Environments tab: without a repository it explains the setup, asks for no 
 	document.querySelector(ENVIRONMENTS_TAB).click();
 	assert.ok(document.getElementById('tab-environments').classList.contains('active'));
 	const rendered = harness.text('#tab-environments') ?? '';
-	for (const expected of ['This extension uploads nothing', 'ai-engineering-fluency sync', 'GitHub is not contacted before that']) { assert.ok(rendered.includes(expected), `${expected}: ${rendered}`); }
+	for (const expected of ['Choosing a repository uploads nothing', 'ai-engineering-fluency sync', 'GitHub is not contacted before that']) { assert.ok(rendered.includes(expected), `${expected}: ${rendered}`); }
 	harness.post({ command: 'diagnosticDataLoaded' });
 	assert.deepEqual(loadRequests(harness), []);
 
@@ -888,13 +888,40 @@ test('Environments tab: the repository can be chosen again, first of all when th
 	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
 	await harness.settle();
 	const button = (): HTMLButtonElement => harness.window.document.getElementById('btn-environments-setup');
-	assert.ok(harness.text('#tab-environments')?.includes('This extension uploads nothing'));
 	harness.post({ command: 'syncedUsage', view: syncedUsageView() });
 	assert.ok(button().classList.contains('secondary'));
 	harness.post({ command: 'syncedUsage', view: { problem: 'invalid-repository' } });
 	assert.ok(!button().classList.contains('secondary'));
 	button().click();
 	assert.equal(harness.posted.filter(message => message.command === 'setUpSyncedUsage').length, 1);
+});
+
+test('Environments tab: says whether this machine is uploaded, and a click changes it', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
+	await harness.settle();
+	const { document } = harness.window;
+	const show = (upload: Record<string, unknown>): string => {
+		harness.post({ command: 'syncedUsage', view: syncedUsageView({ upload }) });
+		return harness.text('#tab-environments') ?? '';
+	};
+	const requests = (): unknown[] => harness.posted.filter(message => message.command === 'setSyncedUsageUpload').map(message => message.enabled);
+
+	const off = show({ enabled: false, titles: true });
+	for (const expected of ['does not upload', 'Claude Code session titles', 'never prompts or file paths']) { assert.ok(off.includes(expected), expected); }
+	document.getElementById('btn-environments-upload-on').focus();
+	document.getElementById('btn-environments-upload-on').click();
+	assert.deepEqual(requests(), [true]);
+
+	assert.ok(show({ enabled: true, titles: true }).includes('including Claude Code session titles'));
+	assert.equal(document.activeElement.id, 'btn-environments-upload-off', 'keyboard focus moves to the button that took its place');
+	const failing = show({ enabled: true, titles: false, error: '<b>HTTP 500</b>' });
+	assert.ok(failing.includes('without session titles') && failing.includes('<b>HTTP 500</b>'), failing);
+	document.getElementById('btn-environments-upload-off').click();
+	assert.deepEqual(requests(), [true, false]);
+
+	harness.post({ command: 'syncedUsage', view: { problem: 'invalid-repository', upload: { enabled: true, titles: true } } });
+	assert.equal(document.getElementById('btn-environments-upload-off'), null);
 });
 
 test('Environments tab: asks for the usage when opened, and lists other environments and their sessions', async () => {

@@ -9,6 +9,8 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ### Changed
 - `sync` also uploads when a session was last active, which session a sub-agent belongs to and, for Claude Code, the session's title. A generated title can say what a prompt was about: set `AI_ENGINEERING_FLUENCY_SYNC_TITLES=off` to leave titles out. The first sync after this update adds them for sessions whose logs still exist, which reads every session file once and can take a few minutes on a long history
+- `sync` puts a session whose tool keeps no dates per use, such as an OpenCode session, on the day it was last active, not on the day the tool's database last changed
+- `sync` takes turns with the VS Code extension, which can now upload this machine's usage too: they share one environment and the 15-minute wait. Titles that are turned off in one are left out by both
 
 ## [0.10.0] - 2026-12-27
 

@@ -3,7 +3,7 @@ title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
 lastUpdated: 2026-12-29
 status: in progress
-version: 0.5
+version: 0.6
 ---
 
 # Private-repository usage sync
@@ -15,7 +15,7 @@ the user owns**: no server to run, no cost, and nobody else's infrastructure.
 > **Status: steps 1 and 2 of the [build order](#build-order) are done.** The CLI's
 > [`sync` command](../cli/README.md#sync--sync-to-a-private-repository) uploads usage and
 > `sync report` shows all environments together, as does the **Environments** tab of the VS Code
-> extension's Diagnostic Report. Parts marked _(planned)_ do not work today.
+> extension's Diagnostic Report. The extension can also upload the machine it runs on. Parts marked _(planned)_ do not work today.
 
 ## How it works
 
@@ -100,8 +100,37 @@ newer client adds them for every session whose log still exists, at its first sy
   not see a name that is only set in a shell profile. If the detected environment is not in the repository,
   the one of the last `sync` from this machine is used, so it is not listed twice.
 - The copy for offline use is a file of its own in the extension's global storage folder.
-- It only reads. Uploading stays with the CLI, and the tab says so: a user with only the extension never
-  uploads this machine.
+
+### Uploading from the VS Code extension
+
+`src/usageSyncUpload.ts` does the upload for both hosts; `usageUploader.ts` in the extension starts it.
+
+- **A switch of its own.** `aiEngineeringFluency.usageSync.upload`, off by default. Choosing a repository
+  only reads. It is a user setting that a workspace cannot set, and Settings Sync does not copy it: each
+  machine is turned on by itself. The tab says what is uploaded next to the button. No upload with sample
+  data, or after the user disconnected GitHub.
+- **When:** after a refresh, at most every 15 minutes, in the window that led the refresh. Other windows can
+  still hold an older reading of a session.
+- **Credential:** the same GitHub session as the tab, only found silently. Without one nothing is recorded,
+  so the CLI does not have to wait. A failed upload does not make the CLI wait either; VS Code itself tries
+  again after 15 minutes.
+- **One environment per machine.** Both hosts use the installation ID, state file and lock of the CLI. The
+  lock keeps its format, a plain process ID, because released CLI versions take over any other. If VS Code
+  detects another environment than the last sync from this machine used, it continues under that one,
+  unless its type differs (a container with the host's data folder mounted).
+- **Same rows.** Title, last activity, editor and repository follow the same rules in both hosts
+  (`src/usageSyncRows.ts`). A session without dated usage counts on the day of its last activity. The
+  numbers can still differ for some sessions, for example because one host parsed them with an older
+  version. So **each host compares its rows with its own last upload**, not with
+  the other's: a session both read differently is written once by each, and then left alone.
+- **An older CLI** (0.10.0) knows no titles and drops the extension's part of the state. When it uploads a
+  month again, titles disappear, and the extension puts them back at its next upload. That stops once no
+  session in that month changes. Released versions cannot be changed, so the advice is to update the CLI.
+- **Titles:** `aiEngineeringFluency.usageSync.uploadTitles` turns them off. Each host stores that choice in
+  the state, and a title is only uploaded when every host allows it: VS Code may not see
+  `AI_ENGINEERING_FLUENCY_SYNC_TITLES`.
+- **Known limit:** a name that is only set in a shell profile is unknown to VS Code until the CLI has synced
+  once. Uploading from VS Code first creates an environment under the hostname.
 
 ## When to sync
 
@@ -302,5 +331,3 @@ that sync is off is _(planned)_.
 
 - Can `postStartCommand` and hooks reach VS Code's shared git credentials after VS Code
   disconnects? Needs a test.
-- Should the extension be able to upload this machine too, as an opt-in? It would have to share the CLI's
-  installation ID, state file, lock and interval, so one machine stays one environment.

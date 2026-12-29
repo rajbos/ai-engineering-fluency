@@ -30,7 +30,7 @@ test('every backend.* setting and sampleDataDirectory is application-scoped and 
 	assert.ok(userLevel.includes('aiEngineeringFluency.backend.sharingServer.enabled'));
 	assert.ok(userLevel.includes('aiEngineeringFluency.backend.storageAccount'));
 	assert.ok(userLevel.includes('aiEngineeringFluency.sampleDataDirectory'));
-	assert.ok(userLevel.includes('aiEngineeringFluency.usageSync.repository'));
+	for (const name of ['repository', 'upload', 'uploadTitles']) { assert.ok(userLevel.includes(`aiEngineeringFluency.usageSync.${name}`)); }
 	for (const key of userLevel) {
 		// Not 'machine': remote and dev container settings can set machine-scoped values.
 		assert.equal(properties[key].scope, 'application', `${key} must be application-scoped`);

@@ -894,6 +894,7 @@
             { "click": ".tab[data-tab=\"environments\"]" },
             { "post": { "command": "syncedUsage", "view": {
               "checkedAt": "2026-10-15T09:30:00.000Z",
+              "upload": { "enabled": false, "titles": true },
               "report": {
                 "since": "2026-09-16",
                 "total": { "sessions": 9, "interactions": 212, "tokens": 5310000, "costUsd": 14.2 },

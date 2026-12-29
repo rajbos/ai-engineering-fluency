@@ -24,4 +24,6 @@ export interface SyncedUsageView {
 	unreadable?: number;
 	/** The copy for offline use could not be written. */
 	saveFailed?: true;
+	/** Whether this extension uploads this machine's usage, with session titles, and why the last upload failed. */
+	upload?: { enabled: boolean; titles: boolean; error?: string };
 }
