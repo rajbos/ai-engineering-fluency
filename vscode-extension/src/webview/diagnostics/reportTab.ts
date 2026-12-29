@@ -46,7 +46,7 @@ function renderCandidatePathsTable(candidatePaths: CandidatePath[]): string {
     {
       id: "source",
       label: "Source",
-      width: "140px",
+      width: "230px",
       sortValue: (row) => row.source,
       render: (row) => ({ html: `<span class="${getEditorBadgeClass(row.source)}">${editorLogoHtml(row.source)} ${escapeHtml(row.source)}</span>` }),
     },
@@ -145,7 +145,7 @@ function buildSessionFolderColumns(home: string | null): DataTableColumn<Session
     {
       id: "editor",
       label: "Editor",
-      width: "150px",
+      width: "230px",
       sortValue: (sf) => sf.editorName || "Unknown",
       render: (sf) => {
         const editorName = sf.editorName || "Unknown";
