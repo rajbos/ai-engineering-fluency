@@ -118,7 +118,7 @@ export class SyncedUsageService {
 	async load(prompt = false): Promise<void> {
 		if (this.tab() !== 'usage') { return; }
 		const load = ++this.latest;
-		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post({ ...view, upload: this.uploadStatus() }); } };
+		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post({ ...view, ...(repository ? { repository } : {}), upload: this.uploadStatus() }); } };
 		const repository = parseSyncRepository(this.deps.repositorySetting().trim());
 		if (!repository) { post({ problem: 'invalid-repository' }); return; }
 		try {
@@ -133,16 +133,27 @@ export class SyncedUsageService {
 		}
 	}
 
+	/** Why the last click on the upload button could not be saved; cleared by the next one. */
+	private saveError: string | undefined;
+
 	private uploadStatus(): SyncedUsageView['upload'] {
 		const { enabled, titles } = this.deps.uploadSetting();
 		const { lastError } = this.host.usageUploader;
-		return { enabled, titles, ...(enabled && lastError ? { error: lastError } : {}) };
+		const error = this.saveError ?? (enabled ? lastError : undefined);
+		return { enabled, titles, ...(error ? { error } : {}) };
 	}
 
 	/** Turn the upload of this machine's usage on or off. Only called for a click. */
 	async setUpload(enabled: boolean): Promise<void> {
 		if (this.tab() !== 'usage') { return; }
-		await this.deps.saveUpload(enabled);
+		this.saveError = undefined;
+		try {
+			await this.deps.saveUpload(enabled);
+		} catch (error) {
+			// VS Code refuses a setting its loaded manifest does not list, e.g. after the extension updated without a reload.
+			this.host.log(`Synced usage: could not save the upload setting (${error instanceof Error ? error.name : 'unknown error'})`);
+			this.saveError = 'the setting could not be saved. Reload the VS Code window so it loads the installed version of this extension, then try again.';
+		}
 		await this.load();
 	}
 
