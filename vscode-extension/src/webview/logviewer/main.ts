@@ -19,6 +19,7 @@ import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { localize, localizeFormat } from '../shared/localization';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { watchHostConnection } from '../shared/hostConnection';
 import { handleLogviewerSearchMessage, logviewerSearchBarHtml, wireLogviewerSearch } from './searchPanel';
 import {
 	getDataTableState,
@@ -1547,6 +1548,7 @@ async function bootstrap(): Promise<void> {
 await import('@vscode-elements/elements/dist/vscode-button/index.js');
 
 // Host → webview: cross-session search results (issue #2808).
+watchHostConnection();
 registerMessageHandler<Record<string, unknown>>((message) => {
 	handleLogviewerSearchMessage(message);
 });

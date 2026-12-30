@@ -21,6 +21,7 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { watchHostConnection } from '../shared/hostConnection';
 import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
 
@@ -1440,6 +1441,7 @@ watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
 void bootstrap();
 
 // Listen for background data updates from the extension
+watchHostConnection();
 registerMessageHandler<{ command?: string; data?: unknown }>((message) => {
 	if (message.command === 'updateChartData') {
 		// Save current toggles for restoration after chart re-initializes

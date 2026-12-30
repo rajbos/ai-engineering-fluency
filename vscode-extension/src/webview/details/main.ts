@@ -14,6 +14,7 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { watchHostConnection } from '../shared/hostConnection';
 import type { PeriodStats } from '../../../../src/types';
 import { getBillingGroup } from '../../../../src/chartDataBuilder';
 import { ALL_PERIODS, getAllProviders, getFilterableProviders, getActiveExcludedProviders } from './providerFilter';
@@ -1205,6 +1206,7 @@ root.append(fallback);
 }
 
 // Listen for background stat updates from the extension
+watchHostConnection();
 registerMessageHandler<{ command: string; data?: DetailedStats }>((message) => {
 	if (message.command === 'updateStats') {
 		render(message.data as DetailedStats);

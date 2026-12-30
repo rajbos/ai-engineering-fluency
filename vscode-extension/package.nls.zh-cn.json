@@ -843,6 +843,7 @@
   "diagnostics.githubAuth.featureBilling": "Copilot AI 额度余额和预算（Usage Analysis › GitHub › Billing）",
   "diagnostics.githubAuth.featureTeamServer": "将你的使用情况同步到团队服务器",
   "diagnostics.usageSources.tab": "用量来源",
+  "hostConnection.lost": "此视图已与扩展断开连接（扩展可能已重启或更新），显示的数据可能已过期。请关闭此标签页并重新打开该视图。",
   "diagnostics.environments.tab": "环境",
   "diagnostics.environments.title": "所有环境的使用情况",
   "diagnostics.environments.intro": "本机以及您其他计算机和容器的使用情况。每台设备通过 VS Code 或命令行工具的 sync 命令将其使用情况上传到您拥有的私有 GitHub 仓库，此选项卡从中读取。每个会话只计算一次。",

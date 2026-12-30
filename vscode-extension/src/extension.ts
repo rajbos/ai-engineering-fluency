@@ -151,6 +151,7 @@ import {
 	type SessionFilePreload,
 } from './refreshPolicy';
 import { webviewDocumentLanguage } from './webviewDocumentLanguage';
+import { HOST_HEARTBEAT_INTERVAL_MS, HOST_HEARTBEAT_MESSAGE } from './webview/shared/hostConnection';
 import { disposeOpenPanels, postToOpenPanels, type PanelSlots } from './panels/panelSlots';
 import type { PanelHost } from './panels/panelHost';
 import { checkForLegacyExtensionConflict } from './commands/legacyExtensionConflict';
@@ -369,6 +370,8 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 
 	_disposed = false;
 	private updateInterval: NodeJS.Timeout | undefined;
+	/** Tells open panels this host is alive; a panel left over from a previous host never hears it. */
+	private panelHeartbeat: NodeJS.Timeout | undefined;
 	private _eventLoopMonitor: EventLoopMonitor | undefined;
 	/** The computed statistics every view shares; see statsStore.ts. */
 	readonly stats: StatsStore = new StatsStore();
@@ -949,6 +952,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 		this.updateInterval = setInterval(() => {
 			this.refresher.updateTokenStats(true, true);
 		}, STATS_REFRESH_INTERVAL_MS);
+		this.panelHeartbeat = setInterval(() => postToOpenPanels(this.panels, { command: HOST_HEARTBEAT_MESSAGE }), HOST_HEARTBEAT_INTERVAL_MS);
 		// A webview click can only be delivered between event-loop ticks, so a long synchronous
 		// stretch on this thread is what the user feels as "navigation is blocked". Surface it.
 		this._eventLoopMonitor = startEventLoopMonitor({
@@ -2033,6 +2037,9 @@ ${loadingHtml.getLoadingHtmlBody(nonce, iconUri.toString(), startedAtMs)}
   public dispose(): void {
     if (this.updateInterval) {
       clearInterval(this.updateInterval);
+    }
+    if (this.panelHeartbeat) {
+      clearInterval(this.panelHeartbeat);
     }
     this._eventLoopMonitor?.dispose();
     this._eventLoopMonitor = undefined;

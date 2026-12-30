@@ -89,6 +89,7 @@ import type { EfficiencyScopeState } from './viewState';
 import { localize, localizeFormat } from '../shared/localization';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { watchHostConnection } from '../shared/hostConnection';
 import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import { createEfficiencyWebviewReadyNotifier, isValueSignalsPayload } from './valueUpdate';
 import { renderModelMixTable } from './modelMixTable';
@@ -2081,6 +2082,7 @@ function applyValueSignals(next: EfficiencyViewData['value']): void {
 	// element, and the state assigned above is what that render then picks up.
 	setHtml(document.getElementById('eff-tab-content'), renderValueTab(data));
 }
+watchHostConnection();
 
 registerMessageHandler<{ command?: string } & TtftResultMessage>((message) => {
 	if (message?.command === 'ttftResult') { handleTtftResult(message); }
