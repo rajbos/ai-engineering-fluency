@@ -20,7 +20,8 @@ export const EDITOR_ICON_MAP: Record<string, string> = {
 	'Copilot App': '🤖',
 	'Copilot CLI (App)': '🤖', // pre-rename label of 'Copilot App'
 	'Crush': '🦾',
-	'Cursor': '🖱️',
+	'Cursor': '🖱️', // pre-rename label of 'Grok Build' (kept for stored data)
+	'Grok Build': '🖱️',
 	'Devin': '🧠',
 	'Devin CLI': '🧠',
 	'Eclipse': '🌑',
@@ -78,7 +79,8 @@ export const HARNESS_KIND_MAP: Record<string, HarnessKind> = {
 	'Claude Code (VS Code)': 'ide',
 	'Cline': 'ide',
 	'Continue': 'ide',
-	'Cursor': 'ide',
+	'Cursor': 'ide', // pre-rename label of 'Grok Build'
+	'Grok Build': 'ide',
 	'Eclipse': 'ide',
 	'JetBrains': 'ide',
 	'Kilo Code': 'ide',

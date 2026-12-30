@@ -99,7 +99,7 @@ Supported editors shown in the chart:
 - `Code - Insiders` — VS Code Insiders (preview) builds
 - `Code - Exploration` — Exploration/pre-release builds
 - `VSCodium` — Community-built VS Code distribution
-- `Cursor` — Cursor editor
+- `Grok Build` — Grok Build (formerly Cursor; `~/.grok` and existing Cursor paths)
 - `Copilot CLI` — GitHub Copilot CLI
 - `JetBrains` — JetBrains IDEs with GitHub Copilot
 - `Eclipse` — Eclipse IDE with GitHub Copilot

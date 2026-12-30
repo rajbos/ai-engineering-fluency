@@ -8,7 +8,7 @@ import { createEmptySessionUsageAnalysis, applyModelTierClassification } from '.
 
 export class CursorAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'cursor';
-	readonly displayName = 'Cursor';
+	readonly displayName = 'Grok Build';
 
 	constructor(private readonly cursor: CursorDataAccess) {}
 
@@ -63,7 +63,7 @@ export class CursorAdapter implements IEcosystemAdapter, IDiscoverableEcosystem,
 	}
 
 	getCandidatePaths(): CandidatePath[] {
-		return [{ path: this.cursor.getCursorDbPath(), source: 'Cursor (state.vscdb)' }];
+		return [{ path: this.cursor.getCursorDbPath(), source: 'Grok Build / Cursor (state.vscdb)' }];
 	}
 
 	private collectAssistantText(

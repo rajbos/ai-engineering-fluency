@@ -9,6 +9,7 @@ All notable changes to the VS Code extension will be documented in this file.
 - Fluency Score has a **Keep learning on Tech Hub** section, and the Stage 4 tips in the scoring guide now link to what to look at next
 
 ### Changed
+- Cursor is now shown as **Grok Build** (Cursor was renamed). Existing Cursor data and paths are still read, and `~/.grok` paths are recognised. The on-disk session format of the new Grok Build CLI is not verified yet, so only the Cursor desktop store is parsed
 - Fluency tips link to newer Tech Hub videos, and VS Code documentation links go to the current pages. Tech Hub links carry a tag that says they came from this extension and from which screen, nothing about you or your usage
 
 ## [0.23.0] - 2026-12-29

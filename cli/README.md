@@ -2,7 +2,7 @@
 
 ![AI Engineering Fluency](https://raw.githubusercontent.com/rajbos/ai-engineering-fluency/main/assets/AI%20Engineering%20Fluency%20-%20Transparent.png)
 
-See how you use AI coding tools, straight from the session files they leave on your machine: token usage, estimated cost, fluency scores and environmental impact across GitHub Copilot (VS Code, Copilot CLI, JetBrains, Visual Studio), Claude Code, Gemini CLI, Codex CLI, OpenCode, Cursor and more. No editor required, and nothing is uploaded.
+See how you use AI coding tools, straight from the session files they leave on your machine: token usage, estimated cost, fluency scores and environmental impact across GitHub Copilot (VS Code, Copilot CLI, JetBrains, Visual Studio), Claude Code, Gemini CLI, Codex CLI, OpenCode, Grok Build (formerly Cursor) and more. No editor required, and nothing is uploaded.
 
 📖 **[Full documentation](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md)** — every command and option, configuration, data sources and troubleshooting.
 

@@ -729,7 +729,8 @@ type EditorTotals = { today: number; last30Days: number; month: number; lastMont
 /** Editors whose token counts come with a caveat, shown as the row tooltip. */
 const EDITOR_TOOLTIPS: ReadonlyMap<string, string> = new Map([
 ['Antigravity', 'editor.antigravity.tokenNote'],
-['Cursor', 'Cursor: token counts reflect the context window size at the last request (contextTokensUsed). Output tokens are not stored locally.'],
+['Cursor', 'Grok Build (formerly Cursor): token counts reflect the context window size at the last request (contextTokensUsed). Output tokens are not stored locally.'],
+['Grok Build', 'Grok Build (formerly Cursor): token counts reflect the context window size at the last request (contextTokensUsed). Output tokens are not stored locally.'],
 ]);
 
 /**

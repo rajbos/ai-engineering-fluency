@@ -1490,7 +1490,7 @@ ${logviewerSearchBarHtml(data)}
 
 <div class="turns-list">
 ${data.turns.length > 0 
-? data.turns.map(turn => renderTurnCard(turn, isLegacyJetBrainsSession(data), data.editorName === 'Antigravity' && !turn.actualUsage, data.editorName === 'Cursor', data.editorName === 'Eclipse')).join('')
+? data.turns.map(turn => renderTurnCard(turn, isLegacyJetBrainsSession(data), data.editorName === 'Antigravity' && !turn.actualUsage, (data.editorName === 'Grok Build' || data.editorName === 'Cursor'), data.editorName === 'Eclipse')).join('')
 : '<div class="empty-state">No chat turns found in this session.</div>'
 }
 </div>

@@ -435,8 +435,8 @@ const TEST_CASES = [
   // Cursor
   {
     path: '/home/user/.config/Cursor/User/workspaceStorage/abc/chatSessions/session.json',
-    expected: 'Cursor',
-    label: 'Cursor chat session'
+    expected: 'Grok Build',
+    label: 'Cursor (now Grok Build) chat session'
   },
   // Gemini CLI — must not be misclassified as Antigravity
   {
