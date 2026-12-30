@@ -1863,4 +1863,5 @@
   ,"mcp__ccd_connectors__session_connectors_status": "CCD Connectors: Session Connectors Status"
   ,"home-assistant": "Home: Assistant"
   ,"search_code_subagent": "Search Code Subagent"
+  ,"connector_github_app.merge_pull_request": "GitHub App Merge Pull Request"
 }
