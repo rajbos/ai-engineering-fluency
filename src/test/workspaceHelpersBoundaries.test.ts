@@ -3,7 +3,10 @@ import test, { after } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
-import { extractWorkspaceIdFromSessionPath, getRepoDisplayName, parseCodeWorkspaceFolders } from '../workspaceHelpers';
+import {
+	detectVibeSessionEditorVariant, extractWorkspaceIdFromSessionPath, getRepoDisplayName, MISTRAL_VIBE_DESKTOP_LABEL,
+	MISTRAL_VIBE_LABEL, parseCodeWorkspaceFolders, resetVibeSessionEditorVariantCacheForTests,
+} from '../workspaceHelpers';
 
 test('extractWorkspaceIdFromSessionPath: marker followed by a segment, last, or missing', () => {
 	assert.equal(extractWorkspaceIdFromSessionPath('/u/Code/User/workspaceStorage/abc123/chatSessions/s.json'), 'abc123');
@@ -37,4 +40,20 @@ test('parseCodeWorkspaceFolders: null, string, {} and non-array folders yield no
 		assert.deepEqual(parseCodeWorkspaceFolders(write(content)), [], content);
 	}
 	assert.deepEqual(parseCodeWorkspaceFolders(write('{"folders":[{"path":"sub"}]}')), [path.join(dir, 'sub')]);
+});
+
+test('detectVibeSessionEditorVariant: only meta.json inside a logs/session folder is read', () => {
+	const dir = fs.mkdtempSync(path.join(__dirname, 'vibe-meta-'));
+	dirs.push(dir);
+	const write = (rel: string): string => {
+		const file = path.join(dir, rel);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, '{"runtime_path":"session_api"}');
+		return file;
+	};
+	resetVibeSessionEditorVariantCacheForTests();
+	assert.equal(detectVibeSessionEditorVariant(write('logs/session/a/meta.json')), MISTRAL_VIBE_DESKTOP_LABEL);
+	assert.equal(detectVibeSessionEditorVariant(write('other/a/meta.json')), MISTRAL_VIBE_LABEL, 'meta.json outside logs/session');
+	assert.equal(detectVibeSessionEditorVariant(write('logs/session/a/other.json')), MISTRAL_VIBE_LABEL, 'not a meta.json');
+	resetVibeSessionEditorVariantCacheForTests();
 });
