@@ -76,3 +76,56 @@ test('legacy JSON requests: message parts are joined, a stored epoch timestamp p
 	assert.equal(turn.actualUsage?.promptTokens, 7);
 	assert.equal(turn.actualUsage?.completionTokens, 0);
 });
+
+const DAY = { tokens: 5, actualTokens: 5, thinkingTokens: 0, interactions: 1, modelUsage: {} };
+const TWO_DAY_CACHE = { dailyRollups: { '2026-01-01': DAY, '2026-01-02': DAY } };
+
+/** Reads an empty chat session whose Diagnostics details carry the given extra fields. */
+async function readLogData(details: object, cache?: object) {
+	const file = path.join('sessions', 'chat.json');
+	const base = { file, size: 1, modified: new Date(0).toISOString(), editorSource: 'vscode', interactions: 0 };
+	const host: SessionLogReaderHost = {
+		...createHost(),
+		findEcosystem: () => ({ buildTurns: async () => ({ turns: [] }) }) as never,
+		diagnosticsPanel: { diagnosticsCachedFiles: [{ ...base, ...details }] as never },
+		getCachedSessionData: () => cache as never,
+	};
+	return new SessionLogReader(host).getSessionLogData(file);
+}
+
+test('log data: a plain session carries no optional fields', async () => {
+	const data = await readLogData({ editorName: 'VS Code' });
+
+	assert.equal(data.editorName, 'VS Code');
+	for (const key of ['editorNote', 'parentInfo', 'childInfo', 'totalChildCount', 'project', 'activeDays', 'subAgentsStarted']) {
+		assert.equal(key in data, false, `${key} should be absent`);
+	}
+});
+
+test('log data: only Cursor sessions get the editor note', async () => {
+	assert.equal((await readLogData({ editorName: 'Cursor' })).editorNote?.items.length, 4);
+});
+
+test('log data: child sessions count as sub-agents, except the side sessions of a Claude Code project', async () => {
+	const parentInfo = { uuid: 'p', name: 'Parent' };
+	const childInfo = [{ uuid: 'c', name: 'Child' }];
+	const related = { editorName: 'VS Code', parentInfo, childInfo, totalChildCount: 3 };
+
+	const plain = await readLogData(related);
+	assert.deepEqual(plain.parentInfo, parentInfo);
+	assert.deepEqual(plain.childInfo, childInfo);
+	assert.equal(plain.totalChildCount, 3);
+	assert.equal(plain.subAgentsStarted, 3);
+
+	const claude = await readLogData({ ...related, project: { source: 'claude-code' } });
+	assert.equal(claude.totalChildCount, 3);
+	assert.equal(claude.subAgentsStarted, undefined);
+});
+
+test('log data: a Project session reads its active days from the host cache when the adapter passed none', async () => {
+	const project = { source: 'claude-code' };
+
+	assert.equal((await readLogData({ editorName: 'VS Code', project }, TWO_DAY_CACHE)).activeDays, 2);
+	assert.equal((await readLogData({ editorName: 'VS Code', project })).activeDays, undefined);
+	assert.equal('activeDays' in await readLogData({ editorName: 'VS Code' }, TWO_DAY_CACHE), false);
+});
