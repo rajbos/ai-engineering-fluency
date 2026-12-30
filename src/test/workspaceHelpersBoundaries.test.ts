@@ -57,3 +57,24 @@ test('detectVibeSessionEditorVariant: only meta.json inside a logs/session folde
 	assert.equal(detectVibeSessionEditorVariant(write('logs/session/a/other.json')), MISTRAL_VIBE_LABEL, 'not a meta.json');
 	resetVibeSessionEditorVariantCacheForTests();
 });
+
+test('detectVibeSessionEditorVariant: the variant cache is cleared on the insert after it holds exactly 50,000 entries', () => {
+	// eslint-disable-next-line @typescript-eslint/no-require-imports
+	const realFs = require('fs') as { readFileSync: unknown };
+	const realRead = realFs.readFileSync;
+	let firstRuntimePath = 'session_api';
+	realFs.readFileSync = (file: unknown, ...rest: unknown[]) =>
+		String(file).startsWith('/fake-vibe/') ? `{"runtime_path":"${String(file).includes('/logs/session/0/') ? firstRuntimePath : 'session_api'}"}` : (realRead as (...a: unknown[]) => unknown)(file, ...rest);
+	try {
+		resetVibeSessionEditorVariantCacheForTests();
+		const pathOf = (i: number): string => `/fake-vibe/logs/session/${i}/meta.json`;
+		for (let i = 0; i < 50_000; i++) { detectVibeSessionEditorVariant(pathOf(i)); }
+		firstRuntimePath = 'other';
+		assert.equal(detectVibeSessionEditorVariant(pathOf(0)), MISTRAL_VIBE_DESKTOP_LABEL, 'still cached at exactly the maximum');
+		assert.equal(detectVibeSessionEditorVariant(pathOf(50_000)), MISTRAL_VIBE_DESKTOP_LABEL, 'the 50,001st entry is inserted');
+		assert.equal(detectVibeSessionEditorVariant(pathOf(0)), MISTRAL_VIBE_LABEL, 'cache was cleared by the 50,001st insert');
+	} finally {
+		realFs.readFileSync = realRead;
+		resetVibeSessionEditorVariantCacheForTests();
+	}
+});
