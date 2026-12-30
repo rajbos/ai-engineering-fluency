@@ -12,6 +12,7 @@ import automaticToolIds from './automaticTools.json';
 import fluencyLevelDataRaw from './fluencyLevelData.json';
 import { countDelegationToolCalls } from './taskClassification';
 import { AGENT_FIRST_MIN_SHARE, agentSurfaceInteractions, computeSurfaceMix, isAgentFirstMix, type SurfaceMix } from './surfaceProfile';
+import { techHubTipVideo } from './techHubLinks';
 
 /** Set of tool IDs that Copilot uses autonomously (reading files, searching, etc.).
  *  These are excluded from fluency scoring since the user doesn't configure them. */
@@ -243,28 +244,28 @@ function _peQualifiesForStage4(totalInteractions: number, hasAgentMode: boolean,
 /** Tips are written for the surface the user spends most of their time on: slash commands only exist on some. */
 type PeTipInputs = { hasAgentMode: boolean; hasModelSwitching: boolean; structuredSignals: number; autoUsageRatio: number; agentFirst: boolean };
 
-const PE_AGENT_FIRST_STRUCTURE_TIP = 'Package repeatable prompts as [skills](https://code.visualstudio.com/docs/copilot/customization/agent-skills), and use plan mode or a custom agent to structure bigger tasks';
+const PE_AGENT_FIRST_STRUCTURE_TIP = 'Package repeatable prompts as [skills](https://code.visualstudio.com/docs/agent-customization/agent-skills), and use plan mode or a custom agent to structure bigger tasks — ' + techHubTipVideo('planMode');
 
 function _buildPeTipsForStage3(i: PeTipInputs, T: { stage3MinSlashCommands: number }): string[] {
 	const tips: string[] = [];
-	if (!i.hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-file changes — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
+	if (!i.hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/agents/overview) for multi-file changes — ' + techHubTipVideo('agentMode')); }
 	if (i.structuredSignals < T.stage3MinSlashCommands) {
 		tips.push(i.agentFirst
 			? PE_AGENT_FIRST_STRUCTURE_TIP
-			: 'Use [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /fix, or /tests to give structured prompts');
+			: 'Use [slash commands](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) like /explain, /fix, or /tests to give structured prompts');
 	}
 	return tips;
 }
 
 function _buildPeTipsForStage4(i: PeTipInputs, T: { stage3MinSlashCommands: number; stage4MinSlashCommands: number }): string[] {
 	const tips: string[] = [];
-	if (!i.hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for autonomous, multi-step coding tasks'); }
-	if (!i.hasModelSwitching) { tips.push('Experiment with [different models](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_choose-a-language-model) for different tasks - use fast models for simple queries and reasoning models for complex problems — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection)'); }
-	if (i.autoUsageRatio === 0) { tips.push('Try the Auto model for cost-sensitive tasks so Copilot can pick the most efficient model for you'); }
-	else if (i.autoUsageRatio < 0.5) { tips.push('Use the Auto model more often when you want Copilot to balance quality and cost for you'); }
+	if (!i.hasAgentMode) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/agents/overview) for autonomous, multi-step coding tasks'); }
+	if (!i.hasModelSwitching) { tips.push('Experiment with [different models](https://code.visualstudio.com/docs/agent-customization/language-models) for different tasks - use fast models for simple queries and reasoning models for complex problems — ' + techHubTipVideo('modelSelection')); }
+	if (i.autoUsageRatio === 0) { tips.push('Try the Auto model for cost-sensitive tasks so Copilot can pick the most efficient model for you — ' + techHubTipVideo('autoModel')); }
+	else if (i.autoUsageRatio < 0.5) { tips.push('Use the Auto model more often when you want Copilot to balance quality and cost for you — ' + techHubTipVideo('autoModel')); }
 	if (i.structuredSignals < T.stage4MinSlashCommands && i.hasAgentMode && i.hasModelSwitching) {
 		// On agent-first surfaces the Stage 3 tip already says this when the count is below its bar.
-		if (!i.agentFirst) { tips.push('Explore more [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /tests, or /doc to diversify your prompting'); }
+		if (!i.agentFirst) { tips.push('Explore more [slash commands](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) like /explain, /tests, or /doc to diversify your prompting'); }
 		else if (i.structuredSignals >= T.stage3MinSlashCommands) { tips.push(PE_AGENT_FIRST_STRUCTURE_TIP); }
 	}
 	return tips;
@@ -273,7 +274,7 @@ function _buildPeTipsForStage4(i: PeTipInputs, T: { stage3MinSlashCommands: numb
 function _buildPeTips(stage: Stage, i: PeTipInputs): string[] {
 	const T = STAGE_THRESHOLDS.promptEngineering;
 	const tips: string[] = [];
-	if (stage < 2) { tips.push('Try asking Copilot a question using the Chat panel — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)'); }
+	if (stage < 2) { tips.push('Try asking Copilot a question using the Chat panel — ' + techHubTipVideo('chatInIde')); }
 	if (stage < 3) { tips.push(..._buildPeTipsForStage3(i, T)); }
 	if (stage < 4) {
 		const stage4Tips = _buildPeTipsForStage4(i, T);
@@ -420,7 +421,7 @@ function _buildCeStage4Tip(refs: UsageAnalysisPeriod['contextReferences'], usedR
 		if (refsStillNeeded > 0) { gapParts.push(`${fmt(totalContextRefs)} of ${T.stage4MinTotalRefs} total references`); }
 		return _ceFormatGapTip(gapParts, allTypesNotUsed);
 	}
-	return _ceFormatSpecializedTip(specializedItems, '[specialized context variables](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts)');
+	return _ceFormatSpecializedTip(specializedItems, '[specialized context variables](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts)');
 }
 
 function _pushCeEvidence(evidence: string[], count: number, label: string): void {
@@ -574,8 +575,8 @@ function _ceSignalsFromPeriod(p: UsageAnalysisPeriod, matrix: WorkspaceCustomiza
 
 function _ceExplicitTips(refs: UsageAnalysisPeriod['contextReferences'], stage: Stage, usedRefTypeCount: number, totalContextRefs: number): string[] {
 	const tips: string[] = [];
-	if (stage < 2) { tips.push('Try adding [#file or #selection](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) references to give Copilot more context'); }
-	if (stage < 3) { tips.push('Explore [@workspace, #codebase, and @terminal](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) for broader context'); }
+	if (stage < 2) { tips.push('Try adding [#file or #selection](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) references to give Copilot more context'); }
+	if (stage < 3) { tips.push('Explore [@workspace, #codebase, and @terminal](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) for broader context — ' + techHubTipVideo('contextEngineering')); }
 	if (stage < 4) {
 		const tip = _buildCeStage4Tip(refs, usedRefTypeCount, totalContextRefs);
 		if (tip) { tips.push(tip); }
@@ -651,9 +652,9 @@ function _agApplyDelegationBooster(
 
 function _agBuildTips(stage: Stage): string[] {
 	const tips: string[] = [];
-	if (stage < 2) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) — it can run terminal commands, edit files, and explore your codebase autonomously — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
-	if (stage < 3) { tips.push('Use [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-step tasks; let it chain tools like file search, terminal, and code edits — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
-	if (stage < 4) { tips.push('Try [multi-agent orchestration](https://code.visualstudio.com/docs/copilot/agents/overview): start child sessions from a parent session to run multiple agents in parallel on independent sub-tasks'); }
+	if (stage < 2) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/agents/overview) — it can run terminal commands, edit files, and explore your codebase autonomously — ' + techHubTipVideo('agentMode')); }
+	if (stage < 3) { tips.push('Use [agent mode](https://code.visualstudio.com/docs/agents/overview) for multi-step tasks; let it chain tools like file search, terminal, and code edits — ' + techHubTipVideo('moreFromAgents')); }
+	if (stage < 4) { tips.push('Try [multi-agent orchestration](https://code.visualstudio.com/docs/agents/overview): start child sessions from a parent session to run multiple agents in parallel on independent sub-tasks — ' + techHubTipVideo('subagents')); }
 	return tips;
 }
 
@@ -738,14 +739,14 @@ function _scoreAgentic(p: UsageAnalysisPeriod): CategoryScore {
 
 function _tuBuildTips(stage: Stage, mcpServers: string[], isMCPDisabled?: boolean): string[] {
 	const tips: string[] = [];
-	if (stage < 2) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) to let Copilot use built-in tools for file operations and terminal commands — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
+	if (stage < 2) { tips.push('Try [agent mode](https://code.visualstudio.com/docs/agents/overview) to let Copilot use built-in tools for file operations and terminal commands — ' + techHubTipVideo('agentMode')); }
 	if (stage < 3) {
-		if (mcpServers.length === 0 && !isMCPDisabled) { tips.push('Set up [MCP servers](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) to connect Copilot to external tools (databases, APIs, cloud services) — [▶ MCP with Azure and GitHub](https://tech.hub.ms/github-copilot/videos/mcp-with-azure-and-github)'); }
-		else if (mcpServers.length > 0) { tips.push('Explore [GitHub integrations](https://code.visualstudio.com/docs/copilot/agents/agent-tools) and advanced tools like editFiles and run_in_terminal'); }
+		if (mcpServers.length === 0 && !isMCPDisabled) { tips.push('Set up [MCP servers](https://code.visualstudio.com/docs/agent-customization/mcp-servers) to connect Copilot to external tools (databases, APIs, cloud services) — ' + techHubTipVideo('mcpWithAzureAndGitHub')); }
+		else if (mcpServers.length > 0) { tips.push('Explore [GitHub integrations](https://code.visualstudio.com/docs/agents/run/tools) and advanced tools like editFiles and run_in_terminal'); }
 	}
 	if (stage < 4) {
-		if (mcpServers.length === 1) { tips.push('Add more [MCP servers](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) to expand Copilot\'s capabilities - check the VS Code MCP registry — [▶ MCP with Azure and GitHub](https://tech.hub.ms/github-copilot/videos/mcp-with-azure-and-github)'); }
-		else if (mcpServers.length === 0 && !isMCPDisabled) { tips.push('Explore the [VS Code MCP registry](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) for tools that integrate with your workflow'); }
+		if (mcpServers.length === 1) { tips.push('Add more [MCP servers](https://code.visualstudio.com/docs/agent-customization/mcp-servers) to expand Copilot\'s capabilities - check the VS Code MCP registry — ' + techHubTipVideo('dailyMcpServers')); }
+		else if (mcpServers.length === 0 && !isMCPDisabled) { tips.push('Explore the [VS Code MCP registry](https://code.visualstudio.com/docs/agent-customization/mcp-servers) for tools that integrate with your workflow'); }
 		else if (mcpServers.length > 0) { tips.push('You\'re using multiple MCP servers - keep exploring advanced tool combinations'); }
 	}
 	return tips;
@@ -859,9 +860,9 @@ export function topReposMissingCustomization(matrix: WorkspaceCustomizationMatri
 function _buildCustomizationStage4Tip(matrix: WorkspaceCustomizationMatrix | undefined, totalRepos: number, reposWithCustomization: number): string {
 	const uncustomized = totalRepos - reposWithCustomization;
 	if (uncustomized === 0) {
-		return 'All repos customized! Keep instructions up to date and add [skill files](https://code.visualstudio.com/docs/copilot/customization/agent-skills) or [MCP server configs](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) for deeper integration';
+		return 'All repos customized! Keep instructions up to date and add [skill files](https://code.visualstudio.com/docs/agent-customization/agent-skills) or [MCP server configs](https://code.visualstudio.com/docs/agent-customization/mcp-servers) for deeper integration';
 	}
-	const summaryTip = `${fmt(uncustomized)} repo${uncustomized === 1 ? '' : 's'} still missing customization — add [instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions), [agents.md](https://code.visualstudio.com/docs/copilot/customization/custom-instructions), or [MCP configs](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) for full coverage.`;
+	const summaryTip = `${fmt(uncustomized)} repo${uncustomized === 1 ? '' : 's'} still missing customization — add [instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions), [agents.md](https://code.visualstudio.com/docs/agent-customization/custom-instructions), or [MCP configs](https://code.visualstudio.com/docs/agent-customization/mcp-servers) for full coverage.`;
 	const prioritizedMissingRepos = topReposMissingCustomization(matrix);
 	if (prioritizedMissingRepos.length === 0) { return summaryTip; }
 	const repoLines = prioritizedMissingRepos.map(row =>
@@ -886,10 +887,10 @@ function _cuComputeStage(
 function _cuBuildTips(stage: Stage, totalRepos: number, reposWithCustomization: number): string[] {
 	const tips: string[] = [];
 	const uncustomized = totalRepos - reposWithCustomization;
-	if (stage < 2) { tips.push('Create a [.github/copilot-instructions.md](https://code.visualstudio.com/docs/copilot/customization/custom-instructions) or [CLAUDE.md](https://docs.anthropic.com/en/docs/claude-code/memory) file with project-specific guidelines — [▶ User Instructions video](https://tech.hub.ms/github-copilot/videos/user-instructions)'); }
-	if (stage < 3) { tips.push('Add [custom instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions) to more repositories to standardize your Copilot experience — [▶ User Instructions video](https://tech.hub.ms/github-copilot/videos/user-instructions)'); }
-	if (stage < 4 && uncustomized > 0) { tips.push(`${fmt(reposWithCustomization)} of ${fmt(totalRepos)} repos have customization — add [instructions and agents.md](https://code.visualstudio.com/docs/copilot/customization/custom-instructions) to the remaining ${fmt(uncustomized)} repo${uncustomized === 1 ? '' : 's'} for Stage 4`); }
-	else if (stage < 4) { tips.push('Aim for consistent customization across all projects with [instructions and agents.md](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)'); }
+	if (stage < 2) { tips.push('Create a [.github/copilot-instructions.md](https://code.visualstudio.com/docs/agent-customization/custom-instructions) or [CLAUDE.md](https://code.claude.com/docs/en/memory) file with project-specific guidelines — ' + techHubTipVideo('customInstructions')); }
+	if (stage < 3) { tips.push('Add [custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions) to more repositories to standardize your Copilot experience — ' + techHubTipVideo('customizationCompared')); }
+	if (stage < 4 && uncustomized > 0) { tips.push(`${fmt(reposWithCustomization)} of ${fmt(totalRepos)} repos have customization — add [instructions and agents.md](https://code.visualstudio.com/docs/agent-customization/custom-instructions) to the remaining ${fmt(uncustomized)} repo${uncustomized === 1 ? '' : 's'} for Stage 4`); }
+	else if (stage < 4) { tips.push('Aim for consistent customization across all projects with [instructions and agents.md](https://code.visualstudio.com/docs/agent-customization/custom-instructions)'); }
 	return tips;
 }
 
@@ -1008,7 +1009,7 @@ function _wiAgentFirstTips(stage: Stage, modesUsed: number, ctx: ContextAssessme
 }
 
 const WI_PERSONAL_TIP_TEXT = {
-	useMore: 'Use AI more regularly - even for quick questions — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)',
+	useMore: 'Use AI more regularly - even for quick questions — ' + techHubTipVideo('chatInIde'),
 	everyTask: 'Make AI part of every coding task: planning, coding, testing, and reviewing',
 };
 
@@ -1017,11 +1018,11 @@ function _wiBuildTips(stage: Stage, modesUsed: number, totalContextRefs: number,
 	const tips: string[] = [];
 	if (stage < 2) { tips.push(WI_PERSONAL_TIP_TEXT.useMore); }
 	if (stage < 3) {
-		if (modesUsed < T.stage3MinModesUsed) { tips.push('Combine [ask mode with agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) in your daily workflow — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)'); }
-		if (totalContextRefs < T.hasExplicitContextMinRefs) { tips.push('Use explicit [context references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like #file, @workspace, and #selection'); }
+		if (modesUsed < T.stage3MinModesUsed) { tips.push('Combine [ask mode with agent mode](https://code.visualstudio.com/docs/agents/overview) in your daily workflow — ' + techHubTipVideo('agentMode')); }
+		if (totalContextRefs < T.hasExplicitContextMinRefs) { tips.push('Use explicit [context references](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) like #file, @workspace, and #selection'); }
 	}
 	if (stage < 4) {
-		if (totalContextRefs < T.stage3MinContextRefs) { tips.push('Make explicit context a habit - use [#file, @workspace, and other references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) consistently'); }
+		if (totalContextRefs < T.stage3MinContextRefs) { tips.push('Make explicit context a habit - use [#file, @workspace, and other references](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) consistently'); }
 		tips.push(WI_PERSONAL_TIP_TEXT.everyTask);
 	}
 	return tips;

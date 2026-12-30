@@ -2128,6 +2128,9 @@ export interface EvaluatedInsight {
   /** Optional second action, rendered alongside the primary one (e.g. an alternate next step). */
   secondaryActionLabel?: string;
   secondaryActionCommand?: string;
+  /** Page that explains how to act on the insight, and the localized text of the link to it. */
+  learnMoreUrl?: string;
+  learnMoreLabel?: string;
   status: InsightStatus;
   /** When true, this insight may also be surfaced as a VS Code toast notification. */
   allowToast?: boolean;

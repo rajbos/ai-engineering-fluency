@@ -13,7 +13,7 @@
           "No structured prompting (slash commands, skills, plan mode, custom agents) or agent mode usage"
         ],
         "tips": [
-          "Try asking AI a question using the Chat panel — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)",
+          "Try asking AI a question using the Chat panel — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Start with simple queries to get familiar with the interface"
         ]
       },
@@ -27,8 +27,8 @@
           "Beginning to use structured prompting (slash commands, skills, plan mode, custom agents) or agent mode"
         ],
         "tips": [
-          "Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-file changes — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)",
-          "Use [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /fix, or /tests to give structured prompts",
+          "Try [agent mode](https://code.visualstudio.com/docs/agents/overview) for multi-file changes — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
+          "Use [slash commands](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) like /explain, /fix, or /tests to give structured prompts",
           "Experiment with multi-turn conversations to refine responses"
         ]
       },
@@ -43,9 +43,9 @@
           "Shows model switching awareness (mixed-tier sessions)"
         ],
         "tips": [
-          "Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for autonomous, multi-step coding tasks",
-          "Experiment with [different models](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_choose-a-language-model) for different tasks - use fast models for simple queries and reasoning models for complex problems — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection)",
-          "Explore more [slash commands](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like /explain, /tests, or /doc to diversify your prompting"
+          "Try [agent mode](https://code.visualstudio.com/docs/agents/overview) for autonomous, multi-step coding tasks",
+          "Experiment with [different models](https://code.visualstudio.com/docs/agent-customization/language-models) for different tasks - use fast models for simple queries and reasoning models for complex problems — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
+          "Explore more [slash commands](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) like /explain, /tests, or /doc to diversify your prompting"
         ]
       },
       {
@@ -60,7 +60,7 @@
         ],
         "tips": [
           "You're at the highest level!",
-          "Continue exploring advanced combinations of models, modes, and commands"
+          "Continue exploring advanced combinations of models, modes, and commands — see all [GitHub Copilot features](https://tech.hub.ms/github-copilot/features?utm_source=ai-engineering-fluency&utm_medium=scoring-guide) for ones you have not tried"
         ]
       }
     ]
@@ -78,7 +78,7 @@
           "On agent-first surfaces (Copilot app, CLIs, Claude Code, Cursor, …): no context lever used"
         ],
         "tips": [
-          "Try adding [#file or #selection](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) references to give Copilot more context",
+          "Try adding [#file or #selection](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) references to give Copilot more context",
           "Start with #file to reference specific files in your prompts"
         ]
       },
@@ -92,7 +92,7 @@
           "On agent-first surfaces: at least 1 context lever (instructions files, skills or prompt files, MCP servers, sub-agent delegation, attached files or images)"
         ],
         "tips": [
-          "Explore [@workspace, #codebase, and @terminal](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) for broader context",
+          "Explore [@workspace, #codebase, and @terminal](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) for broader context — [▶ Customizing Copilot with context engineering video](https://tech.hub.ms/github-copilot/videos/your-codebase-your-rules-customizing-copilot-with-context-engineering?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Try combining multiple context types in a single query"
         ]
       },
@@ -108,7 +108,7 @@
           "The two are combined by the share of interactions on each kind of surface"
         ],
         "tips": [
-          "Try [image attachments](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts), #changes, #problemsPanel, and other specialized context variables",
+          "Try [image attachments](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts), #changes, #problemsPanel, and other specialized context variables",
           "Experiment with @terminal and @vscode for IDE-level context"
         ]
       },
@@ -125,7 +125,7 @@
         ],
         "tips": [
           "You're at the highest level!",
-          "Continue mastering context engineering for optimal results"
+          "Continue mastering context engineering for optimal results — [▶ Better results, fewer tokens video](https://tech.hub.ms/github-copilot/videos/optimizing-github-copilot-better-results-fewer-tokens?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)"
         ]
       }
     ]
@@ -144,7 +144,7 @@
           "Not using multi-file or agentic capabilities"
         ],
         "tips": [
-          "Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) — it can run terminal commands, edit files, and explore your codebase autonomously — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)",
+          "Try [agent mode](https://code.visualstudio.com/docs/agents/overview) — it can run terminal commands, edit files, and explore your codebase autonomously — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Start with simple tasks to see how agent mode works"
         ]
       },
@@ -157,7 +157,7 @@
           "At least 1 multi-file edit session"
         ],
         "tips": [
-          "Use [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for multi-step tasks; let it chain tools like file search, terminal, and code edits — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)",
+          "Use [agent mode](https://code.visualstudio.com/docs/agents/overview) for multi-step tasks; let it chain tools like file search, terminal, and code edits — [▶ Get more from your agents video](https://tech.hub.ms/github-copilot/videos/get-more-from-your-agents-in-vs-code?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Use agent mode for focused, multi-step code changes"
         ]
       },
@@ -170,8 +170,8 @@
           "Average 3+ files per edit session"
         ],
         "tips": [
-          "Tackle complex refactoring or debugging tasks in [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) for deeper autonomous workflows",
-          "Let agent mode handle multi-step tasks that span multiple files — [▶ Multi-file Edits video](https://tech.hub.ms/github-copilot/videos/multi-file-edits)"
+          "Tackle complex refactoring or debugging tasks in [agent mode](https://code.visualstudio.com/docs/agents/overview) for deeper autonomous workflows",
+          "Let agent mode handle multi-step tasks that span multiple files — [▶ Subagents in VS Code video](https://tech.hub.ms/github-copilot/videos/subagents-in-vs-code-parallel-execution-and-context-isolation-explained?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)"
         ]
       },
       {
@@ -185,7 +185,7 @@
         ],
         "tips": [
           "You're at the highest level!",
-          "Continue leveraging agent mode for complex, multi-step workflows"
+          "Continue leveraging agent mode for complex, multi-step workflows — [▶ Subagents in VS Code video](https://tech.hub.ms/github-copilot/videos/subagents-in-vs-code-parallel-execution-and-context-isolation-explained?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)"
         ]
       }
     ]
@@ -204,7 +204,7 @@
           "No workspace agent sessions"
         ],
         "tips": [
-          "Try [agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) to let Copilot use built-in tools for file operations and terminal commands — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)",
+          "Try [agent mode](https://code.visualstudio.com/docs/agents/overview) to let Copilot use built-in tools for file operations and terminal commands — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Explore the built-in tools available in agent mode"
         ]
       },
@@ -217,8 +217,8 @@
           "Automatic tools (file reads, searches, error checks) do not count"
         ],
         "tips": [
-          "Set up [MCP servers](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) to connect Copilot to external tools (databases, APIs, cloud services) — [▶ MCP with Azure and GitHub](https://tech.hub.ms/github-copilot/videos/mcp-with-azure-and-github)",
-          "Explore [GitHub integrations](https://code.visualstudio.com/docs/copilot/agents/agent-tools) and advanced tools like editFiles and run_in_terminal"
+          "Set up [MCP servers](https://code.visualstudio.com/docs/agent-customization/mcp-servers) to connect Copilot to external tools (databases, APIs, cloud services) — [▶ MCP with Azure and GitHub video](https://tech.hub.ms/github-copilot/videos/mcp-with-azure-and-github?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
+          "Explore [GitHub integrations](https://code.visualstudio.com/docs/agents/run/tools) and advanced tools like editFiles and run_in_terminal"
         ]
       },
       {
@@ -231,7 +231,7 @@
           "Using at least 1 MCP server"
         ],
         "tips": [
-          "Add more [MCP servers](https://code.visualstudio.com/docs/copilot/customization/mcp-servers) to expand Copilot's capabilities - check the VS Code MCP registry — [▶ MCP with Azure and GitHub](https://tech.hub.ms/github-copilot/videos/mcp-with-azure-and-github)",
+          "Add more [MCP servers](https://code.visualstudio.com/docs/agent-customization/mcp-servers) to expand Copilot's capabilities - check the VS Code MCP registry — [▶ 3 MCP servers I use daily video](https://tech.hub.ms/github-copilot/videos/3-mcp-servers-i-use-daily-in-vs-code?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Explore advanced tool combinations for complex workflows"
         ]
       },
@@ -245,7 +245,7 @@
         ],
         "tips": [
           "You're at the highest level!",
-          "Keep exploring advanced tool combinations and new MCP servers"
+          "Keep exploring advanced tool combinations and new MCP servers — for example the [Tech Hub MCP server](https://tech.hub.ms/mcp?utm_source=ai-engineering-fluency&utm_medium=scoring-guide), which brings the latest Copilot and AI news to your agent"
         ]
       }
     ]
@@ -263,7 +263,7 @@
           "Using fewer than 3 different models"
         ],
         "tips": [
-          "Create a [.github/copilot-instructions.md](https://code.visualstudio.com/docs/copilot/customization/custom-instructions) or [CLAUDE.md](https://docs.anthropic.com/en/docs/claude-code/memory) file with project-specific guidelines — [▶ User Instructions video](https://tech.hub.ms/github-copilot/videos/user-instructions)",
+          "Create a [.github/copilot-instructions.md](https://code.visualstudio.com/docs/agent-customization/custom-instructions) or [CLAUDE.md](https://code.claude.com/docs/en/memory) file with project-specific guidelines — [▶ Custom Instructions video](https://tech.hub.ms/github-copilot/videos/custom-instructions-how-i-really-made-copilot-listen-ep-2-of-8?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Start customizing Copilot or Claude Code for your workflow"
         ]
       },
@@ -275,8 +275,8 @@
           "At least 1 repository with custom instructions or agents.md"
         ],
         "tips": [
-          "Add [custom instructions](https://code.visualstudio.com/docs/copilot/customization/custom-instructions) to more repositories to standardize your Copilot experience — [▶ User Instructions video](https://tech.hub.ms/github-copilot/videos/user-instructions)",
-          "Experiment with [different models](https://tech.hub.ms/github-copilot/videos/model-selection) for different tasks"
+          "Add [custom instructions](https://code.visualstudio.com/docs/agent-customization/custom-instructions) to more repositories to standardize your Copilot experience — [▶ Instructions vs skills vs hooks video](https://tech.hub.ms/github-copilot/videos/instructions-vs-skills-vs-hooks-more-explained-by-copilot-itself-ep-7-of-8?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
+          "Experiment with [different models](https://tech.hub.ms/github-copilot/videos/model-selection?utm_source=ai-engineering-fluency&utm_medium=scoring-guide) for different tasks"
         ]
       },
       {
@@ -288,8 +288,8 @@
           "Using 3+ different models strategically"
         ],
         "tips": [
-          "Aim for consistent customization across all projects with [instructions and agents.md](https://code.visualstudio.com/docs/copilot/customization/custom-instructions)",
-          "Explore 5+ models to match tasks with optimal model capabilities — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection)"
+          "Aim for consistent customization across all projects with [instructions and agents.md](https://code.visualstudio.com/docs/agent-customization/custom-instructions)",
+          "Explore 5+ models to match tasks with optimal model capabilities — [▶ Model selection video](https://tech.hub.ms/github-copilot/videos/model-selection?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)"
         ]
       },
       {
@@ -302,7 +302,7 @@
         ],
         "tips": [
           "You're at the highest level!",
-          "Continue refining your customization strategy"
+          "Continue refining your customization strategy — [▶ Instructions vs skills vs hooks video](https://tech.hub.ms/github-copilot/videos/instructions-vs-skills-vs-hooks-more-explained-by-copilot-itself-ep-7-of-8?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)"
         ]
       }
     ]
@@ -321,7 +321,7 @@
           "Fewer than 10 explicit context references"
         ],
         "tips": [
-          "Use Copilot more regularly - even for quick questions — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide)",
+          "Use Copilot more regularly - even for quick questions — [▶ Chat in IDE video](https://tech.hub.ms/github-copilot/videos/chat-in-ide?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
           "Make Copilot part of your daily coding routine"
         ]
       },
@@ -334,8 +334,8 @@
           "50%+ code block apply rate"
         ],
         "tips": [
-          "Combine [ask mode with agent mode](https://code.visualstudio.com/docs/copilot/agents/overview) in your daily workflow — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode)",
-          "Use explicit [context references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) like #file, @workspace, and #selection"
+          "Combine [ask mode with agent mode](https://code.visualstudio.com/docs/agents/overview) in your daily workflow — [▶ Agent Mode video](https://tech.hub.ms/github-copilot/videos/agent-mode?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)",
+          "Use explicit [context references](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) like #file, @workspace, and #selection"
         ]
       },
       {
@@ -348,7 +348,7 @@
           "Mostly on agent-first surfaces with 3+ context levers in use"
         ],
         "tips": [
-          "Make explicit context a habit - use [#file, @workspace, and other references](https://code.visualstudio.com/docs/copilot/chat/copilot-chat#_add-context-to-your-prompts) consistently",
+          "Make explicit context a habit - use [#file, @workspace, and other references](https://code.visualstudio.com/docs/chat/chat-overview#_add-context-to-your-prompts) consistently",
           "Make Copilot part of every coding task: planning, coding, testing, and reviewing"
         ]
       },
@@ -364,7 +364,7 @@
         ],
         "tips": [
           "You're at the highest level!",
-          "Continue integrating Copilot into every aspect of your development workflow"
+          "Continue integrating Copilot into every aspect of your development workflow — keep up with the [VS Code updates](https://tech.hub.ms/github-copilot/vscode-updates?utm_source=ai-engineering-fluency&utm_medium=scoring-guide) and [weekly roundups](https://tech.hub.ms/github-copilot/roundups?utm_source=ai-engineering-fluency&utm_medium=scoring-guide)"
         ]
       }
     ]

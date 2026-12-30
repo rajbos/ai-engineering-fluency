@@ -203,6 +203,7 @@
   "share.score.description": "Share your progress with the community and inspire others to level up their AI engineering skills!",
   "share.score.overallLabel": "Overall AI Engineering Fluency",
   "share.score.tagline": "Track your AI usage with AI Engineering Fluency",
+  "maturity.keepLearning.title": "Keep learning on Tech Hub",
   "share.score.summary": "My AI Engineering Fluency Score — {0}. {1}. Based on the last 30 days. #AIEngineeringFluency",
   "share.export.button": "Export",
   "share.export.png": "Export as PNG Image",

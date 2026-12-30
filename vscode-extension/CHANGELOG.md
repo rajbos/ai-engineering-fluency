@@ -4,6 +4,13 @@ All notable changes to the VS Code extension will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+- Usage Analysis → Coaching → Insights: insights that ask you to change something now link to a Tech Hub (tech.hub.ms) page about it, for example how to use fewer tokens when your chats run long
+- Fluency Score has a **Keep learning on Tech Hub** section, and the Stage 4 tips in the scoring guide now link to what to look at next
+
+### Changed
+- Fluency tips link to newer Tech Hub videos, and VS Code documentation links go to the current pages. Tech Hub links carry a tag that says they came from this extension and from which screen, nothing about you or your usage
+
 ## [0.23.0] - 2026-12-29
 
 ### Features
