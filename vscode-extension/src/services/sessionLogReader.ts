@@ -142,31 +142,28 @@ export class SessionLogReader {
 		/** Extras only the CLI JSONL path can supply; every other caller leaves them out. */
 		extras: { subAgentsStarted?: number; hydraFusion?: HydraFusionSummary } = {}
 	): SessionLogData {
-		const editorName = details.editorName || (eco && sessionFile ? getEcosystemDisplayName(eco, sessionFile) : details.editorSource);
+		const editorName = resolveEditorName(details, eco, sessionFile);
 		const actualTokens = ecoActualTokens ?? sessionCache?.actualTokens ?? 0;
-		const editorNote = editorName === 'Cursor' ? {
-			items: [
-				'Token counts reflect the context window size at the last request (contextTokensUsed), not cumulative per-turn billing.',
-				'Output tokens are not stored locally — Cursor proxies all AI calls through its backend.',
-				'Per-turn input/output token breakdown is unavailable (shown as 0).',
-				'For accurate billing data, check the Cursor dashboard at cursor.com/settings.',
-			],
-		} : undefined;
 		attachEstimatedTurnCosts(turns, this.host.modelPricing, getPricingSourceForEditor(editorName));
 		return {
 			file: details.file, title: details.title || null, editorSource: details.editorSource,
 			editorName, size: details.size, modified: details.modified, interactions: details.interactions,
 			contextReferences: details.contextReferences, firstInteraction: details.firstInteraction,
 			lastInteraction: details.lastInteraction, turns, usageAnalysis, actualTokens,
-			...(editorNote ? { editorNote } : {}),
-			...(details.parentInfo ? { parentInfo: details.parentInfo } : {}),
-			...(details.childInfo ? { childInfo: details.childInfo, totalChildCount: details.totalChildCount } : {}),
-			// Adapter-built sessions (session-store.db#...) pass no cache here, so read it for the day count.
-			...(details.project ? { project: details.project, activeDays: lifetimeActiveDays(sessionCache ?? this.host.getCachedSessionData(details.file) ?? {}) || undefined } : {}),
+			...buildEditorNoteField(editorName),
+			...buildHierarchyFields(details),
+			...this.buildProjectFields(details, sessionCache),
 			...(extras.hydraFusion ? { hydraFusion: extras.hydraFusion } : {}),
-			// A Claude Code project's children are side sessions, not sub-agents: never count them as such.
-			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? ((details.totalChildCount ?? 0) > 0 && details.project?.source !== 'claude-code' ? details.totalChildCount : undefined)),
+			...this.buildLogDataCacheFields(sessionCache, extras.subAgentsStarted ?? countChildSubAgents(details)),
 		};
+	}
+
+	/** The session's Project and its active days; empty for a session outside any Project. */
+	private buildProjectFields(details: SessionFileDetails, sessionCache: SessionFileCache | null | undefined): Pick<SessionLogData, 'project' | 'activeDays'> {
+		if (!details.project) { return {}; }
+		// Adapter-built sessions (session-store.db#...) pass no cache here, so read it for the day count.
+		const cache = sessionCache ?? this.host.getCachedSessionData(details.file) ?? {};
+		return { project: details.project, activeDays: lifetimeActiveDays(cache) || undefined };
 	}
 
 	/**
@@ -259,6 +256,43 @@ export class SessionLogReader {
 	createEmptyContextRefs(): ContextReferenceUsage {
 		return _createEmptyContextRefs();
 	}
+}
+
+function resolveEditorName(details: SessionFileDetails, eco: IEcosystemAdapter | null | undefined, sessionFile: string | undefined): string {
+	if (details.editorName) { return details.editorName; }
+	return eco && sessionFile ? getEcosystemDisplayName(eco, sessionFile) : details.editorSource;
+}
+
+/** The info panel for editors whose local data is incomplete; empty for every other editor. */
+function buildEditorNoteField(editorName: string): Pick<SessionLogData, 'editorNote'> {
+	if (editorName !== 'Cursor') { return {}; }
+	return {
+		editorNote: {
+			items: [
+				'Token counts reflect the context window size at the last request (contextTokensUsed), not cumulative per-turn billing.',
+				'Output tokens are not stored locally — Cursor proxies all AI calls through its backend.',
+				'Per-turn input/output token breakdown is unavailable (shown as 0).',
+				'For accurate billing data, check the Cursor dashboard at cursor.com/settings.',
+			],
+		},
+	};
+}
+
+/** The session's parent and child sessions, each present only when known. */
+function buildHierarchyFields(details: SessionFileDetails): Pick<SessionLogData, 'parentInfo' | 'childInfo' | 'totalChildCount'> {
+	return {
+		...(details.parentInfo ? { parentInfo: details.parentInfo } : {}),
+		...(details.childInfo ? { childInfo: details.childInfo, totalChildCount: details.totalChildCount } : {}),
+	};
+}
+
+/**
+ * The sub-agent count implied by the session's children; undefined when it has none.
+ * A Claude Code project's children are side sessions, not sub-agents: never count them as such.
+ */
+function countChildSubAgents(details: SessionFileDetails): number | undefined {
+	if (details.project?.source === 'claude-code') { return undefined; }
+	return (details.totalChildCount ?? 0) > 0 ? details.totalChildCount : undefined;
 }
 
 /**
