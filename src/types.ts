@@ -1376,6 +1376,11 @@ export interface CopilotProjectRecord {
   reasoningTokens: number;
   /** From the app's own nano-AIU counter. */
   exactCostUsd?: number;
+  /**
+   * Agent Merge part of `exactCostUsd` (`total_agent_merge_nano_aiu`). A breakdown: already
+   * inside `exactCostUsd`, never to be added to it.
+   */
+  agentMergeCostUsd?: number;
   contextCurrentTokens?: number;
   contextWindowLimit?: number;
   /** Results child sessions handed back to the coordinator. */
@@ -1406,6 +1411,8 @@ export interface CopilotProjectInsight {
   interactions: number;
   totalTokens: number;
   costUsd: number;
+  /** Agent Merge part of `costUsd` when data.db reports it (a breakdown, not an addition). */
+  agentMergeCostUsd?: number;
   /** Automatic context compactions in the coordinator session. */
   compactions: number;
   contextCurrentTokens?: number;
