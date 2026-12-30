@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """
-Check whether total downloads/installs across all distribution channels have
-crossed a new milestone (a multiple of MILESTONE_STEP), and if so, prepare an
-issue body announcing it.
+Check whether total INSTALLS have crossed a new milestone (a multiple of
+MILESTONE_STEP), and if so, prepare an issue body announcing it.
 
-Sources checked (the same ones the README badges report on):
-  - VS Code Marketplace installs   (RobBos.ai-engineering-fluency)
-  - Open VSX downloads             (RobBos.ai-engineering-fluency)
-  - JetBrains Marketplace downloads (plugin id 31580)
-  - Visual Studio Marketplace installs (RobBos.AIEngineeringFluency)
-  - npm downloads (all-time)       (@rajbos/ai-engineering-fluency)
+Not every channel reports installs. Open VSX's `downloadCount` counts package
+downloads (updates, mirrors and automated fetches included, not distinct
+users), JetBrains and npm also report downloads. Only channels whose count is
+a real install count feed the milestone trigger; the rest are listed in the
+issue as informational "downloads" and never added to the trigger number.
+
+Sources (kind: installs | downloads; only "installs" counts toward the trigger):
+  - VS Code Marketplace installs        (RobBos.ai-engineering-fluency)
+  - Visual Studio Marketplace installs  (RobBos.AIEngineeringFluency)
+  - Open VSX downloads                  (RobBos.ai-engineering-fluency)
+  - JetBrains Marketplace downloads     (plugin id 31580)
+  - npm downloads (all-time)            (@rajbos/ai-engineering-fluency)
 
 The last milestone we already announced is read from a small JSON state file
 (restored by the workflow from a GitHub Actions cache) so we only fire once
@@ -48,6 +53,10 @@ ISSUE_BODY_PATH = Path(
     os.environ.get("ISSUE_BODY_PATH", "/tmp/download-milestone-issue-body.md")
 )
 
+# Bump when the trigger number is calculated differently, so a milestone cached
+# under the old formula (e.g. 80,000 with Open VSX downloads included) is ignored.
+METRIC = "installs-v2"
+
 USER_AGENT = "ai-engineering-fluency-download-milestone-tracker"
 
 VSCODE_EXTENSION_ID = "RobBos.ai-engineering-fluency"
@@ -74,6 +83,7 @@ class Source:
     name: str
     url: str
     count: int
+    kind: str  # "installs" counts toward the trigger, "downloads" is informational
 
 
 def http_get_json(url: str) -> dict:
@@ -136,22 +146,22 @@ def fetch_npm_total_downloads(package: str) -> int:
 
 def fetch_all_sources() -> list[Source]:
     fetchers = [
-        ("VS Code Marketplace", VSCODE_MARKETPLACE_URL, lambda: fetch_marketplace_installs(VSCODE_EXTENSION_ID)),
-        ("Open VSX", OPEN_VSX_URL, lambda: fetch_open_vsx_downloads(OPEN_VSX_NAMESPACE, OPEN_VSX_NAME)),
-        ("JetBrains Marketplace", JETBRAINS_URL, lambda: fetch_jetbrains_downloads(JETBRAINS_PLUGIN_ID)),
-        ("Visual Studio Marketplace", VS_MARKETPLACE_URL, lambda: fetch_marketplace_installs(VS_EXTENSION_ID)),
-        ("npm (CLI)", NPM_URL, lambda: fetch_npm_total_downloads(NPM_PACKAGE)),
+        ("VS Code Marketplace", VSCODE_MARKETPLACE_URL, lambda: fetch_marketplace_installs(VSCODE_EXTENSION_ID), "installs"),
+        ("Open VSX", OPEN_VSX_URL, lambda: fetch_open_vsx_downloads(OPEN_VSX_NAMESPACE, OPEN_VSX_NAME), "downloads"),
+        ("JetBrains Marketplace", JETBRAINS_URL, lambda: fetch_jetbrains_downloads(JETBRAINS_PLUGIN_ID), "downloads"),
+        ("Visual Studio Marketplace", VS_MARKETPLACE_URL, lambda: fetch_marketplace_installs(VS_EXTENSION_ID), "installs"),
+        ("npm (CLI)", NPM_URL, lambda: fetch_npm_total_downloads(NPM_PACKAGE), "downloads"),
     ]
 
     sources: list[Source] = []
     errors: list[str] = []
-    for name, url, fetch in fetchers:
+    for name, url, fetch, kind in fetchers:
         try:
             count = fetch()
         except (urllib.error.URLError, urllib.error.HTTPError, ValueError, KeyError, TypeError) as exc:
             errors.append(f"{name}: {exc}")
             continue
-        sources.append(Source(name=name, url=url, count=count))
+        sources.append(Source(name=name, url=url, count=count, kind=kind))
 
     if errors:
         raise RuntimeError(
@@ -171,12 +181,18 @@ def load_state() -> dict:
     return {"last_milestone": 0}
 
 
+def trigger_total(sources: list[Source]) -> int:
+    """Sum of channels that report real installs (downloads are excluded)."""
+    return sum(s.count for s in sources if s.kind == "installs")
+
+
 def save_state(last_milestone: int, total: int) -> None:
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATE_PATH.write_text(
         json.dumps(
             {
                 "last_milestone": last_milestone,
+                "metric": METRIC,
                 "last_total": total,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             },
@@ -189,21 +205,35 @@ def save_state(last_milestone: int, total: int) -> None:
 
 def build_issue_body(sources: list[Source], total: int, milestone: int) -> str:
     lines = [
-        f"🎉 **AI Engineering Fluency has crossed {milestone:,} total downloads!**",
+        f"🎉 **AI Engineering Fluency has crossed {milestone:,} installs!**",
         "",
-        f"As of {date.today().isoformat()}, downloads/installs across all "
-        "distribution channels add up to **"
-        f"{total:,}**.",
+        f"As of {date.today().isoformat()}, installs on the marketplaces that "
+        f"report them add up to **{total:,}**.",
         "",
-        "| Environment | Downloads |",
-        "| --- | ---: |",
+        "| Environment | Count | Kind |",
+        "| --- | ---: | --- |",
     ]
     for source in sources:
-        lines.append(f"| [{source.name}]({source.url}) | {source.count:,} |")
-    lines.append(f"| **Total** | **{total:,}** |")
+        if source.kind == "installs":
+            lines.append(f"| [{source.name}]({source.url}) | {source.count:,} | installs |")
+    lines.append(f"| **Installs total (trigger)** | **{total:,}** | |")
+    lines.append("")
+    lines.append("Channels that only report **downloads** (not counted toward the trigger):")
+    lines.append("")
+    lines.append("| Environment | Downloads |")
+    lines.append("| --- | ---: |")
+    for source in sources:
+        if source.kind == "downloads":
+            lines.append(f"| [{source.name}]({source.url}) | {source.count:,} |")
     lines.append("")
     lines.append(
-        f"_This issue was created automatically because total downloads passed "
+        "_Open VSX, JetBrains and npm count package downloads (updates and "
+        "automated fetches included), not distinct installs, so they are shown "
+        "for reference only._"
+    )
+    lines.append("")
+    lines.append(
+        f"_This issue was created automatically because installs passed "
         f"the {milestone:,} mark (tracked in steps of {MILESTONE_STEP:,})._"
     )
     return "\n".join(lines) + "\n"
@@ -221,10 +251,10 @@ def write_summary(sources: list[Source], total: int, milestone_reached: bool, mi
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         return
-    lines = ["## Download milestone check", "", "| Environment | Downloads |", "| --- | ---: |"]
+    lines = ["## Install milestone check", "", "| Environment | Count | Kind |", "| --- | ---: | --- |"]
     for source in sources:
-        lines.append(f"| {source.name} | {source.count:,} |")
-    lines.append(f"| **Total** | **{total:,}** |")
+        lines.append(f"| {source.name} | {source.count:,} | {source.kind} |")
+    lines.append(f"| **Installs total (trigger)** | **{total:,}** | |")
     lines.append("")
     if milestone_reached:
         lines.append(f"✅ New milestone reached: **{milestone:,}** — issue will be created.")
@@ -236,10 +266,10 @@ def write_summary(sources: list[Source], total: int, milestone_reached: bool, mi
 
 def main() -> int:
     sources = fetch_all_sources()
-    total = sum(source.count for source in sources)
+    total = trigger_total(sources)
 
     state = load_state()
-    last_milestone = int(state.get("last_milestone", 0))
+    last_milestone = int(state.get("last_milestone", 0)) if state.get("metric") == METRIC else 0
 
     current_milestone = (total // MILESTONE_STEP) * MILESTONE_STEP
     milestone_reached = current_milestone > last_milestone and current_milestone > 0
@@ -255,7 +285,7 @@ def main() -> int:
         save_state(current_milestone, total)
         print(f"New milestone reached: {current_milestone:,} (total: {total:,})")
     else:
-        print(f"No new milestone. Total: {total:,}, last announced: {last_milestone:,}")
+        print(f"No new milestone. Installs: {total:,}, last announced: {last_milestone:,}")
 
     return 0
 
