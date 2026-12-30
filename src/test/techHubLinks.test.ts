@@ -7,9 +7,14 @@ import fluencyLevelData from '../fluencyLevelData.json';
 
 const PAGES = Object.entries(TECH_HUB_PAGES) as Array<[TechHubPageKey, { url: string; title: string }]>;
 
-/** Every tech.hub.ms URL in the scoring guide, as written in fluencyLevelData.json. */
-function scoringGuideUrls(): string[] {
-	return JSON.stringify(fluencyLevelData).match(/https:\/\/tech\.hub\.ms[^)"]*/g) ?? [];
+/** Every registered page as the scoring guide must link to it. */
+const SCORING_GUIDE_URLS = new Set(PAGES.map(([key]) => techHubUrl(key, 'scoring-guide')));
+
+/** The tech.hub.ms links in some markdown tips, compared by parsed host. */
+function techHubLinks(tips: readonly string[]): string[] {
+	return tips
+		.flatMap(tip => [...tip.matchAll(/\]\(([^)]+)\)/g)].map(match => match[1]))
+		.filter(url => new URL(url).hostname === 'tech.hub.ms');
 }
 
 test('every page is a plain https tech.hub.ms URL, listed once', () => {
@@ -36,16 +41,15 @@ test('techHubTipVideo is a markdown link the webviews accept', () => {
 });
 
 test('the scoring guide links only to registered pages, with its own tag', () => {
-	const allowed = new Set(PAGES.map(([key]) => techHubUrl(key, 'scoring-guide')));
-	const urls = scoringGuideUrls();
+	const urls = techHubLinks(fluencyLevelData.flatMap(category => category.levels.flatMap(level => level.tips)));
 	assert.ok(urls.length > 0);
-	assert.deepEqual(urls.filter(url => !allowed.has(url)), []);
+	assert.deepEqual(urls.filter(url => !SCORING_GUIDE_URLS.has(url)), []);
 });
 
 test('every category has a Tech Hub link for Stage 4 in the scoring guide', () => {
 	for (const category of fluencyLevelData) {
 		const stage4 = category.levels.find(level => level.stage === 4);
-		assert.ok(stage4?.tips.some(tip => tip.includes('https://tech.hub.ms/')), category.category);
+		assert.ok(stage4 && techHubLinks(stage4.tips).length > 0, category.category);
 	}
 });
 
