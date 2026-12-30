@@ -707,6 +707,10 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .share-btn-download { 
 	line-height: 1.5;
 }
 
+.keep-learning-link {
+	color: var(--link-color);
+}
+
 .beta-link {
 	color: var(--warning-fg);
 	text-decoration: underline;

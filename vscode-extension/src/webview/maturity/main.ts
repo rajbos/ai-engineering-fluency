@@ -21,6 +21,7 @@ import { syncLogoTheme } from '../shared/editorLogos';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { applyWebviewLocale } from '../shared/webviewLocale';
 import { localize } from '../shared/localization';
+import { TECH_HUB_PAGES, techHubUrl, type TechHubPageKey } from '../../../../src/techHubLinks';
 import { createViewStateManager } from '../shared/viewState';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
 
@@ -501,6 +502,16 @@ function renderToolboxBody(data: MaturityData): void {
   wireToolboxCard(data, current);
 }
 
+/** Tech Hub pages that stay current, so every stage has a next thing to read, Stage 4 included. */
+const KEEP_LEARNING_PAGES: readonly TechHubPageKey[] = ['features', 'vscodeUpdates', 'roundups', 'mcpServer'];
+
+function buildKeepLearningHtml(): string {
+  const links = KEEP_LEARNING_PAGES
+    .map(page => `<a href="${escapeHtml(techHubUrl(page, 'fluency-score'))}" class="keep-learning-link" target="_blank" rel="noopener noreferrer">${escapeHtml(TECH_HUB_PAGES[page].title)}</a>`)
+    .join(' &middot; ');
+  return `<div class="info-box" ${SHARE_EXCLUDE_ATTR}><div class="info-box-title">📖 ${escapeHtml(localize('maturity.keepLearning.title'))}</div><div>${links}</div></div>`;
+}
+
 function buildMaturityRootHtml(
   data: MaturityData,
   categoryCards: string,
@@ -557,6 +568,7 @@ function buildMaturityRootHtml(
       </div>
       <div class="category-grid">${categoryCards}</div>
       ${buildShareSectionHtml(shareScore(data), currentToolboxData(data))}
+      ${buildKeepLearningHtml()}
       <div class="footer">
         <span class="footer-info">Based on last 30 days of activity &middot; Last updated: ${new Date(data.lastUpdated).toLocaleString()} &middot; Updates every 5 minutes</span>
         ${dismissedTips.length > 0 ? `<button id="btn-reset-tips" class="reset-tips-btn" title="Show all dismissed improvement suggestions again">🔄 Reset Dismissed Tips</button>` : ''}

@@ -17,6 +17,7 @@ import { buildCopilotProjectsSectionHtml, latestChildLinkHtml, projectBadgeHtml,
 import { escapeHtml, formatCompact, formatCost, formatDurationShort, formatFileSize, formatFixed, formatNumber, formatPercent, safeSectionHtml, setFormatLocale } from '../shared/formatUtils';
 import { wireExtensionPointButtons } from '../shared/extensionPoints';
 import { localize, localizeFormat } from '../shared/localization';
+import { isAllowedExternalUrl } from '../../../../src/externalLinks';
 import { createViewStateManager } from '../shared/viewState';
 import { applyWebviewLocale, type WebviewLocaleFields } from '../shared/webviewLocale';
 import { RECENT_SESSION_PERIODS, sanitizeRecentSessionBuckets } from './recentSessionsSanitizer';
@@ -132,6 +133,8 @@ type EvaluatedInsight = {
 	actionCommand?: string;
 	secondaryActionLabel?: string;
 	secondaryActionCommand?: string;
+	learnMoreUrl?: string;
+	learnMoreLabel?: string;
 	status: InsightStatus;
 	allowToast?: boolean;
 };
@@ -1557,6 +1560,8 @@ function sanitizeInsights(rawInsights: unknown[]): EvaluatedInsight[] {
 			actionCommand: typeof i.actionCommand === 'string' ? i.actionCommand : undefined,
 			secondaryActionLabel: typeof i.secondaryActionLabel === 'string' ? i.secondaryActionLabel : undefined,
 			secondaryActionCommand: typeof i.secondaryActionCommand === 'string' ? i.secondaryActionCommand : undefined,
+			learnMoreUrl: isAllowedExternalUrl(i.learnMoreUrl) ? i.learnMoreUrl : undefined,
+			learnMoreLabel: typeof i.learnMoreLabel === 'string' ? i.learnMoreLabel : undefined,
 			status: isOneOf<InsightStatus>(['new', 'seen', 'dismissed', 'snoozed', 'done'], i.status) ? i.status : 'new',
 			allowToast: !!i.allowToast,
 		}));
@@ -3264,6 +3269,12 @@ function buildInsightActionButtonsHtml(insight: EvaluatedInsight, bg: string, bo
 	return actionBtn || secondaryActionBtn ? `<div style="margin-top:12px;">${actionBtn}${secondaryActionBtn}</div>` : '';
 }
 
+/** The "Learn more on Tech Hub" link under an insight's text. */
+function buildInsightLearnMoreHtml(insight: EvaluatedInsight): string {
+	if (!insight.learnMoreUrl || !insight.learnMoreLabel) { return ''; }
+	return `<div style="margin-top:8px; font-size:12px;"><a href="${escapeHtml(insight.learnMoreUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--link-color);">${escapeHtml(insight.learnMoreLabel)}</a></div>`;
+}
+
 function buildInsightCardHtml(insight: EvaluatedInsight): string {
 	const severityColors: Record<InsightSeverity, string> = {
 		tip: 'rgba(96,165,250,0.12)',
@@ -3325,6 +3336,7 @@ function buildInsightCardHtml(insight: EvaluatedInsight): string {
 						${escapeHtml(insight.title)}
 					</div>
 					<div style="font-size:12px; color:var(--text-primary); line-height:1.5; opacity:0.85; white-space:pre-wrap;">${escapeHtml(insight.body)}</div>
+					${buildInsightLearnMoreHtml(insight)}
 					${actionButtonsHtml}
 				</div>
 				<div style="flex-shrink:0; margin-top:-4px;">

@@ -1711,7 +1711,7 @@ test('insights l10n: evaluated insights never leak a raw key into the UI', () =>
 		try {
 			for (const ctx of insightFixtureContexts(t)) {
 				for (const insight of evaluateInsights(ctx, {}, 7, null)) {
-					for (const text of [insight.title, insight.body, insight.actionLabel, insight.secondaryActionLabel]) {
+					for (const text of [insight.title, insight.body, insight.actionLabel, insight.secondaryActionLabel, insight.learnMoreLabel]) {
 						if (text && text.includes(INSIGHT_PREFIX)) {
 							seen.push(`${lang}/${insight.id}: ${text}`);
 						}

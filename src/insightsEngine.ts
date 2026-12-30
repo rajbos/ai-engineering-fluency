@@ -40,6 +40,7 @@ import { getLongContextInfo, type LongContextInfo } from './tokenEstimation';
 import { CONTEXT_NEAR_LIMIT_RATIO } from './types';
 import { resolveAutomationPlatforms } from './repeatedTasks';
 import { computeSurfaceMix, isAgentFirstMix } from './surfaceProfile';
+import { TECH_HUB_PAGES, techHubUrl, type TechHubPageKey } from './techHubLinks';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { daysSince, failedRunCost, STALE_AFTER_DAYS, trackFailingTasks } from './scheduledTasks';
 import type { ModelPricing, ScheduledTaskSummary } from './types';
@@ -385,6 +386,8 @@ interface InsightDefinition {
 	/** A `package.nls.json` key for a fixed secondary action label. */
 	secondaryActionLabelKey?: string;
 	secondaryActionCommand?: string | ((ctx: InsightContext) => string);
+	/** The Tech Hub page that explains how to act on this insight, linked from its card. */
+	learnMore?: TechHubPageKey | ((ctx: InsightContext) => TechHubPageKey | undefined);
 	/** Returns true when this insight is applicable given the current context. */
 	appliesTo: (ctx: InsightContext) => boolean;
 	/** Higher weight → surfaced earlier when multiple insights apply. */
@@ -457,6 +460,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		},
 		actionLabelKey: 'insight.action.viewWorkspaceHealth',
 		actionCommand: 'aiEngineeringFluency.openHealthTab',
+		learnMore: 'customInstructions',
 		appliesTo: (ctx) => ctx.missedPotential.length > 0,
 		weight: 90,
 		allowToast: true,
@@ -472,6 +476,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 				? ctx.translate('insight.autoModelEfficiency.body.some', ratio)
 				: ctx.translate('insight.autoModelEfficiency.body.none');
 		},
+		learnMore: 'autoModel',
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10) { return false; }
 			const ratio = autoModelUsageRatio(ctx.last30Days);
@@ -499,6 +504,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		buildBody: (ctx) => ctx.translate('insight.exploreModelProviders.body'),
 		actionLabelKey: 'insight.action.openExtensions',
 		actionCommand: 'workbench.extensions.action.showExtensions',
+		learnMore: 'bringYourOwnModel',
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10) { return false; }
 			return usesOnlyDefaultModelSet(ctx.last30Days);
@@ -520,6 +526,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 				+ (ctx.last30Days.contextReferences.symbol ?? 0);
 			return ctx.translate(plural('insight.noContextRefs.body', total), sessions, total);
 		},
+		learnMore: 'contextEngineering',
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10 || worksAgentFirst(ctx.last30Days)) { return false; }
 			const refs = ctx.last30Days.contextReferences;
@@ -544,6 +551,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const noContextPct = Math.round(Math.max(0, 1 - total / sessions) * 100);
 			return ctx.translate('insight.lowContextDiversity.body', noContextPct, sessions);
 		},
+		learnMore: 'contextEngineering',
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10 || worksAgentFirst(ctx.last30Days)) { return false; }
 			const total = totalContextRefs(ctx.last30Days);
@@ -557,6 +565,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'tip',
 		titleKey: 'insight.onlyUsingFileRefs.title',
 		buildBody: (ctx) => ctx.translate('insight.onlyUsingFileRefs.body'),
+		learnMore: 'contextEngineering',
 		appliesTo: (ctx) => {
 			if (worksAgentFirst(ctx.last30Days)) { return false; }
 			const refs = ctx.last30Days.contextReferences;
@@ -651,6 +660,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			}
 			return ctx.translate('insight.modeDiversityLow.body.noAgent');
 		},
+		learnMore: 'agentMode',
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10) { return false; }
 			const m = ctx.last30Days.modeUsage;
@@ -677,6 +687,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'tip',
 		titleKey: 'insight.noMcpInAgentMode.title',
 		buildBody: (ctx) => ctx.translate('insight.noMcpInAgentMode.body'),
+		learnMore: 'dailyMcpServers',
 		appliesTo: (ctx) => {
 			const m = ctx.last30Days.modeUsage;
 			return (m.agent ?? 0) >= 5 && ctx.last30Days.mcpTools.total === 0;
@@ -714,6 +725,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'tip',
 		titleKey: 'insight.installExtensions.title',
 		buildBody: (ctx) => ctx.translate('insight.installExtensions.body'),
+		learnMore: 'mcpWithAzureAndGitHub',
 		appliesTo: (ctx) => {
 			if (ctx.last30Days.sessions < 10) { return false; }
 			const m = ctx.last30Days.modeUsage;
@@ -900,6 +912,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const tokens = s.totalTokens > 0 ? ctx.translate('insight.marathonSessionToday.tokens', formatTokensShort(s.totalTokens)) : '';
 			return ctx.translate('insight.marathonSessionToday.body', where, turns, tokens);
 		},
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => hasMarathonSessionToday(ctx),
 		weight: 58,
 		allowToast: true,
@@ -914,6 +927,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const avg = ctx.last30Days.conversationPatterns.avgTurnsPerSession.toFixed(1);
 			return ctx.translate('insight.veryLongSessionsPattern.body', maxTurns, avg);
 		},
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => {
 			// Pattern-level insight: don't double up with the "today" marathon nudge.
 			if (hasMarathonSessionToday(ctx)) { return false; }
@@ -944,6 +958,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const n = autoCompactCount(ctx);
 			return ctx.translate(plural('insight.autoCompactionPattern.body', n), n, autoCompactBreakdown(ctx, stats), compactedSessionPhrase(ctx));
 		},
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => autoCompactCount(ctx) > 5,
 		weight: 65,
 		allowToast: true,
@@ -969,6 +984,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		// near-limit sessions up, so there is no one-session case to word for.
 		buildActionLabel: (ctx) => ctx.translate('insight.contextWindowNearLimit.action', nearLimitSessionCount(ctx)),
 		actionCommand: 'aiEngineeringFluency.showContextPressureSessions',
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => {
 			// Don't double up with the auto-compaction insight, which already covers
 			// sessions that went past the line.
@@ -1013,6 +1029,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const modelNote = models ? ctx.translate('insight.highCostModelUsage.modelNote', models) : '';
 			return ctx.translate('insight.highCostModelUsage.body', pct, ms.totalRequests.toLocaleString(), modelNote);
 		},
+		learnMore: 'tokenBilling',
 		appliesTo: (ctx) => {
 			const ms = ctx.last30Days.modelSwitching;
 			return ms.totalRequests >= 20
@@ -1176,6 +1193,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'celebration',
 		titleKey: 'insight.multiAgentOrchestration.title',
 		buildBody: (ctx) => ctx.translate('insight.multiAgentOrchestration.body', ctx.last30Days.multiAgentParentSessions!),
+		learnMore: 'subagents',
 		appliesTo: (ctx) => (ctx.last30Days.multiAgentParentSessions ?? 0) >= 3,
 		weight: 35,
 		allowToast: true,
@@ -1188,6 +1206,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'celebration',
 		titleKey: 'insight.subagentDelegation.title',
 		buildBody: (ctx) => ctx.translate('insight.subagentDelegation.body', ctx.last30Days.delegationSessions!),
+		learnMore: 'subagents',
 		appliesTo: (ctx) => (ctx.last30Days.delegationSessions ?? 0) >= 5 && (ctx.last30Days.multiAgentParentSessions ?? 0) < 3,
 		weight: 32,
 		allowToast: true,
@@ -1200,6 +1219,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		severity: 'tip',
 		titleKey: 'insight.singleFileEditsOnly.title',
 		buildBody: (ctx) => ctx.translate('insight.singleFileEditsOnly.body', ctx.last30Days.editScope.singleFileEdits),
+		learnMore: 'agentMode',
 		appliesTo: (ctx) => {
 			const es = ctx.last30Days.editScope;
 			return es.singleFileEdits >= 10
@@ -1225,6 +1245,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const eventForm = totalRemoved === 1 ? 'oneEvent' : 'otherEvents';
 			return ctx.translate(`insight.sessionContextTruncated.body.${sessionForm}.${eventForm}`, count, totalRemoved);
 		},
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => {
 			return (ctx.todaySessions ?? []).some(s => (s.truncationCount ?? 0) > 0);
 		},
@@ -1255,6 +1276,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const tiered = (ctx.todaySessions ?? []).find(s => _isNonDefaultTier(s) && !_qualifiesWindowUnused(s));
 			return ctx.translate('insight.longContextPricingCrossed.body.tierOnly', tiered?.contextTier ?? '');
 		},
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => {
 			// Tier-only sessions whose window usage proves the big window was
 			// never needed are handled by large-context-window-unused instead.
@@ -1302,6 +1324,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 				info.defaultInputCostPerMillion.toFixed(2), info.longContextInputCostPerMillion.toFixed(2),
 				_describeDefaultTierCapacity(ctx, info.thresholdTokens));
 		},
+		learnMore: 'betterResultsFewerTokens',
 		appliesTo: (ctx) => {
 			// Don't double up with the crossed insight.
 			if (_longContextCrossedToday(ctx) !== null) { return false; }
@@ -1348,6 +1371,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			const allExtension = unused.length > 0 && unused.every(s => s.extensionId);
 			return allExtension ? 'searchMcpExtensions' : 'aiEngineeringFluency.openMcpJson';
 		},
+		learnMore: 'reduceTokenUsage',
 		appliesTo: (ctx) => {
 			if (!ctx.curationAnalysis) { return false; }
 			return ctx.curationAnalysis.underusedMcpServers.some(s => s.usedToolCount === 0);
@@ -1367,6 +1391,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		},
 		actionLabelKey: 'insight.action.viewToolCuration',
 		actionCommand: 'aiEngineeringFluency.openToolCuration',
+		learnMore: 'reduceTokenUsage',
 		appliesTo: (ctx) => {
 			if (!ctx.curationAnalysis) { return false; }
 			return ctx.curationAnalysis.estimatedPromptBloat.totalTokens > 2500;
@@ -1411,6 +1436,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 			}
 			return ctx.translate('insight.staleMemoryFiles.body', parts.join(ctx.translate('insight.shared.and')));
 		},
+		learnMore: 'memoryAndDreaming',
 		appliesTo: (ctx) => {
 			const analysis = ctx.memoryFilesAnalysis;
 			if (!analysis) { return false; }
@@ -1437,6 +1463,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		actionCommand: 'aiEngineeringFluency.openCorrectionsTab',
 		secondaryActionLabelKey: 'insight.action.askCopilotToFix',
 		secondaryActionCommand: 'aiEngineeringFluency.askCopilotAboutCorrections',
+		learnMore: 'customInstructions',
 		appliesTo: (ctx) => (ctx.last30Days.corrections?.userCorrections ?? 0) >= 3,
 		weight: 70,
 	},
@@ -1477,6 +1504,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		},
 		actionLabelKey: 'insight.action.viewCorrections',
 		actionCommand: 'aiEngineeringFluency.openCorrectionsTab',
+		learnMore: 'customInstructions',
 		appliesTo: (ctx) => (ctx.last30Days.corrections?.escalatedUserCorrections ?? 0) >= 2,
 		weight: 60,
 	},
@@ -1497,6 +1525,7 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		},
 		actionLabelKey: 'insight.action.viewSkillSuggestions',
 		actionCommand: 'aiEngineeringFluency.openSkillSuggestions',
+		learnMore: 'agentSkills',
 		appliesTo: (ctx) => (ctx.repeatedTasks?.clusters[0]?.sessionCount ?? 0) >= 3,
 		weight: 60,
 	},
@@ -1518,6 +1547,8 @@ export const INSIGHT_CATALOG: InsightDefinition[] = [
 		},
 		actionLabelKey: 'insight.action.viewSkillSuggestions',
 		actionCommand: 'aiEngineeringFluency.openSkillSuggestions',
+		// The page is about the GitHub Copilot app, so it only helps when Copilot is one of the suggested platforms.
+		learnMore: (ctx) => resolveAutomationPlatforms(firstRecurringCluster(ctx)!).includes('copilot') ? 'automateRecurringTasks' : undefined,
 		appliesTo: (ctx) => firstRecurringCluster(ctx) !== undefined,
 		weight: 65,
 	},
@@ -1624,6 +1655,16 @@ function firstRecurringCluster(ctx: InsightContext) {
 // Core evaluation functions (all pure)
 // ---------------------------------------------------------------------------
 
+/** The insight's Tech Hub link: the tagged URL and its localized label, or nothing when it has no page. */
+function learnMoreLink(def: InsightDefinition, ctx: InsightContext): Pick<EvaluatedInsight, 'learnMoreUrl' | 'learnMoreLabel'> {
+	const page = typeof def.learnMore === 'function' ? def.learnMore(ctx) : def.learnMore;
+	if (page === undefined) { return {}; }
+	return {
+		learnMoreUrl: techHubUrl(page, 'insight'),
+		learnMoreLabel: ctx.translate('insight.shared.learnMore', TECH_HUB_PAGES[page].title),
+	};
+}
+
 /** Returns all applicable, non-dismissed insights, sorted by weight descending. */
 export function evaluateInsights(
 	ctx: InsightContext,
@@ -1650,6 +1691,7 @@ export function evaluateInsights(
 				actionCommand: typeof def.actionCommand === 'function' ? def.actionCommand(ctx) : def.actionCommand,
 				secondaryActionLabel: def.secondaryActionLabelKey === undefined ? undefined : ctx.translate(def.secondaryActionLabelKey),
 				secondaryActionCommand: typeof def.secondaryActionCommand === 'function' ? def.secondaryActionCommand(ctx) : def.secondaryActionCommand,
+				...learnMoreLink(def, ctx),
 				status,
 				allowToast: def.allowToast,
 			};

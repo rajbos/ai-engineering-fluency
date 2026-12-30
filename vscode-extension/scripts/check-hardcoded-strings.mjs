@@ -156,10 +156,10 @@ const insightsEnginePath = path.join(extRoot, 'src', 'insightsEngine.ts');
 const INSIGHT_CATALOG_NAME = 'INSIGHT_CATALOG';
 // Calls whose string arguments are localization keys, not display text.
 const INSIGHT_KEY_CALLS = new Set(['translate', 'plural']);
-// Catalog properties holding machine values — ids, VS Code command ids, enum
-// members and the `*Key` fields, which are nls keys by construction.
+// Catalog properties holding machine values — ids, VS Code command ids, Tech Hub
+// page keys, enum members and the `*Key` fields, which are nls keys by construction.
 const INSIGHT_NON_TEXT_PROPS = new Set([
-	'id', 'category', 'severity', 'actionCommand', 'secondaryActionCommand',
+	'id', 'category', 'severity', 'actionCommand', 'secondaryActionCommand', 'learnMore',
 	'titleKey', 'actionLabelKey', 'secondaryActionLabelKey',
 ]);
 const baselinePath = path.join(scriptDir, 'hardcoded-strings-baseline.json');

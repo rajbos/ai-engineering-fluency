@@ -24,6 +24,10 @@ Background/proposal only (not applied): [docs/adr/SHARED-SRC-API-BOUNDARY.md](..
 
 > Note: `copilotPlans.json` is only used by the VS Code extension and lives in `vscode-extension/src/copilotPlans.json`; it is documented here alongside the other data files.
 
+## Tech Hub links (`techHubLinks.ts`)
+
+Every tech.hub.ms page the product links to. Insights set `learnMore` to a page key, fluency tips call `techHubTipVideo()`. `fluencyLevelData.json` is read as plain JSON by the JetBrains and Visual Studio hosts, so it repeats the finished URLs; `test/techHubLinks.test.ts` checks them against the list. The UTM tags name the product and the screen only: never add anything about the user.
+
 ## copilotPlans.json
 
 Contains GitHub Copilot plan definitions — the `plans` object keys match the `copilot_plan` value returned by the `copilot_internal/user` API endpoint.
