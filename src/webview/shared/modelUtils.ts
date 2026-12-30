@@ -88,7 +88,7 @@ export function parseCustomProviderModel(model: string): CustomProviderModel | u
 const UUID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
 
 /** Trailing reasoning-effort suffix of a model id, e.g. `-high` in `gemini-helium-high`. */
-const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh)$/;
+const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|extra)$/;
 
 /**
  * Returns candidate model ids to try when looking up a raw model id in the
