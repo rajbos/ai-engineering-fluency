@@ -115,7 +115,6 @@
 		"complexity": {
 			"vscode-extension/src/extension.ts": 2,
 			"vscode-extension/src/panels/diagnosticsPanel.ts": 1,
-			"vscode-extension/src/services/sessionLogReader.ts": 1,
 			"vscode-extension/src/services/usageStatsService.ts": 1,
 			"vscode-extension/src/services/viewNavigator.ts": 1,
 			"vscode-extension/src/services/worktreeService.ts": 1,
