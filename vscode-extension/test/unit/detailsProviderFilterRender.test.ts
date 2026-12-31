@@ -175,14 +175,29 @@ test('the GitHub Copilot card says how much of its cost is not from local sessio
 	assert.equal(caption(anthropic), 'Cost this month');
 });
 
-/** Cells of the Key Metrics row for the untracked Copilot cost, and its tooltip. */
-function untrackedCostRow(doc: Document): { tooltip: string; cells: string[] } | undefined {
-	const tr = Array.from(doc.querySelectorAll('#section-key-metrics table.data-table tbody tr')).find(row => (row.textContent ?? '').includes('of which not in local sessions'));
+/** Cells of the Key Metrics row with this label, and its tooltip. */
+function metricRow(doc: Document, label: string): { tooltip: string; cells: string[] } | undefined {
+	const tr = Array.from(doc.querySelectorAll('#section-key-metrics table.data-table tbody tr')).find(row => (row.textContent ?? '').includes(label));
 	return tr && {
 		tooltip: tr.querySelector('.metric-label')?.getAttribute('title') ?? '',
 		cells: Array.from(tr.querySelectorAll('td')).slice(1).map(td => (td.textContent ?? '').trim()),
 	};
 }
+
+const untrackedCostRow = (doc: Document) => metricRow(doc, 'of which not in local sessions');
+
+test('tokens without a known price get a row, minus the Copilot part GitHub\'s own figure covers', async () => {
+	const costs = { 'GitHub Copilot': 35, Anthropic: 5 };
+	const data = detailsData({ today: costs, last30Days: costs, month: costs, lastMonth: costs }, []);
+	const leftOutRow = (doc: Document) => metricRow(doc, 'Tokens left out of the cost');
+	assert.equal(leftOutRow(await renderDetails(data)), undefined, 'no row when every model has a price');
+
+	Object.assign(data.last30Days as object, { unpricedTokens: { copilot: 300, other: 200 } });
+	Object.assign(data.month as object, { unpricedTokens: { copilot: 300, other: 200 }, untrackedCopilotCostUsd: 20 });
+	const row = leftOutRow(await renderDetails(data));
+	assert.deepEqual(row?.cells, ['—', '500', '200', '—', '—']);
+	assert.match(row?.tooltip ?? '', /no known price or was not recorded/);
+});
 
 test('the untracked Copilot cost is shown when Copilot is the only provider and its card is hidden', async () => {
 	const costs = { 'GitHub Copilot': 35 };

@@ -4,6 +4,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Features
+- `usage --cost` adds the estimated cost across all providers when you used more than GitHub Copilot, so a period with only Claude Code usage shows a cost too, and says how many tokens the cost leaves out because their model has no known price. `usage --json` and `all --json` have these as `unpricedTokens` per period
+
 ### Removed
 - The `digest` block in `cli-config.json`, which the CLI read but never used to send anything. A block you added by hand is left in the file; delete it if it holds a webhook URL
 

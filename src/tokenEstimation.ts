@@ -1353,6 +1353,14 @@ function _lookupModelPricing(
 }
 
 /**
+ * Whether `calculateEstimatedCost` can price this model. False means its tokens add $0 to a total.
+ * A model listed as free has an entry, so it counts as priced.
+ */
+export function hasKnownPrice(model: string, modelPricing: { [key: string]: ModelPricing }): boolean {
+	return _lookupModelPricing(model, modelPricing) !== undefined;
+}
+
+/**
  * Calculate estimated cost in USD based on model usage.
  * Applies cache-aware pricing when cachedReadTokens / cacheCreationTokens breakdowns
  * are available (e.g. Claude Desktop / Claude Code / OpenCode sessions).

@@ -1,7 +1,7 @@
 /** The Pricing Check (model usage) tab: its editor picker and the per-model results. */
 import { renderDataTable, setDataTableState, type DataTableColumn } from "../shared/dataTable";
 import { escapeHtml, getEditorIcon } from "../shared/formatUtils";
-import { localize } from "../shared/localization";
+import { localize, localizeFormat } from "../shared/localization";
 import { formatTokenCount } from "./diagnosticsFormat";
 import type { ModelUsageRow, SessionFileDetails } from "./diagnosticsTypes";
 import { getEditorStats } from "./sessionFiles";
@@ -51,6 +51,25 @@ function tokenCountColumn(id: string, label: string, value: (row: ModelUsageRow)
   };
 }
 
+/** Model ids that stand for "the log does not say which model"; a newer price list does not help there. */
+const UNRECORDED_MODELS = new Set(["auto", "unknown"]);
+
+function costCell(row: ModelUsageRow): string {
+  if (row.hasKnownPrice !== false) { return `$${row.estimatedCost.toFixed(2)}`; }
+  return localize(UNRECORDED_MODELS.has(row.model.toLowerCase())
+    ? "diagnostics.pricingCheck.modelNotRecorded"
+    : "diagnostics.pricingCheck.noKnownPrice");
+}
+
+/** The caption under the total: how many tokens it leaves out. Empty when every model has a price. */
+function buildLeavesOutCaption(rows: ModelUsageRow[]): string {
+  const leftOut = rows
+    .filter((row) => row.hasKnownPrice === false)
+    .reduce((sum, row) => sum + Math.max(0, row.inputTokens + row.outputTokens), 0);
+  if (leftOut === 0) { return ""; }
+  return `<div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(localizeFormat("diagnostics.pricingCheck.leavesOut", formatTokenCount(leftOut)))}</div>`;
+}
+
 function buildModelUsageColumns(showCache1h: boolean): DataTableColumn<ModelUsageRow>[] {
   const columns: DataTableColumn<ModelUsageRow>[] = [
     { id: "model", label: "Model", sortValue: (row) => row.model, render: (row) => row.model },
@@ -70,7 +89,7 @@ function buildModelUsageColumns(showCache1h: boolean): DataTableColumn<ModelUsag
   }
   columns.push(
     tokenCountColumn("cacheRead", "Cache Read", (row) => row.cachedReadTokens),
-    { id: "cost", label: "Est. Cost", align: "right", sortValue: (row) => row.estimatedCost, render: (row) => `$${row.estimatedCost.toFixed(2)}` },
+    { id: "cost", label: "Est. Cost", align: "right", sortValue: (row) => row.estimatedCost, render: costCell },
   );
   return columns;
 }
@@ -146,6 +165,7 @@ export function renderModelUsageResults(
         <div class="summary-card">
           <div class="summary-label">💰 Est. Total Cost</div>
           <div class="summary-value">$${totalCost.toFixed(2)}</div>
+          ${buildLeavesOutCaption(rows)}
         </div>
       </div>
       <div style="margin-top: 12px;">${table}</div>

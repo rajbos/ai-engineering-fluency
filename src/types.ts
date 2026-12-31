@@ -167,6 +167,12 @@ export interface PeriodStats {
    */
   untrackedCopilotCostUsd?: number;
   /**
+   * Tokens the cost leaves out because their model has no pricing entry (or was not recorded).
+   * Exactly billed Copilot usage is never counted. Absent when there are none. Show it through
+   * `unpricedTokensToShow` (src/unpricedUsage.ts).
+   */
+  unpricedTokens?: { copilot: number; other: number };
+  /**
    * Per-editor model usage breakdown for this period — mirrors `DailyTokenStats.editorModelUsage`.
    * Lets consumers (e.g. the Details webview) determine which billing group(s) an editor or
    * model belongs to, so the "Usage by Editor"/"Model Usage" lists can be filtered by provider.
