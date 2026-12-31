@@ -17,6 +17,8 @@ export interface WorktreeBackgroundScanEntry {
 	branch: string;
 	lastCommit: string;
 	lastCommitDate: string | null;
+	/** When the worktree was last worked in (ISO); absent in results saved by older versions. */
+	lastActive?: string | null;
 	pushed: "yes" | "no" | "?";
 	files: number;
 	folders: number;
@@ -111,6 +113,15 @@ export interface CleanupWorktreeCandidate {
 	path: string;
 	branch: string;
 	repoLabel: string;
+	/** Set by the cleanup of old worktrees; absent for the cleanup of pushed ones. */
+	old?: OldWorktreeCleanupOptions;
+}
+
+/** What the user confirmed for a cleanup of old worktrees. */
+export interface OldWorktreeCleanupOptions {
+	days: number;
+	/** Also delete worktrees with uncommitted or untracked files. */
+	discardChanges: boolean;
 }
 
 /** Result of parsing a `cleanupPushedWorktrees` webview message. */

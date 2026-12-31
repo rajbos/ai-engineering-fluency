@@ -71,7 +71,7 @@ export interface UsageAnalysisPanelHost extends PanelHost {
 	/** Repository PR statistics and cloud agent sessions, with their on-disk snapshots. */
 	readonly githubActivity: Pick<GitHubActivityService, '_buildWorkspacePaths' | '_lastRepoPrStats' | 'loadAgentSessions' | 'loadRepoPrStats' | 'refreshGitHubActivity'>;
 	/** Finds, sizes and cleans up git worktrees for the Diagnostics view. */
-	readonly worktrees: Pick<WorktreeService, 'buildInitialWorktreeRoots' | 'diagHandleCancelCleanupPushedWorktrees' | 'diagHandleCancelWorktreeScan' | 'diagHandleCleanupPushedWorktrees' | 'diagHandleDeleteWorktree' | 'diagHandleOpenWorktreeInEditor' | 'diagHandlePickWorktreeRoot' | 'diagHandleScanWorktrees' | 'postWorktreeBackgroundResults'>;
+	readonly worktrees: Pick<WorktreeService, 'buildInitialWorktreeRoots' | 'diagHandleCancelCleanupPushedWorktrees' | 'diagHandleCancelWorktreeScan' | 'diagHandleCleanupOldWorktrees' | 'diagHandleCleanupPushedWorktrees' | 'diagHandleDeleteWorktree' | 'diagHandleOpenWorktreeInEditor' | 'diagHandlePickWorktreeRoot' | 'diagHandleScanWorktrees' | 'postWorktreeBackgroundResults'>;
 	/** Evaluates the usage insights and surfaces new ones. */
 	readonly insights: Pick<InsightsService, 'handleInsightAction' | 'insightEvaluationState'>;
 	/** Copilot-assisted repository hygiene analysis. */
@@ -356,6 +356,7 @@ export class UsageAnalysisPanel {
 			deleteWorktree: (message) => this.host.dispatch('deleteWorktree:analysis', () => this.host.worktrees.diagHandleDeleteWorktree(message)),
 			openWorktreeInEditor: (message) => this.host.dispatch('openWorktreeInEditor:analysis', () => this.host.worktrees.diagHandleOpenWorktreeInEditor(message)),
 			cleanupPushedWorktrees: (message) => this.host.dispatch('cleanupPushedWorktrees:analysis', () => this.host.worktrees.diagHandleCleanupPushedWorktrees(message)),
+			cleanupOldWorktrees: (message) => this.host.dispatch('cleanupOldWorktrees:analysis', () => this.host.worktrees.diagHandleCleanupOldWorktrees(message)),
 			cancelCleanupPushedWorktrees: () => this.host.dispatch('cancelCleanupPushedWorktrees:analysis', () => this.host.worktrees.diagHandleCancelCleanupPushedWorktrees()),
 			// The webview posts this when navigator.clipboard rejects (no permission,
 			// no focus). Without a handler the copy button just silently stays on

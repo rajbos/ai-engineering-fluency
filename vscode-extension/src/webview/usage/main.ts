@@ -498,6 +498,8 @@ type WorktreeResult = {
 	branch: string;
 	lastCommit: string;
 	lastCommitDate: string | null;
+	/** When it was last worked in; null in results saved by older versions. */
+	lastActive: string | null;
 	pushed: "yes" | "no" | "?";
 	files: number;
 	folders: number;
@@ -547,6 +549,14 @@ let worktreeCleanupInProgress = false;
 // True from the moment the cleanup button is clicked until the extension's native confirm
 // modal is answered, so a second click can't fire a duplicate confirmation while it's open.
 let worktreeCleanupConfirmPending = false;
+/** Ages the "Old Worktrees" card offers, with their label; the extension accepts the same values. */
+const OLD_WORKTREE_AGES: ReadonlyArray<readonly [days: number, labelKey: string]> = [
+	[7, "usage.worktreeCleanup.oldAge7"],
+	[14, "usage.worktreeCleanup.oldAge14"],
+	[30, "usage.worktreeCleanup.oldAge30"],
+	[90, "usage.worktreeCleanup.oldAge90"],
+];
+let oldWorktreeDays = 7;
 let worktreeCleanupStatus: { processed: number; total: number } = { processed: 0, total: 0 };
 type WorktreeCleanupOutcome = "deleted" | "skipped" | "error";
 /**
@@ -1930,6 +1940,20 @@ function startWorktreeCleanup(repoLabel?: string): void {
 	});
 }
 
+/** Asks the extension to delete the old worktrees; it leaves out those in use and shows the confirmation. */
+function startOldWorktreeCleanup(): void {
+	if (worktreeCleanupConfirmPending || worktreeScanInProgress) { return; }
+	const targets = getOldWorktrees();
+	if (targets.length === 0) { return; }
+	worktreeCleanupConfirmPending = true;
+	updateWorktreeResults();
+	vscode.postMessage({
+		command: "cleanupOldWorktrees",
+		days: oldWorktreeDays,
+		worktrees: targets.map((w) => ({ path: w.path, branch: w.branch, repoLabel: w.repoLabel })),
+	});
+}
+
 function _handleWorktreeActionButtonClick(target: HTMLElement): boolean {
 	if (target.id === "btn-browse-worktree-root") {
 		vscode.postMessage({ command: "pickWorktreeRoot" });
@@ -1949,6 +1973,10 @@ function _handleWorktreeActionButtonClick(target: HTMLElement): boolean {
 	}
 	if (target.id === "btn-cleanup-pushed-worktrees") {
 		startWorktreeCleanup();
+		return true;
+	}
+	if (target.id === "btn-cleanup-old-worktrees") {
+		startOldWorktreeCleanup();
 		return true;
 	}
 	if (target.id === "btn-cancel-cleanup") {
@@ -2041,6 +2069,13 @@ function setupWorktreesHandlers(): void {
 	const tabEl = document.getElementById("tab-panel-worktrees");
 	if (!tabEl) { return; }
 	tabEl.addEventListener("click", handleWorktreeTabClick);
+	tabEl.addEventListener("change", (event) => {
+		const target = event.target as HTMLSelectElement | null;
+		if (target?.id !== "old-worktree-days") { return; }
+		oldWorktreeDays = Number(target.value);
+		updateWorktreeResults();
+		document.getElementById("old-worktree-days")?.focus();
+	});
 	tabEl.addEventListener("keydown", (event) => {
 		const target = event.target as HTMLElement | null;
 		if (target?.id === "worktree-root-input" && (event as KeyboardEvent).key === "Enter") {
@@ -2060,6 +2095,7 @@ function sanitizeWorktreeResult(item: unknown): WorktreeResult {
 		branch: String(w.branch ?? "?"),
 		lastCommit: String(w.lastCommit ?? "?"),
 		lastCommitDate: w.lastCommitDate ? String(w.lastCommitDate) : null,
+		lastActive: w.lastActive ? String(w.lastActive) : null,
 		pushed,
 		files: numField(w.files),
 		folders: numField(w.folders),
@@ -2304,6 +2340,7 @@ function handleWorktreeEnriched(message: HostMessage): void {
 	wt.files = numField(message.files);
 	wt.folders = numField(message.folders);
 	wt.bytes = numField(message.bytes);
+	wt.lastActive = message.lastActive ? String(message.lastActive) : null;
 	const pushedRaw = String(message.pushed ?? "?");
 	wt.pushed = pushedRaw === "yes" || pushedRaw === "no" ? pushedRaw : "?";
 	scheduleWorktreeResultsRender();
@@ -4150,6 +4187,35 @@ function getCleanupCandidates(repoLabel?: string): WorktreeResult[] {
 		w.pushed === "yes" && !isWorktreePending(w) && !isWorktreeInCleanupQueue(w.path) && (repoLabel === undefined || w.repoLabel === repoLabel));
 }
 
+/** Enriched worktrees that were last worked in before the selected age, whatever their git state. */
+function getOldWorktrees(): WorktreeResult[] {
+	const cutoff = Date.now() - oldWorktreeDays * 24 * 60 * 60 * 1000;
+	return worktreeResults.filter((w) => {
+		const lastActive = Date.parse(w.lastActive ?? w.lastCommitDate ?? "");
+		return !isWorktreePending(w) && !isWorktreeInCleanupQueue(w.path) && lastActive < cutoff;
+	});
+}
+
+/** Card that deletes every old worktree in one go, pushed or not. */
+function renderOldWorktreeCard(): string {
+	const old = getOldWorktrees();
+	const disabled = worktreeCleanupConfirmPending || worktreeScanInProgress || old.length === 0;
+	const label = worktreeCleanupConfirmPending
+		? localize("usage.worktreeCleanup.waiting")
+		: localizeFormat(worktreeCleanupInProgress ? "usage.worktreeCleanup.oldQueueBtn" : "usage.worktreeCleanup.oldBtn", String(old.length));
+	const options = OLD_WORKTREE_AGES
+		.map(([days, labelKey]) => `<option value="${days}"${days === oldWorktreeDays ? " selected" : ""}>${escapeHtml(localize(labelKey))}</option>`)
+		.join("");
+	return `<div class="summary-card worktree-cleanup-card" title="${escapeHtml(localize("usage.worktreeCleanup.oldTitle"))}">
+    <label class="summary-label" for="old-worktree-days">${escapeHtml(localize("usage.worktreeCleanup.oldLabel"))}</label>
+    <div class="worktree-cleanup-card-actions">
+      <select id="old-worktree-days">${options}</select>
+      <button class="button secondary" id="btn-cleanup-old-worktrees" ${disabled ? "disabled" : ""}>${escapeHtml(label)}</button>
+    </div>
+    <div class="worktree-pending">${escapeHtml(formatFileSize(groupKnownBytes(old)))}</div>
+  </div>`;
+}
+
 /** The cleanup trigger, rendered as its own card inside the hero summary-cards row (to the right of Worktrees/Repositories/Total Size). */
 function renderWorktreeCleanupCard(): string {
 	const pushedCount = getCleanupCandidates().length;
@@ -4352,7 +4418,7 @@ function renderWorktreeCleanupStatus(): string {
 			? localizeFormat("usage.worktreeCleanup.progressWaiting", String(processed), String(total), String(waiting))
 			: localizeFormat("usage.worktreeCleanup.progress", String(processed), String(total));
 		return `<div class="info-box worktree-cleanup-sticky" style="margin-top: 12px;">
-      <div class="info-box-title">🧹 Cleaning up pushed worktrees…</div>
+      <div class="info-box-title">${escapeHtml(localize("usage.worktreeCleanup.running"))}</div>
       ${renderWorktreeCleanupCurrent()}
       <div>${escapeHtml(progressText)}</div>
       <div>${escapeHtml(localizeFormat("usage.worktreeCleanup.recovered", formatFileSize(getCleanupRecoveredBytes())))}</div>
@@ -4367,7 +4433,7 @@ function renderWorktreeCleanupStatus(): string {
 	const errors = worktreeCleanupLog.filter((e) => e.status === "error" && !retried(e)).length;
 	return `<div class="info-box" style="margin-top: 12px;">
     <div class="info-box-title">🧹 Cleanup finished</div>
-    <div>✅ ${deleted} deleted · ⏭️ ${skipped} skipped (uncommitted/unpushed) · ${errors > 0 ? `❌ ${errors} error${errors === 1 ? "" : "s"}` : "0 errors"}</div>
+    <div>${escapeHtml(localizeFormat("usage.worktreeCleanup.totals", String(deleted), String(skipped), String(errors)))}</div>
     <div class="worktree-cleanup-recovered" title="${escapeHtml(localizeFormat("usage.worktreeCleanup.sizeChipTitle", getCleanupRecoveredBytes().toLocaleString()))}">💾 ${escapeHtml(localizeFormat("usage.worktreeCleanup.recovered", formatFileSize(getCleanupRecoveredBytes())))}</div>
   </div>${renderWorktreeCleanupLog()}`;
 }
@@ -4390,6 +4456,7 @@ function renderWorktreeResults(): string {
     <div class="summary-card"><div class="summary-label">📦 Repositories</div><div class="summary-value">${groups.size}</div></div>
     <div class="summary-card"><div class="summary-label">💾 Total Size</div><div class="summary-value" title="${totalBytes.toLocaleString()} bytes">${totalSizeHtml}</div></div>
     ${renderWorktreeCleanupCard()}
+    ${renderOldWorktreeCard()}
   </div>`;
 	return summary + renderWorktreeCleanupStatus() + buildWorktreeRepoTableHtml(groups);
 }

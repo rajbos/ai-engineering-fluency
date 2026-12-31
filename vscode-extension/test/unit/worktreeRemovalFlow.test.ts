@@ -145,7 +145,7 @@ test('confirmed unrelated force failure does not invoke the raw-directory fallba
 });
 
 test('bulk cleanup only uses filesystem deletion for classified OS removal failures', () => {
-	const cleanup = extractMethodBody('private async cleanupSinglePushedWorktree(');
+	const cleanup = extractMethodBody('private async removeCleanupWorktree(');
 	assert.ok(
 		cleanup.includes('if (!result.ok && isWorktreeDirectoryRemovalFailure(result.stderr))'),
 		'bulk cleanup must preserve Git safety refusals instead of force-deleting the directory',

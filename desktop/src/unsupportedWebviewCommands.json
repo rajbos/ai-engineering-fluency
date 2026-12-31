@@ -364,6 +364,10 @@
       "status": "gap",
       "reason": "Usage Analysis: worktree cleanup is unhandled."
     },
+    "cleanupOldWorktrees": {
+      "status": "gap",
+      "reason": "Usage Analysis: worktree cleanup is unhandled."
+    },
     "cancelCleanupPushedWorktrees": {
       "status": "gap",
       "reason": "Usage Analysis: worktree cleanup is unhandled."

@@ -7,8 +7,11 @@ All notable changes to the VS Code extension will be documented in this file.
 ### Features
 - Usage Analysis → Coaching → Insights: insights that ask you to change something now link to a Tech Hub (tech.hub.ms) page about it, for example how to use fewer tokens when your chats run long
 - Fluency Score has a **Keep learning on Tech Hub** section, and the Stage 4 tips in the scoring guide now link to what to look at next
+- Usage Analysis → Workspace → Worktrees has an **Old Worktrees** card that deletes every worktree nobody worked in for 1 week (or 2 weeks, 30 or 90 days) in one go, pushed or not. You choose whether worktrees with uncommitted files go too. Worktrees with an open or recent Claude Code or Copilot session are kept, and so are commits that are on no branch or remote
 
 ### Fixed
+- The worktree cleanup no longer fails with "Could not safely locate the main repository" for worktrees inside their own repository, such as `.claude/worktrees/<name>`, and no longer stops at a lock left behind by a Claude agent that is not running anymore
+- A worktree on a detached HEAD whose commits are on no branch or remote no longer counts as pushed, so **Clean Up** can't delete those commits
 - A view left open while the extension restarted or updated (for example Diagnostics → Environments still saying "Last checked" yesterday) now shows a warning that it lost its connection to the extension, so you know to close and reopen it instead of trusting stale numbers
 
 ### Changed
