@@ -892,23 +892,32 @@ export class WorktreeService {
   }
 
   /**
+   * Locates the main repository a bulk-cleanup worktree belongs to, cross-checking git's answer
+   * against session evidence. Returns a `reason` instead when no safe, unambiguous root exists.
+   */
+  private async resolveCleanupRepoRoot(worktreePath: string): Promise<{ repoRoot: string } | { repoRoot?: undefined; reason: string }> {
+    const sessionEvidence = await this.findSessionRepoEvidenceForWorktree(worktreePath);
+    const mainRepoRoot = await this.resolveMainRepoRoot(worktreePath);
+    const validatedMainRepoRoot = mainRepoRoot ?? sessionEvidence?.repoRoot;
+    if (!validatedMainRepoRoot || _normalizePathForDedup(validatedMainRepoRoot) === _normalizePathForDedup(_normalizeToRepoRoot(worktreePath))) {
+      return { reason: `Could not safely locate the main repository for "${worktreePath}".` };
+    }
+    if (mainRepoRoot && sessionEvidence && _normalizePathForDedup(mainRepoRoot) !== _normalizePathForDedup(sessionEvidence.repoRoot)) {
+      return {
+        reason: `Repo validation failed for "${worktreePath}": git resolved "${mainRepoRoot}" but session "${sessionEvidence.sessionWorkspacePath}" points to "${sessionEvidence.repoRoot}".`,
+      };
+    }
+    return { repoRoot: validatedMainRepoRoot };
+  }
+
+  /**
    * Attempts to delete a single worktree as part of a bulk cleanup. Re-checks push status live
    * (never trusts the webview's cached value) and never passes --force: a dirty or unpushed
    * worktree is reported as "skipped", not force-removed.
    */
   private async cleanupSinglePushedWorktree(worktreePath: string): Promise<{ status: "deleted" | "skipped" | "error"; reason?: string }> {
-    const sessionEvidence = await this.findSessionRepoEvidenceForWorktree(worktreePath);
-    const mainRepoRoot = await this.resolveMainRepoRoot(worktreePath);
-    const validatedMainRepoRoot = mainRepoRoot ?? sessionEvidence?.repoRoot;
-    if (!validatedMainRepoRoot || _normalizePathForDedup(validatedMainRepoRoot) === _normalizePathForDedup(_normalizeToRepoRoot(worktreePath))) {
-      return { status: "error", reason: `Could not safely locate the main repository for "${worktreePath}".` };
-    }
-    if (mainRepoRoot && sessionEvidence && _normalizePathForDedup(mainRepoRoot) !== _normalizePathForDedup(sessionEvidence.repoRoot)) {
-      return {
-        status: "error",
-        reason: `Repo validation failed for "${worktreePath}": git resolved "${mainRepoRoot}" but session "${sessionEvidence.sessionWorkspacePath}" points to "${sessionEvidence.repoRoot}".`,
-      };
-    }
+    const located = await this.resolveCleanupRepoRoot(worktreePath);
+    if (located.repoRoot === undefined) { return { status: "error", reason: located.reason }; }
 
     const pushed = await this.getWorktreePushedStatus(worktreePath);
     if (pushed !== "yes") {
@@ -920,12 +929,12 @@ export class WorktreeService {
       };
     }
 
-    let result = await this.removeGitWorktree(validatedMainRepoRoot, worktreePath, false);
+    let result = await this.removeGitWorktree(located.repoRoot, worktreePath, false);
     if (!result.ok && /modified or untracked/i.test(result.stderr)) {
       return { status: "skipped", reason: "Has uncommitted or untracked changes." };
     }
     if (!result.ok && isWorktreeDirectoryRemovalFailure(result.stderr)) {
-      result = await this.removeWorktreeDirectoryFallback(validatedMainRepoRoot, worktreePath);
+      result = await this.removeWorktreeDirectoryFallback(located.repoRoot, worktreePath);
     }
     if (!result.ok) {
       return { status: "error", reason: `Could not delete worktree at "${worktreePath}": ${result.stderr || "unknown error"}` };
