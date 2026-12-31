@@ -48,12 +48,12 @@ function writeVsCodeSession(root: string, id: string): string {
 	return file;
 }
 
-function writeClaudeCodeSession(root: string, id: string): string {
+function writeClaudeCodeSession(root: string, id: string, model = 'claude-sonnet-4.5'): string {
 	const file = path.join(root, '.claude', 'projects', '-work-demo', `${id}.jsonl`);
 	const now = new Date().toISOString();
 	const events = [
 		{ type: 'user', sessionId: id, cwd: '/work/demo', timestamp: now, isSidechain: false, message: { role: 'user', content: 'Add a README' } },
-		{ type: 'assistant', sessionId: id, cwd: '/work/demo', timestamp: now, isSidechain: false, requestId: 'req_1', message: { id: 'msg_1', role: 'assistant', model: 'claude-sonnet-4.5', content: [{ type: 'text', text: 'Done.' }], usage: { input_tokens: 100, output_tokens: 20 } } },
+		{ type: 'assistant', sessionId: id, cwd: '/work/demo', timestamp: now, isSidechain: false, requestId: 'req_1', message: { id: 'msg_1', role: 'assistant', model, content: [{ type: 'text', text: 'Done.' }], usage: { input_tokens: 100, output_tokens: 20 } } },
 	];
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, events.map(event => JSON.stringify(event)).join('\n') + '\n');
@@ -116,4 +116,16 @@ test('calculateDetailedStats does not invent Copilot charges for direct-provider
 	assert.equal(stats.month.estimatedCostCopilot, 0);
 	assert.equal(stats.month.billingGroupCosts?.['GitHub Copilot'], undefined);
 	assert.ok((stats.month.billingGroupCosts?.Anthropic ?? 0) > 0);
+});
+
+test('calculateDetailedStats counts the tokens of a model without a price, and nothing when all are priced', async t => {
+	disableCache();
+	const root = recentSessionRoot(t);
+	useClaudeConfig(t, root);
+	const priced = writeClaudeCodeSession(root, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+	assert.equal((await calculateDetailedStats([priced, writeVsCodeSession(root, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')])).month.unpricedTokens, undefined);
+
+	const stats = await calculateDetailedStats([priced, writeClaudeCodeSession(root, 'ffffffff-ffff-4fff-8fff-ffffffffffff', 'claude-unlisted-99')]);
+	assert.deepEqual(stats.month.unpricedTokens, { copilot: 0, other: 120 });
+	assert.deepEqual(stats.today.unpricedTokens, { copilot: 0, other: 120 });
 });

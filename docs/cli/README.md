@@ -120,7 +120,7 @@ Token usage for **Today**, **This Month**, **Last Month** and **Last 30 Days**, 
 ```bash
 ai-engineering-fluency usage
 ai-engineering-fluency usage --models  # Add a per-model token breakdown per period
-ai-engineering-fluency usage --cost    # Add an estimated cost breakdown per period
+ai-engineering-fluency usage --cost    # Add estimated cost per period: Copilot, all providers, and tokens without a known price
 ai-engineering-fluency usage --json    # Machine-readable JSON output
 ```
 

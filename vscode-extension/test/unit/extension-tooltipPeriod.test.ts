@@ -343,3 +343,15 @@ test('formatProviderCostTable: a zero total spends no ratio rather than dividing
 test('formatProviderCostTable: no providers renders nothing at all', () => {
 	assert.equal(formatProviderCostTable({}, 0, GAUGE, shareBarSpy([])), '');
 });
+
+test('formatTooltipStatsTable names the tokens the cost leaves out, only when there are any', () => {
+	assert.doesNotMatch(formatTooltipStatsTable(createDetailedStats()), /left out/);
+
+	const modelUsage = { 'new-model': { inputTokens: 1000, outputTokens: 0, sessions: 1 } };
+	const markdown = formatTooltipStatsTable(createDetailedStats({
+		month: { modelUsage, unpricedTokens: { copilot: 0, other: 1000 } },
+		last30Days: { modelUsage, unpricedTokens: { copilot: 500, other: 1000 } },
+	}));
+	const g = TOOLTIP_COLUMN_GUTTER;
+	assert.ok(markdown.includes(`| Tokens left out of the cost :${g} | —${g} | ${(1000).toLocaleString()}${g} | ${(1500).toLocaleString()} |\n`), markdown);
+});

@@ -10,6 +10,8 @@ import { getModelTier } from '../../../src/tokenEstimation';
 import { shouldOutputJson } from '../commandUtils';
 import { budgetFromDetailedStats, createDetailsPayload, createNoSessionsDetailsPayload } from './payloads';
 import { formatBudgetProgress, type BudgetStatus } from '../../../src/budgets';
+import { periodTotalCost } from '../../../src/statusBarText';
+import { unpricedTokensToShow } from '../../../src/unpricedUsage';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
 
 export const usageCommand = new Command('usage')
@@ -104,6 +106,17 @@ function printCopilotCost(stats: PeriodStats): void {
 	}
 }
 
+/** The total across providers when another one than Copilot was used, and the tokens no cost line covers. */
+function printAllProvidersCost(stats: PeriodStats): void {
+	if (Object.keys(stats.billingGroupCosts ?? {}).some(group => group !== 'GitHub Copilot')) {
+		console.log(`  Estimated cost (all):  ${chalk.green('$' + periodTotalCost(stats).toFixed(4))}  ${chalk.dim('(all providers, at API prices outside Copilot)')}`);
+	}
+	const leftOut = unpricedTokensToShow(stats);
+	if (leftOut > 0) {
+		console.log(chalk.dim(`  Cost leaves out ${formatTokens(leftOut)} tokens without a known price`));
+	}
+}
+
 /** A period without local sessions; Copilot usage GitHub counted elsewhere can still give it a cost. */
 function printPeriodWithoutSessions(stats: PeriodStats | undefined, options: { cost?: boolean }): void {
 	if (options.cost && stats?.estimatedCostCopilot) {
@@ -137,8 +150,9 @@ function printPeriodStats(
 	}
 	console.log(`  Avg tokens/session:    ${chalk.bold(formatTokens(stats.avgTokensPerSession))}`);
 
-	if (options.cost && (stats.estimatedCostCopilot ?? 0) > 0) {
-		printCopilotCost(stats);
+	if (options.cost) {
+		if ((stats.estimatedCostCopilot ?? 0) > 0) { printCopilotCost(stats); }
+		printAllProvidersCost(stats);
 	}
 
 	// Model breakdown

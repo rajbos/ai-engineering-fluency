@@ -19,7 +19,7 @@ import type { IEcosystemAdapter } from '../../../src/ecosystemAdapter';
 import type { MistralVibeDataAccess } from '../../../src/mistralvibe';
 import type { SessionDiscovery } from '../../../src/sessionDiscovery';
 import { addModelUsage } from '../../../src/statsHelpers';
-import { extractTtftSamplesFromDebugLog as _extractTtftSamplesFromDebugLog, type TtftSample } from '../../../src/tokenEstimation';
+import { extractTtftSamplesFromDebugLog as _extractTtftSamplesFromDebugLog, hasKnownPrice, type TtftSample } from '../../../src/tokenEstimation';
 import {
 	buildTtftBuckets as _buildTtftBuckets,
 	buildTtftModelSeries as _buildTtftModelSeries,
@@ -486,9 +486,9 @@ export class DiagnosticsPanel {
   /**
    * Aggregates per-model token usage (and estimated cost) across every session file in the
    * chosen range, optionally filtered to a single editor. Reuses the same
-   * modelUsage data + calculateEstimatedCost() the dashboard uses, so the breakdown a
-   * user sees here matches what drove their cost figures — useful for self-diagnosing
-   * "why does my cost look wrong" reports without a separate script.
+   * modelUsage data the dashboard uses, for self-diagnosing "why does my cost look wrong"
+   * reports without a separate script. Every model is priced at provider rates here, while the
+   * dashboard uses Copilot rates or exact charges for Copilot, so the totals can differ.
    *
    * Note on Copilot CLI: "0 files with model attribution" for this editor is often
    * expected, not a bug. Copilot CLI has two storage backends — events.jsonl (project/
@@ -541,6 +541,7 @@ export class DiagnosticsPanel {
       cacheCreationTokens: usage.cacheCreationTokens || 0,
       cacheCreation1hTokens: usage.cacheCreation1hTokens || 0,
       estimatedCost: this.host.calculateEstimatedCost({ [model]: usage }),
+      hasKnownPrice: hasKnownPrice(model, this.host.modelPricing),
     })).sort((a, b) => b.estimatedCost - a.estimatedCost);
 
     const totalCost = this.host.calculateEstimatedCost(aggregated);

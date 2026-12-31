@@ -17,6 +17,7 @@ import { registerMessageHandler } from '../shared/messageHandler';
 import { watchHostConnection } from '../shared/hostConnection';
 import type { PeriodStats } from '../../../../src/types';
 import { getBillingGroup } from '../../../../src/chartDataBuilder';
+import { unpricedTokensToShow } from '../../../../src/unpricedUsage';
 import { ALL_PERIODS, getAllProviders, getFilterableProviders, getActiveExcludedProviders } from './providerFilter';
 import { installSurfaceNavigation } from '../shared/surfaceNavigation';
 import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
@@ -397,6 +398,18 @@ function buildUntrackedCostRow(stats: DetailedStats): MetricRow[] {
 		: [];
 }
 
+/** Tokens the cost rows above leave out because their model has no known price, for all providers. */
+function buildUnpricedTokensRow(stats: DetailedStats): MetricRow[] {
+	const cell = (period: PeriodStats): string => {
+		const count = unpricedTokensToShow(period);
+		return count > 0 ? formatCompact(count) : '—';
+	};
+	const { today, last30Days, month, lastMonth } = stats;
+	return [today, last30Days, month, lastMonth].some(period => unpricedTokensToShow(period) > 0)
+		? [{ label: localize('details.unpricedTokens'), labelTooltip: localize('details.unpricedTokensHint'), icon: '❔', color: '#90a4ae', today: cell(today), last30Days: cell(last30Days), month: cell(month), lastMonth: cell(lastMonth), projected: '—' }]
+		: [];
+}
+
 function buildMetricsGroups(stats: DetailedStats, projections: Projections): MetricGroup[] {
 	const allProviders = getAllProviders(stats);
 	const tokenRows: MetricRow[] = [
@@ -413,6 +426,7 @@ function buildMetricsGroups(stats: DetailedStats, projections: Projections): Met
 		...selectedProvidersCostRows,
 		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: localize('details.copilotCostTooltip'), icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
 		...buildUntrackedCostRow(stats),
+		...buildUnpricedTokensRow(stats),
 	];
 	const activityRows: MetricRow[] = [
 		{ label: 'Sessions', icon: '📂', color: '#66aaff', today: formatNumber(stats.today.sessions), last30Days: formatNumber(stats.last30Days.sessions), month: formatNumber(stats.month.sessions), lastMonth: formatNumber(stats.lastMonth.sessions), projected: formatNumber(projections.projectedSessions) },

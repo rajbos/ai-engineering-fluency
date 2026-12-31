@@ -3043,6 +3043,35 @@ test('l10n: Copilot Dreaming section strings resolve in English and zh-cn', () =
 	}
 });
 
+test('l10n: incomplete-cost strings resolve in English and zh-cn', () => {
+	const translations: Array<[string, string[], string, string]> = [
+		['tooltip.unpricedTokensLabel', [], 'Tokens left out of the cost', '未计入成本的令牌'],
+		['details.unpricedTokens', [], 'Tokens left out of the cost', '未计入成本的令牌'],
+		['details.unpricedTokensHint', [],
+			'These tokens add $0 to the estimate, because their model has no known price or was not recorded. Counts all providers. A newer version may know the price.',
+			'这些令牌在估算中按 $0 计算，因为其模型没有已知价格或未被记录。统计所有提供商。较新的版本可能包含该价格。'],
+		['diagnostics.pricingCheck.noKnownPrice', [], 'No known price', '无已知价格'],
+		['diagnostics.pricingCheck.modelNotRecorded', [], 'Model not recorded', '未记录模型'],
+		['diagnostics.pricingCheck.leavesOut', ['2.4K'], 'Leaves out 2.4K tokens without a known price', '未计入 2.4K 个没有已知价格的令牌'],
+	];
+	const webviewKeys = JSON.parse(readFileSync(join(__dirname, '../../../../src/webview/shared/webviewKeys.json'), 'utf8')) as string[];
+	try {
+		for (const [key, args, english, chinese] of translations) {
+			if (!key.startsWith('tooltip.')) { assert.ok(webviewKeys.includes(key), `${key} is in webviewKeys.json`); }
+			mock.setLanguage('en');
+			assert.equal(t(key, ...args), english, `English value for ${key}`);
+			mock.setLanguage('zh-cn');
+			assert.equal(t(key, ...args), chinese, `zh-cn value for ${key}`);
+		}
+		mock.setLanguage('en');
+		assert.match(t('diagnostics.pricingCheck.body'), /API prices\. The dashboard uses Copilot rates or exact charges for Copilot/);
+		mock.setLanguage('zh-cn');
+		assert.match(t('diagnostics.pricingCheck.body'), /API 价格计算/);
+	} finally {
+		mock.setLanguage('en');
+	}
+});
+
 test('l10n: Details untracked Copilot cost strings resolve in English and zh-cn', () => {
 	// Key, arguments, English, zh-cn. The parts are formatted first, then joined into the caption.
 	const translations: Array<[string, string[], string, string]> = [
