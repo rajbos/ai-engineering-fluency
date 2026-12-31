@@ -1,8 +1,8 @@
 ---
 title: Budgets, Quotas and Burn-Rate Alerts
-description: Specification for issue #2804 — per-user budgets and anomaly alerts (implemented locally), plus the team budget and weekly webhook digest on the sharing server (implemented team-side; local digest sender pending)
-lastUpdated: 2026-12-09
-status: implemented (local slice in #2839; team budget + team digest webhook + digest settings on vibe/team-budget-digest; local digest sender still open)
+description: Specification for issue #2804 — per-user budgets and anomaly alerts (implemented locally), plus the team budget and weekly webhook digest on the sharing server (implemented; the local digest was dropped)
+lastUpdated: 2026-12-31
+status: implemented (local slice in #2839; team budget + team digest webhook on vibe/team-budget-digest; local digest dropped, its settings removed)
 version: 1.1
 branch: vibe/team-budget-digest
 ---
@@ -18,7 +18,7 @@ branch: vibe/team-budget-digest
 | CLI budget config + `budget` command + `budget` key in `usage --json` / `segment --json` / `all --json` | **Implemented** | `cli/src/config.ts`, `cli/src/commands/budget.ts`, `cli/src/commands/{usage,segment,payloads,all}.ts` |
 | VS Code settings `aiEngineeringFluency.budget.*` / `aiEngineeringFluency.alerts.anomaliesEnabled`, status bar `spent / budget` + threshold coloring, tooltip lines, once-a-day anomaly notification | **Implemented** | `vscode-extension/package.json`, `vscode-extension/src/budgetStatus.ts`, `extension.ts` status-bar path |
 | Team budget on the sharing server (admin setting, dashboard card, DB migration) | **Implemented (advisory only)** — reverses the deferral in [ADR: TEAM-BUDGET-DEFERRED](../adr/TEAM-BUDGET-DEFERRED.md); GitHub's native budgets remain the enforced ceiling | §3 below; `sharing-server/src/teamBudget.ts`, `team_budgets` migration, `/team` card, `/admin` proximity table |
-| Weekly digest webhook (Slack/Teams/generic POST) | **Team side implemented** (server scheduler + admin send route); **local sender pending** — extension/CLI settings shipped | §4 below; `sharing-server/src/digest.ts`, `docs/features/WEEKLY-DIGEST.md`, `aiEngineeringFluency.digest.*`, `digest` block in cli-config.json |
+| Weekly digest webhook (Slack/Teams/generic POST) | **Team side implemented** (server scheduler + admin send route); **local digest dropped** — its unused extension/CLI settings were removed | §4 below; `sharing-server/src/digest.ts`, `docs/features/WEEKLY-DIGEST.md` |
 
 Out of scope for v1 (unchanged from the issue): hard enforcement/blocking of agent usage
 (warning only), Azure backend budget sync.
@@ -107,12 +107,16 @@ separation contract in `sharing-server/AGENTS.md`.
 - [x] Per-member proximity is admin-only (`/admin` table); the team projection is unchanged (asserted in the new tests alongside the existing team-projection tests).
 - [x] Budget state uses the shared `budgetStateForPct` semantics (defaults 80/100), mirrored in `sharing-server/src/teamBudget.ts` across the package boundary.
 
-## 4. Weekly digest webhook (team side implemented; local sender pending)
+## 4. Weekly digest webhook (team side implemented; local digest dropped)
 
 Goal: an optional outgoing webhook (Slack/Teams incoming webhook or generic POST) with a
 weekly summary — local (per user) and team-level (from the sharing server to a team channel).
 
-### Local digest (extension/CLI)
+### Local digest (extension/CLI) — dropped
+
+The settings below shipped without a sender and were removed again: they promised a post that
+never happened. Sending from the extension or CLI adds outgoing data and scheduling, and nobody
+has asked for it. The design is kept as the reference if that changes.
 
 - Config: `aiEngineeringFluency.digest.webhookUrl` (string, default empty = off),
   `aiEngineeringFluency.digest.dayOfWeek` (0–6, default 1 = Monday),
@@ -151,8 +155,7 @@ weekly summary — local (per user) and team-level (from the sharing server to a
 
 - [x] Server config (env) + payload schema doc in `docs/features/WEEKLY-DIGEST.md`; retries tested with a local HTTP fixture in `sharing-server/src/test/digest.test.ts` (5xx retried with backoff, 4xx not retried, network errors retried, at-most-once-per-period scheduling).
 - [x] Digest content covered by tests asserting no prompt text / no per-peer data can appear (sentinel assertions in `digest.test.ts`).
-- [x] Localization keys + `l10n.test.ts` coverage for the new settings descriptions (`config.digest.*`, en + zh-cn).
-- [ ] Local digest sender (extension/CLI) that consumes `aiEngineeringFluency.digest.*` / the `digest` cli-config block and posts the per-user payload — settings schema only for now.
+- Dropped: the local digest sender (extension/CLI), with its settings `aiEngineeringFluency.digest.*` and the `digest` cli-config block.
 
 ## 5. Cross-surface rules (unchanged, verified for the local slice)
 
