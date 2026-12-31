@@ -62,10 +62,41 @@ export function collectSessionModelIds(
 	modelUsage: { [model: string]: unknown } | undefined,
 	modelEfficiency: { [model: string]: unknown } | undefined,
 ): string[] {
-	const models = Object.keys(modelUsage ?? {});
+	const models = withoutSyntheticModels(Object.keys(modelUsage ?? {}));
 	for (const model of Object.keys(modelEfficiency ?? {})) {
-		if (model === UNKNOWN_MODEL_KEY || models.includes(model)) { continue; }
+		if (model === UNKNOWN_MODEL_KEY || isSyntheticModelId(model) || models.includes(model)) { continue; }
 		models.push(model);
 	}
 	return models;
+}
+
+/**
+ * Whether a model id is the harness placeholder (`<synthetic>`) that Claude Code / Claude Desktop
+ * stamp on messages the harness wrote itself (interrupts, local command output). It never served a
+ * request, so it is noise in a session's model list and in the model filter.
+ */
+export function isSyntheticModelId(model: string): boolean {
+	return model.trim().toLowerCase() === '<synthetic>';
+}
+
+/** The model ids without the `<synthetic>` placeholder. */
+export function withoutSyntheticModels(models: readonly string[]): string[] {
+	return models.filter(model => !isSyntheticModelId(model));
+}
+
+/** Longest session-title fallback taken from a first prompt. */
+const PROMPT_TITLE_MAX_CHARS = 60;
+
+/**
+ * The title a Recent Sessions row shows: the session's own title when it has one, else the first
+ * line of its first prompt (cut to a readable length), else null. Sessions started from Claude
+ * Desktop, or read by the CLI/desktop app, often carry no stored title at all, which otherwise left
+ * a column of identical "Untitled session" rows.
+ */
+export function resolveSessionDisplayTitle(title: string | null | undefined, firstUserPrompt: string | null | undefined): string | null {
+	const own = title?.trim();
+	if (own) { return own; }
+	const firstLine = firstUserPrompt?.split(/\r?\n/).map(line => line.trim()).find(line => line.length > 0);
+	if (!firstLine) { return null; }
+	return firstLine.length > PROMPT_TITLE_MAX_CHARS ? `${firstLine.slice(0, PROMPT_TITLE_MAX_CHARS).trimEnd()}…` : firstLine;
 }

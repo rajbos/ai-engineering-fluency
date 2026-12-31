@@ -48,6 +48,7 @@ import { registerMessageHandler } from '../shared/messageHandler';
 import { watchHostConnection } from '../shared/hostConnection';
 import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import { handleSessionsSearchMessage, noteHostSearchSupport, sessionsSearchBarHtml, wireSessionsSearch } from './sessionSearch';
+import { withoutSyntheticModels } from '../../../../src/recentSessions';
 import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/webview/shared/modelUtils';
 import { getModelBillingProvider } from '../../../../src/chartDataBuilder';
 import { getVendorBrand, renderVendorBadgeSvg } from '../../../../src/vendorBrands';
@@ -980,7 +981,27 @@ type SessionColumnDef = {
 	cellClass?: string;
 	/** `html` is trusted markup; `title` is plain text and is escaped when rendered. */
 	render: (s: TodaySessionSummary) => { html: string; title?: string };
+	/**
+	 * True when a row has nothing to show in this column. A column that is empty for every visible
+	 * row is dropped, so a table of sessions that never record e.g. thinking tokens or a workspace
+	 * (Claude Desktop) does not spend its width on a column of "0" / "—".
+	 */
+	isEmpty?: (s: TodaySessionSummary) => boolean;
 };
+
+/** A session's models without the harness `<synthetic>` placeholder, which never served a request. */
+function sessionModelIds(s: TodaySessionSummary): string[] {
+	return withoutSyntheticModels(s.models ?? []);
+}
+
+/** Models cell: the primary (first, most-used) model, with "+N" for the rest and the full list on hover. */
+function sessionModelsCell(s: TodaySessionSummary): { html: string; title: string } {
+	const names = sessionModelIds(s).map(m => getModelDisplayName(m));
+	if (names.length === 0) { return { html: '—', title: '—' }; }
+	const title = names.join(', ');
+	const extra = names.length - 1;
+	return { html: escapeHtml(extra > 0 ? `${names[0]} +${extra}` : names[0]), title };
+}
 
 function formatCompactSessionNumber(value: number): { html: string; title: string } {
 	return { html: formatCompact(value), title: formatNumber(value) };
@@ -1017,20 +1038,20 @@ function sessionTimestamp(iso: string | undefined): number | null {
 const SESSION_COLUMN_DEFS: SessionColumnDef[] = [
 	{ id: 'interactions', label: 'Turns', sortValue: s => s.interactions, align: 'right', render: s => formatCompactSessionNumber(s.interactions) },
 	{ id: 'toolCalls', label: 'Tools', sortValue: s => s.toolCalls, align: 'right', render: s => formatCompactSessionNumber(s.toolCalls) },
-	{ id: 'subAgentCalls', label: 'Sub-Agents', sortValue: s => s.subAgentCalls ?? 0, align: 'right', render: s => s.subAgentCalls
+	{ id: 'subAgentCalls', label: 'Sub-Agents', isEmpty: s => !s.subAgentCalls, sortValue: s => s.subAgentCalls ?? 0, align: 'right', render: s => s.subAgentCalls
 		? { ...formatCompactSessionNumber(s.subAgentCalls), title: `${formatNumber(s.subAgentCalls)} sub-agent tool call${s.subAgentCalls === 1 ? '' : 's'} detected in this session` }
 		: { html: '—', title: 'No sub-agent calls detected in this session' } },
 	{ id: 'inputTokens', label: 'Input', sortValue: s => s.inputTokens, align: 'right', render: s => formatCompactSessionNumber(s.inputTokens) },
 	{ id: 'outputTokens', label: 'Output', sortValue: s => s.outputTokens, align: 'right', render: s => formatCompactSessionNumber(s.outputTokens) },
-	{ id: 'thinkingTokens', label: 'Thinking', sortValue: s => s.thinkingTokens, align: 'right', render: s => formatCompactSessionNumber(s.thinkingTokens) },
+	{ id: 'thinkingTokens', label: 'Thinking', isEmpty: s => !s.thinkingTokens, sortValue: s => s.thinkingTokens, align: 'right', render: s => formatCompactSessionNumber(s.thinkingTokens) },
 	{ id: 'cachedTokens', label: 'Cached', sortValue: s => s.cachedTokens, align: 'right', render: s => formatCompactSessionNumber(s.cachedTokens) },
 	{ id: 'totalTokens', label: 'Total', sortValue: s => s.totalTokens, align: 'right', render: s => formatCompactSessionNumber(s.totalTokens) },
 	{ id: 'estimatedCost', label: 'Cost', sortValue: s => s.estimatedCost, align: 'right', render: s => s.estimatedCost > 0
 		? { html: formatCost(s.estimatedCost), title: `$${s.estimatedCost.toFixed(4)}` }
 		: { html: '—' } },
-	{ id: 'editor', label: 'Editor', sortValue: s => s.editor || '', align: 'left', render: s => ({ html: escapeHtml(s.editor || 'unknown') }) },
-	{ id: 'workspace', label: 'Workspace', sortValue: s => s.workspace || '', align: 'left', cellClass: 'session-col-workspace', render: s => ({ html: escapeHtml(s.workspace || '—'), title: s.workspace || '—' }) },
-	{ id: 'models', label: 'Models', align: 'left', cellClass: 'session-col-models', render: s => { const models = s.models.map(m => getModelDisplayName(m)).join(', ') || '—'; return { html: escapeHtml(models), title: models }; } },
+	{ id: 'editor', label: 'Editor', sortValue: s => s.editor || '', align: 'left', cellClass: 'session-col-nowrap', render: s => ({ html: escapeHtml(s.editor || 'unknown') }) },
+	{ id: 'workspace', label: 'Workspace', isEmpty: s => !s.workspace, sortValue: s => s.workspace || '', align: 'left', cellClass: 'session-col-workspace', render: s => ({ html: escapeHtml(s.workspace || '—'), title: s.workspace || '—' }) },
+	{ id: 'models', label: 'Models', isEmpty: s => sessionModelIds(s).length === 0, align: 'left', cellClass: 'session-col-models', render: sessionModelsCell },
 	{ id: 'durationMs', label: 'Duration', sortValue: s => getEffectiveSessionDurationMs(s), align: 'right', cellClass: 'session-col-nowrap', render: s => {
 		const projectCell = projectDurationCell(s);
 		if (projectCell) { return projectCell; }
@@ -1038,7 +1059,7 @@ const SESSION_COLUMN_DEFS: SessionColumnDef[] = [
 		const wallLabel = s.durationMs !== undefined ? `Wall time: ${formatDurationShort(s.durationMs)}` : undefined;
 		return { html: formatDurationShort(net), ...(wallLabel ? { title: wallLabel } : {}) };
 	} },
-	{ id: 'contextFill', label: localize('usage.sessions.contextFill.columnLabel'), sortValue: s => getSessionContextFillPercent(s), align: 'right', cellClass: 'session-col-nowrap', render: s => {
+	{ id: 'contextFill', label: localize('usage.sessions.contextFill.columnLabel'), isEmpty: s => getSessionContextFillPercent(s) === undefined, sortValue: s => getSessionContextFillPercent(s), align: 'right', cellClass: 'session-col-nowrap', render: s => {
 		const pct = getSessionContextFillPercent(s);
 		if (pct === undefined) {
 			return { html: '—', title: localize('usage.sessions.contextFill.noData') };
@@ -1100,10 +1121,10 @@ function saveSessionColumnSettings(): void {
 function sessionMatchesFilters(s: TodaySessionSummary): boolean {
 	if (sessionFilterNearContextLimitOnly && !isSessionNearContextLimit(s)) { return false; }
 	if (!sessionMatchesProjectFilter(s)) { return false; }
-	if (sessionFilterHydraFusionOnly && !s.models.some(isHydraFusionModel)) { return false; }
+	if (sessionFilterHydraFusionOnly && !sessionModelIds(s).some(isHydraFusionModel)) { return false; }
 	if (sessionFilterEditors.size > 0 && !sessionFilterEditors.has(s.editor || 'unknown')) { return false; }
-	if (sessionFilterModels.size > 0 && !s.models.some(m => sessionFilterModels.has(m))) { return false; }
-	if (sessionFilterVendors.size > 0 && !s.models.some(m => sessionFilterVendors.has(getModelBillingProvider(m)))) { return false; }
+	if (sessionFilterModels.size > 0 && !sessionModelIds(s).some(m => sessionFilterModels.has(m))) { return false; }
+	if (sessionFilterVendors.size > 0 && !sessionModelIds(s).some(m => sessionFilterVendors.has(getModelBillingProvider(m)))) { return false; }
 	return true;
 }
 
@@ -1133,7 +1154,7 @@ function computeSessionFilterOptions(sessions: TodaySessionSummary[]): {
 		editorCounts.set(editor, (editorCounts.get(editor) || 0) + 1);
 		const vendorsInSession = new Set<string>();
 		let hasHydra = false;
-		for (const m of s.models) {
+		for (const m of sessionModelIds(s)) {
 			modelCounts.set(m, (modelCounts.get(m) || 0) + 1);
 			vendorsInSession.add(getModelBillingProvider(m));
 			if (isHydraFusionModel(m)) { hasHydra = true; }
@@ -1218,13 +1239,14 @@ function handleSessionFilterPillClick(target: HTMLElement): boolean {
 }
 
 /** Maps a toggleable column onto the data table; a hidden column keeps sorting if it was the sort key. */
-function toSessionDataColumn(col: SessionColumnDef): DataTableColumn<TodaySessionSummary> {
+function toSessionDataColumn(col: SessionColumnDef, rows: TodaySessionSummary[]): DataTableColumn<TodaySessionSummary> {
+	const emptyForEveryRow = col.isEmpty !== undefined && rows.every(col.isEmpty);
 	return {
 		id: col.id,
 		label: col.label,
 		align: col.align,
 		className: col.cellClass,
-		hidden: !enabledSessionColumns.has(col.id),
+		hidden: !enabledSessionColumns.has(col.id) || emptyForEveryRow,
 		sortValue: col.sortValue,
 		render: s => {
 			const { html, title } = col.render(s);
@@ -1235,7 +1257,7 @@ function toSessionDataColumn(col: SessionColumnDef): DataTableColumn<TodaySessio
 
 function sessionTitleCellHtml(s: TodaySessionSummary): string {
 	const title = escapeHtml(s.title || 'Untitled session');
-	const hydraFusionBadge = s.models.some(isHydraFusionModel)
+	const hydraFusionBadge = sessionModelIds(s).some(isHydraFusionModel)
 		? `<span class="hydrafusion-session-badge" title="${escapeHtml(localize('usage.sessions.fusion.badgeTooltip'))}" style="display:inline-block; margin-right:4px; padding:1px 5px; border:1px solid var(--vscode-badge-background, var(--accent-color)); border-radius:999px; background:var(--vscode-badge-background, var(--accent-color)); color:var(--vscode-badge-foreground, var(--bg-primary)); font-size:10px; font-weight:600; line-height:14px; vertical-align:middle;">${escapeHtml(localize('usage.sessions.fusion.label'))}</span>`
 		: '';
 	return `<a href="#" class="session-title-link" data-file="${escapeHtml(s.filePath || '')}" title="${escapeHtml(localizeFormat('usage.sessions.openViewerTooltip', s.title || 'Untitled session'))}" style="color:var(--link-color, #4fc1ff); text-decoration:none; cursor:pointer;">${projectBadgeHtml(s)}${hydraFusionBadge}${title}</a>${latestChildLinkHtml(s)}`;
@@ -1272,7 +1294,7 @@ function buildSessionsTableHtml(sessions: TodaySessionSummary[]): string {
 		columns: [
 			{ id: 'rank', label: '#', className: 'session-col-rank', render: (_s, index) => String(index + 1) },
 			{ id: 'title', label: 'Title', className: 'session-col-title', sortValue: s => s.title || '', render: s => ({ html: sessionTitleCellHtml(s) }) },
-			...SESSION_COLUMN_DEFS.map(toSessionDataColumn),
+			...SESSION_COLUMN_DEFS.map(col => toSessionDataColumn(col, filtered)),
 		],
 		initialSort: { columnId: 'interactions', direction: 'desc' },
 		className: 'sessions-table',
