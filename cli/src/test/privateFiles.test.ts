@@ -1,5 +1,5 @@
 /**
- * DA-01: the CLI config (can hold a digest webhook URL) and the CLI session cache are written
+ * DA-01: the CLI config (unknown keys such as a hand-written webhook URL are kept) and the CLI session cache are written
  * owner-only on POSIX. Temp home only; mode assertions are skipped on Windows.
  */
 import test from 'node:test';
@@ -39,7 +39,7 @@ test('saveCliConfig writes the webhook-bearing config 0o600 in a 0o700 directory
 	saveCliConfig({ version: CLI_CONFIG_VERSION, digest: { webhookUrl: WEBHOOK } }, configPath);
 	assertMode(configPath, 0o600);
 	assertMode(path.dirname(configPath), 0o700);
-	assert.equal(loadCliConfig(configPath).digest?.webhookUrl, WEBHOOK);
+	assert.deepEqual(loadCliConfig(configPath).digest, { webhookUrl: WEBHOOK });
 });
 
 test('re-saving over a world-readable config narrows it to 0o600', t => {

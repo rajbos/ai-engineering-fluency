@@ -1,8 +1,8 @@
 import type * as vscode from 'vscode';
 
 /**
- * Settings that decide where usage data and credentials are sent (every `backend.*` key and
- * `digest.webhookUrl`), which private repository usage is read from and uploaded to (`usageSync.*`), whether prompt text leaves the machine
+ * Settings that decide where usage data and credentials are sent (every `backend.*` key),
+ * which private repository usage is read from and uploaded to (`usageSync.*`), whether prompt text leaves the machine
  * (`optimizationBacklog.includePromptContent`) or which files are read as session data
  * (`sampleDataDirectory`). package.json declares
  * them `"scope": "application"` and lists them under `restrictedConfigurations`, so a
@@ -14,7 +14,6 @@ import type * as vscode from 'vscode';
 export function isUserLevelOnlySetting(key: string): boolean {
 	return key.startsWith('backend.')
 		|| key === 'sampleDataDirectory'
-		|| key === 'digest.webhookUrl'
 		|| key.startsWith('usageSync.')
 		|| key === 'optimizationBacklog.includePromptContent';
 }
