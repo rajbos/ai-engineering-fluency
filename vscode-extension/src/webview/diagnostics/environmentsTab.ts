@@ -10,12 +10,15 @@ export const ENVIRONMENTS_ACCESS_BUTTON = "btn-environments-access";
 export const ENVIRONMENTS_SETUP_BUTTON = "btn-environments-setup";
 export const ENVIRONMENTS_UPLOAD_ON_BUTTON = "btn-environments-upload-on";
 export const ENVIRONMENTS_UPLOAD_OFF_BUTTON = "btn-environments-upload-off";
+export const ENVIRONMENTS_TOTALS_ON_BUTTON = "btn-environments-totals-on";
+export const ENVIRONMENTS_TOTALS_OFF_BUTTON = "btn-environments-totals-off";
 
 const CREATE_REPOSITORY_URL = "https://github.com/new?visibility=private";
 const SYNC_GUIDE_URL = "https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#sync--sync-to-a-private-repository";
 
 type Report = NonNullable<SyncedUsageView["report"]>;
 type EnvironmentRow = Report["environments"][number];
+type RepositoryRow = NonNullable<Report["repositories"]>[number];
 type SessionRow = Report["sessions"][number];
 
 const text = (key: string, ...args: Array<string | number>): string => localizeFormat(`diagnostics.environments.${key}`, ...args);
@@ -46,6 +49,10 @@ function renderTotals({ environments, total }: Report): string {
     { id: "type", label: text("col.type"), sortValue: row => row.type, render: row => row.type },
     { id: "sessions", label: text("col.sessions"), align: "right", sortValue: row => row.sessions, render: row => formatNumber(row.sessions) },
     ...numberColumns<EnvironmentRow>(),
+    {
+      id: "lastUpload", label: text("col.lastUpload"), sortValue: row => row.uploadedAt ?? "",
+      render: row => (row.uploadedAt ? formatAbsoluteDateTime(row.uploadedAt) : text("neverUploaded")), cellTitle: () => text("lastUploadHint"),
+    },
   ];
   return renderDataTable({
     tableId: "diagnostics-environments",
@@ -55,6 +62,23 @@ function renderTotals({ environments, total }: Report): string {
     footerRows: [{ cells: {
       name: text("total"), sessions: formatNumber(total.sessions), turns: formatNumber(total.interactions), tokens: tokensHtml(total.tokens), cost: formatCost(total.costUsd),
     } }],
+  });
+}
+
+function renderRepositories(repositories: RepositoryRow[]): string {
+  const columns: DataTableColumn<RepositoryRow>[] = [
+    { id: "repository", label: text("col.repository"), sortValue: row => row.repository ?? "", render: row => row.repository ?? text("unknownRepository") },
+    { id: "environments", label: text("col.environments"), sortValue: row => row.environments.join(", "), render: row => row.environments.join(", ") },
+    { id: "sessions", label: text("col.sessions"), align: "right", sortValue: row => row.sessions, render: row => formatNumber(row.sessions) },
+    ...numberColumns<RepositoryRow>(),
+  ];
+  return renderDataTable({
+    tableId: "diagnostics-environment-repositories",
+    ariaLabel: text("repositoriesTitle"),
+    rows: repositories,
+    columns,
+    initialSort: { columnId: "cost", direction: "desc" },
+    emptyMessage: text("noRepositories"),
   });
 }
 
@@ -124,6 +148,15 @@ function renderUpload({ upload, problem }: SyncedUsageView): string {
   return `<div class="environments-status"><span>${status}</span>${button}</div>${upload.error ? `<div class="info-box environments-notice">${html("upload.failed", upload.error)}</div>` : ""}`;
 }
 
+/** Whether other environments count in the totals, next to the button that changes it. */
+function renderTotalsSwitch({ totals, problem }: SyncedUsageView): string {
+  if (!totals || problem === "invalid-repository") { return ""; }
+  const button = totals.included
+    ? `<button class="button secondary" id="${ENVIRONMENTS_TOTALS_OFF_BUTTON}">💻 ${html("totals.exclude")}</button>`
+    : `<button class="button secondary" id="${ENVIRONMENTS_TOTALS_ON_BUTTON}">➕ ${html("totals.include")}</button>`;
+  return `<div class="environments-status"><span>${html(totals.included ? "totals.on" : "totals.off")}</span>${button}</div>${totals.error ? `<div class="info-box environments-notice">${html("totals.failed", totals.error)}</div>` : ""}`;
+}
+
 const infoBox = (note = ""): string => `<div class="info-box"><div class="info-box-title">🖥️ ${html("title")}</div><div>${html("intro")}</div>${note}</div>`;
 
 /** Shown until a repository is chosen. It asks GitHub for nothing. */
@@ -149,7 +182,8 @@ export function renderEnvironmentsTab(tab: SyncedUsageTab, view: SyncedUsageView
 ${infoBox()}
 ${renderControls(current)}
 ${renderUpload(current)}
+${renderTotalsSwitch(current)}
 ${notices(current).map(notice => `<div class="info-box environments-notice">${escapeHtml(notice)}</div>`).join("")}
-${report ? `<h3>${html("totalsTitle", report.since)}</h3>${renderTotals(report)}<h3>${html("sessionsTitle")}</h3>${renderSessions(report.sessions)}` : ""}
+${report ? `<h3>${html("totalsTitle", report.since)}</h3>${renderTotals(report)}${report.repositories ? `<h3>${html("repositoriesTitle")}</h3>${renderRepositories(report.repositories)}` : ""}<h3>${html("sessionsTitle")}</h3>${renderSessions(report.sessions)}` : ""}
 </div>`;
 }

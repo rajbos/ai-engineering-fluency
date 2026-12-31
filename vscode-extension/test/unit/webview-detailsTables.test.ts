@@ -150,6 +150,18 @@ test('Key Metrics renders its Tokens / Cost / Activity groups as separator rows,
 	assert.match(firstMetric?.textContent ?? '', /Total tokens/);
 });
 
+test('Key Metrics says how much of the tokens, cost and sessions ran on other environments, only when there is any', async () => {
+	const syncedRows = (doc: Document): string[][] => Array.from(tableIn(doc, 'section-key-metrics').querySelectorAll('tbody tr'))
+		.filter(tr => (tr.textContent ?? '').includes('on other environments'))
+		.map(tr => Array.from(tr.querySelectorAll('td')).slice(1).map(td => (td.textContent ?? '').trim()));
+	const data = detailsData({});
+	assert.deepEqual(syncedRows((await renderDetails(data)).doc), []);
+	const synced = { ...(data.month as Record<string, unknown>), syncedUsage: { sessions: 2, tokens: 345, costUsd: 1.5 } };
+	const rows = syncedRows((await renderDetails({ ...data, month: synced })).doc);
+	assert.equal(rows.length, 3);
+	assert.deepEqual(rows.map(cells => cells.filter(cell => cell !== '—')), [['345'], ['$1.50'], ['2']]);
+});
+
 test('restores the persisted editor and model sort on first render', async () => {
 	const { doc } = await renderDetails(detailsData({
 		models: { 'model-a': 100, 'model-b': 300, 'model-c': 200 },

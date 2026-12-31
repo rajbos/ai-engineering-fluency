@@ -62,6 +62,7 @@ const EXPECTED_RESTRICTED = [
 	'aiEngineeringFluency.backend.sharingServer.enabled',
 	'aiEngineeringFluency.backend.sharingServer.endpointUrl',
 	'aiEngineeringFluency.digest.webhookUrl',
+	'aiEngineeringFluency.usageSync.includeInTotals',
 	'aiEngineeringFluency.usageSync.repository',
 	'aiEngineeringFluency.usageSync.upload',
 	'aiEngineeringFluency.usageSync.uploadTitles',

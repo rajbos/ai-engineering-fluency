@@ -892,7 +892,7 @@ export function accumulateCopilotCost(
 	}
 }
 
-function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: number, actual: number, thinking: number, cached: number, interactions: number, countSession: boolean, editorType: string, modelUsage: ModelUsage, copilotExactCostDollars?: number): void {
+export function accumulatePeriod(acc: PeriodAccumulator, tokens: number, estimated: number, actual: number, thinking: number, cached: number, interactions: number, countSession: boolean, editorType: string, modelUsage: ModelUsage, copilotExactCostDollars?: number): void {
 	acc.tokens += tokens; acc.estimatedTokens += estimated; acc.actualTokens += actual;
 	if (actual > 0) { acc.estimatedTokensWithActual += estimated; }
 	acc.thinkingTokens += thinking; acc.cachedTokens += cached; acc.interactions += interactions;

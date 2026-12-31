@@ -20,6 +20,8 @@ export interface UsageSyncModel {
 	outputTokens: number;
 	cachedReadTokens?: number;
 	cacheCreationTokens?: number;
+	/** The part of the cache writes kept for an hour, which cost more. Newer than the other counts. */
+	cacheCreation1hTokens?: number;
 }
 
 /** One session on one day. */
@@ -35,6 +37,8 @@ export interface UsageSyncRow {
 	tokens: number;
 	/** Exact GitHub Copilot billing when the session recorded it, else an estimate. */
 	costUsd: number;
+	/** Reasoning tokens, a part of `tokens`. Newer than the other counts. */
+	thinkingTokens?: number;
 	models: Record<string, UsageSyncModel>;
 	/** Of the whole session, so only on the row of its last day; see UsageSyncSessionDetails. */
 	title?: string;
@@ -252,7 +256,7 @@ function isSyncModel(value: unknown): value is UsageSyncModel {
 	const model = value as Partial<UsageSyncModel> | null;
 	return typeof model === 'object' && model !== null
 		&& isCount(model.inputTokens) && isCount(model.outputTokens)
-		&& [model.cachedReadTokens, model.cacheCreationTokens].every(count => count === undefined || isCount(count));
+		&& [model.cachedReadTokens, model.cacheCreationTokens, model.cacheCreation1hTokens].every(count => count === undefined || isCount(count));
 }
 
 function isText(value: unknown): value is string {
@@ -260,7 +264,7 @@ function isText(value: unknown): value is string {
 }
 
 function hasValidNumbers(row: Partial<UsageSyncRow>): boolean {
-	return [row.tokens, row.interactions, row.costUsd].every(isCount)
+	return [row.tokens, row.interactions, row.costUsd, row.thinkingTokens ?? 0].every(isCount)
 		&& typeof row.models === 'object' && row.models !== null && !Array.isArray(row.models)
 		&& Object.values(row.models).every(isSyncModel);
 }

@@ -4,8 +4,8 @@
  * upload is usageUploader.ts, with a setting of its own. Design: docs/specs/private-repo-sync.md.
  *
  * Until `aiEngineeringFluency.usageSync.repository` is set the tab only offers the setup
- * (syncedUsageSetup.ts), and GitHub is not asked before the user clicks. After that it is asked only while
- * the tab is open. The credential is VS Code's own GitHub session with the `repo` scope, found
+ * (syncedUsageSetup.ts), and GitHub is not asked before the user clicks. After that this service asks it
+ * only while the tab is open; syncedTotals.ts does for the totals. The credential is VS Code's own GitHub session with the `repo` scope, found
  * silently; VS Code's consent prompt appears only after a click. It is never stored, logged or
  * posted. Fetching, combining and counting are the CLI's shared code (src/usageSyncReport.ts).
  */
@@ -25,9 +25,7 @@ import type { PanelSlots } from '../panels/panelSlots';
 import type { SyncedUsageTab, SyncedUsageView } from '../syncedUsageView';
 import { localUsageRows, type LocalUsageHost } from './localUsageRows';
 import { chooseSyncRepository, createDefaultSyncedUsageSetupDeps, type SyncedUsageSetupDeps } from './syncedUsageSetup';
-import { getSyncedUsageToken, usageSyncSetting } from './usageSyncAccess';
-
-const COPY_FILE = 'usage-sync-remote.json';
+import { getSyncedUsageToken, syncedUsageCopyPath, usageSyncSetting } from './usageSyncAccess';
 
 /** What {@link SyncedUsageService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface SyncedUsageServiceHost extends LocalUsageHost {
@@ -42,13 +40,18 @@ export interface SyncedUsageServiceHost extends LocalUsageHost {
 	log(message: string): void;
 }
 
+/** The settings the tab has a button for. */
+export type SyncedUsageSwitch = 'upload' | 'includeInTotals';
+
 /** The service's outside effects, injectable so tests drive it without VS Code or the network. */
 export interface SyncedUsageDeps {
 	/** The setting as the user typed it. */
 	repositorySetting(): string;
 	uploadSetting(): { enabled: boolean; titles: boolean };
-	/** Turn the upload on or off at user level. */
-	saveUpload(enabled: boolean): Promise<void>;
+	/** Whether the usage of other environments counts in this extension's totals. */
+	totalsSetting(): boolean;
+	/** Turn the upload, or counting in the totals, on or off at user level. */
+	saveSetting(name: SyncedUsageSwitch, enabled: boolean): Promise<void>;
 	/** A GitHub token with the `repo` scope: silently, or with VS Code's prompt when `prompt`. */
 	getToken(prompt: boolean): Promise<string | undefined>;
 	/** The file's text, or undefined when it cannot be read. */
@@ -68,7 +71,8 @@ export function createDefaultSyncedUsageDeps(host: SyncedUsageServiceHost): Sync
 	return {
 		repositorySetting: () => usageSyncSetting('repository', ''),
 		uploadSetting: () => ({ enabled: usageSyncSetting('upload', false), titles: usageSyncSetting('uploadTitles', true) && syncTitlesEnabled() }),
-		saveUpload: async enabled => { await vscode.workspace.getConfiguration('aiEngineeringFluency').update('usageSync.upload', enabled, vscode.ConfigurationTarget.Global); },
+		totalsSetting: () => usageSyncSetting('includeInTotals', true),
+		saveSetting: async (name, enabled) => { await vscode.workspace.getConfiguration('aiEngineeringFluency').update(`usageSync.${name}`, enabled, vscode.ConfigurationTarget.Global); },
 		getToken: getSyncedUsageToken,
 		readText: file => fs.promises.readFile(file, 'utf8').catch(() => undefined),
 		writePrivate: replacePrivateFile,
@@ -118,7 +122,7 @@ export class SyncedUsageService {
 	async load(prompt = false): Promise<void> {
 		if (this.tab() !== 'usage') { return; }
 		const load = ++this.latest;
-		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post({ ...view, ...(repository ? { repository } : {}), upload: this.uploadStatus() }); } };
+		const post = (view: SyncedUsageView): void => { if (load === this.latest) { this.deps.post({ ...view, ...(repository ? { repository } : {}), upload: this.uploadStatus(), totals: this.totalsStatus() }); } };
 		const repository = parseSyncRepository(this.deps.repositorySetting().trim());
 		if (!repository) { post({ problem: 'invalid-repository' }); return; }
 		try {
@@ -133,33 +137,42 @@ export class SyncedUsageService {
 		}
 	}
 
-	/** Why the last click on the upload button could not be saved; cleared by the next one. */
-	private saveError: string | undefined;
+	/** Why the last click on a button that changes a setting could not be saved; cleared by the next one. */
+	private saveError: { name: SyncedUsageSwitch; text: string } | undefined;
+
+	private saveErrorOf(name: SyncedUsageSwitch): string | undefined {
+		return this.saveError?.name === name ? this.saveError.text : undefined;
+	}
+
+	private totalsStatus(): SyncedUsageView['totals'] {
+		const error = this.saveErrorOf('includeInTotals');
+		return { included: this.deps.totalsSetting(), ...(error ? { error } : {}) };
+	}
 
 	private uploadStatus(): SyncedUsageView['upload'] {
 		const { enabled, titles } = this.deps.uploadSetting();
 		const { lastError } = this.host.usageUploader;
-		const error = this.saveError ?? (enabled ? lastError : undefined);
+		const error = this.saveErrorOf('upload') ?? (enabled ? lastError : undefined);
 		return { enabled, titles, ...(error ? { error } : {}) };
 	}
 
-	/** Turn the upload of this machine's usage on or off. Only called for a click. */
-	async setUpload(enabled: boolean): Promise<void> {
+	/** Turn the upload of this machine's usage, or counting other environments in the totals, on or off. Only called for a click. */
+	async setSwitch(name: SyncedUsageSwitch, enabled: boolean): Promise<void> {
 		if (this.tab() !== 'usage') { return; }
 		this.saveError = undefined;
 		try {
-			await this.deps.saveUpload(enabled);
+			await this.deps.saveSetting(name, enabled);
 		} catch (error) {
 			// VS Code refuses a setting its loaded manifest does not list, e.g. after the extension updated without a reload.
-			this.host.log(`Synced usage: could not save the upload setting (${error instanceof Error ? error.name : 'unknown error'})`);
-			this.saveError = 'the setting could not be saved. Reload the VS Code window so it loads the installed version of this extension, then try again.';
+			this.host.log(`Synced usage: could not save the ${name} setting (${error instanceof Error ? error.name : 'unknown error'})`);
+			this.saveError = { name, text: 'the setting could not be saved. Reload the VS Code window so it loads the installed version of this extension, then try again.' };
 		}
 		await this.load();
 	}
 
 	private async loadFrom(repository: string, prompt: boolean, post: (view: SyncedUsageView) => void): Promise<void> {
 		const { deps } = this;
-		const copyPath = path.join(this.host.context.globalStorageUri.fsPath, COPY_FILE);
+		const copyPath = syncedUsageCopyPath(this.host.context.globalStorageUri);
 		const since = getTimeWindowStartDayKey('last30', deps.now());
 		const stored = parseSyncedUsageCopy(await deps.readText(copyPath), repository);
 		const [detected, lastSynced, rows] = await Promise.all([this.detectEnvironment(), this.lastSyncedId(repository), localUsageRows(this.host, { homeDir: deps.homeDir, since, titles: false })]);
@@ -187,8 +200,8 @@ export class SyncedUsageService {
 	}
 
 	private reportOf(copy: SyncedUsageCopy, thisMachine: UsageSyncEnvironment, rows: UsageSyncRow[], since: string): SyncedUsageView['report'] {
-		const { total, environments, sessions } = buildSyncedUsageReport(usageByEnvironment(copy, thisMachine, rows), since);
-		return { since, total, environments, sessions: sessions.filter(session => !session.thisMachine) };
+		const { total, environments, repositories, sessions } = buildSyncedUsageReport(usageByEnvironment(copy, thisMachine, rows), since);
+		return { since, total, environments, repositories, sessions: sessions.filter(session => !session.thisMachine) };
 	}
 
 	/** Read without creating anything: only an upload gives an installation its ID. */

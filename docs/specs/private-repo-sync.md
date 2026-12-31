@@ -1,9 +1,9 @@
 ---
 title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 status: in progress
-version: 0.6
+version: 0.7
 ---
 
 # Private-repository usage sync
@@ -37,7 +37,8 @@ laptop      ─┘                                                      │
 ### What is stored
 
 One row per session and day: tokens, interactions, cost (exact Copilot billing when the session
-recorded it, else an estimate), the editor or CLI, tokens per model, plus
+recorded it, else an estimate), reasoning tokens, the editor or CLI, tokens per model with its cache
+reads and writes, plus
 
 | Field | Why |
 |---|---|
@@ -58,6 +59,9 @@ are not uploaded: several fall back to the first words of the prompt.
 on the row of the session's last day only, so a new turn does not rewrite older months. A client that
 does not know them keeps them for sessions it does not have itself, and drops them for its own. A
 newer client adds them for every session whose log still exists, at its first sync.
+
+Reasoning tokens and the one-hour part of the cache writes were added later in the same way. Without the
+latter, a cost calculated again from a row is too low: those writes cost more.
 
 ### Rules that prevent wrong totals
 
@@ -81,12 +85,15 @@ newer client adds them for every session whose log still exists, at its first sy
   sync, and never added to itself. Then rule 1 applies over all environments.
 - A file that cannot be read, for example from a newer version, keeps its last readable content and is
   reported.
-- Fluency scores and tool usage of other environments are not available: they are not uploaded.
+- The report also says when each environment last uploaded, so a sync that stopped working is noticed.
+- Fluency scores, tool usage, lines of code and kinds of task of other environments are not available:
+  they are not uploaded.
 
 #### In the VS Code extension
 
 - **Off by default.** The user setting `aiEngineeringFluency.usageSync.repository` turns it on. A workspace
-  cannot set it. GitHub is only asked while the Environments tab of the Diagnostic Report is used.
+  cannot set it. GitHub is asked while the Environments tab of the Diagnostic Report is used, and in the
+  background for the totals, see below.
 - **Setup in the tab.** Without the setting the tab explains the setup and asks GitHub for nothing.
   **Choose repository…** asks for the sign-in, lists the user's own private repositories (or takes a typed
   name), checks that the repository is private with the check `sync` uses, and writes the setting at user
@@ -100,6 +107,26 @@ newer client adds them for every session whose log still exists, at its first sy
   not see a name that is only set in a shell profile. If the detected environment is not in the repository,
   the one of the last `sync` from this machine is used, so it is not listed twice.
 - The copy for offline use is a file of its own in the extension's global storage folder.
+
+#### In the extension's totals
+
+`src/usageSyncTotals.ts` adds the sessions of other environments to the status bar, its tooltip, Details,
+Environmental Impact, the budgets and the Chart; `syncedTotals.ts` in the extension supplies them.
+
+- **On once a repository is chosen.** `aiEngineeringFluency.usageSync.includeInTotals`, or the button in the
+  tab, turns it off. A workspace cannot set it. Not with sample data.
+- **What counts:** every session in the repository, each from one environment (rule 1), except those this
+  machine has itself: in its session cache, or kept from logs that were deleted. So this machine's own
+  upload is never added to its own numbers. Details and the tooltip show the added part on a line of its own.
+- **Keeping it current:** after a refresh and the upload, the window that led it asks GitHub, at most every
+  15 minutes for all windows together. The sign-in is only found silently, and nothing is asked after the
+  user disconnected GitHub. The new numbers show at the next refresh.
+- **Cost:** the uploaded one for Copilot, because it has the exact billing. For other tools it is calculated
+  from the models, as for local sessions.
+- **Local on purpose:** the stored per-day numbers, and so Efficiency, the comparison with a team server and
+  the badge, plus Usage Analysis (except the month's Copilot cost it compares with GitHub's) and the fluency
+  score. They need detail that is not uploaded, or are about
+  this machine. Uploads to a team server or Azure read the session files, so a synced session is never sent on.
 
 ### Uploading from the VS Code extension
 
@@ -317,8 +344,8 @@ that sync is off is _(planned)_.
 ## Build order
 
 1. **Done:** `sync` with the file format, merge rules and credential lookup, plus tests.
-2. **Done:** combined view, in the CLI (`sync report`) and the VS Code extension (Environments tab). The
-   extension shows totals per environment, not yet per repository.
+2. **Done:** combined view, in the CLI (`sync report`) and the VS Code extension (Environments tab), and
+   in the extension's totals.
 3. `sync setup` and `sync install-hooks`.
 4. Dev container Feature with the entrypoint wrapper, tested against `docker stop`.
 

@@ -123,6 +123,13 @@ export interface LanguageUsage {
   };
 }
 
+/** How much of a period's totals ran on other environments. */
+export interface SyncedPeriodUsage {
+  sessions: number;
+  tokens: number;
+  costUsd: number;
+}
+
 export interface PeriodStats {
   tokens: number;
   thinkingTokens: number;
@@ -176,6 +183,8 @@ export interface PeriodStats {
   estimatedTokensWithActual?: number;
   /** Number of sessions in this period that delegated work to sub-agents (had 1+ sub-agent tool calls; see `SessionFileCache.subAgentCalls`). Absent when zero. */
   subAgentSessions?: number;
+  /** The part of the totals from sessions other environments uploaded to the private usage repository (usageSyncTotals.ts). Absent when none. */
+  syncedUsage?: SyncedPeriodUsage;
 }
 
 export interface DetailedStats {

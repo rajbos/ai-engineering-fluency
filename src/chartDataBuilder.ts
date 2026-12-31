@@ -239,6 +239,14 @@ function mergeInto(target: DailyTokenStats, src: DailyTokenStats): void {
 	}
 }
 
+/** Two sets of sessions of one day added up, without changing either. */
+export function addDailyStats(a: DailyTokenStats, b: DailyTokenStats): DailyTokenStats {
+	const total = emptyEntry(a.date);
+	mergeInto(total, a);
+	mergeInto(total, b);
+	return total;
+}
+
 function getMondayOfWeek(d: Date): Date {
 	const copy = new Date(d); copy.setHours(0, 0, 0, 0);
 	const day = copy.getDay();

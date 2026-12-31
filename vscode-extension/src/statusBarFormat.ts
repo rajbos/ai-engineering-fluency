@@ -110,11 +110,16 @@ export function formatTooltipStatsTable(
 	const copilotCost = (period: PeriodStats) => `$ ${(period.estimatedCostCopilot ?? 0).toFixed(2)}`;
 	const allProvidersCost = (period: PeriodStats) => `$ ${sumCosts(period.billingGroupCosts).toFixed(2)}`;
 	const { today, month, last30Days } = detailedStats;
+	const syncedTokens = (period: PeriodStats) => (period.syncedUsage?.tokens ?? 0).toLocaleString();
+	const syncedRow = [today, month, last30Days].some(period => period.syncedUsage)
+		? row(`↳ ${l10n.t('tooltip.syncedLabel')} :`, syncedTokens(today), syncedTokens(month), syncedTokens(last30Days))
+		: '';
 
 	return (
 		row('', `📅 ${l10n.t('tooltip.todayLabel')}`, `📊 ${l10n.t('tooltip.currentMonthLabel')}`, `📈 ${l10n.t('tooltip.last30DaysLabel')}`) +
 		`|:---|:---|:---|:---|\n` +
 		row(`${l10n.t('tooltip.tokensLabel')} :`, tokens(today), tokens(month), tokens(last30Days)) +
+		syncedRow +
 		row(`${l10n.t('tooltip.copilotCostLabel')} :`, copilotCost(today), copilotCost(month), copilotCost(last30Days)) +
 		row(`${l10n.t('tooltip.allProvidersCostLabel')} :`, allProvidersCost(today), allProvidersCost(month), allProvidersCost(last30Days)) +
 		row(`${l10n.t('tooltip.co2Label')} :`, grams(today.co2), grams(month.co2), grams(last30Days.co2)) +

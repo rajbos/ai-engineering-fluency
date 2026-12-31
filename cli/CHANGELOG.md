@@ -4,6 +4,12 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Features
+- `sync report --json` has the time of each environment's last upload (`uploadedAt`)
+
+### Changed
+- `sync` also uploads reasoning tokens and the one-hour cache writes, which cost more. The first sync after this update sends months whose session logs still exist once more
+
 ## [0.11.0] - 2026-12-29
 
 ### Features

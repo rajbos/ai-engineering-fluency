@@ -125,6 +125,22 @@ export async function loadSyncedUsage({ stored, getToken, save, github, now }: L
 export interface EnvironmentUsage {
 	environment: UsageSyncEnvironment;
 	rows: UsageSyncRow[];
+	/** ISO time of its last upload that had something new; absent when it never uploaded. */
+	uploadedAt?: string;
+}
+
+/** What each environment uploaded. */
+export function storedUsage(copy: SyncedUsageCopy): EnvironmentUsage[] {
+	const byId = new Map<string, EnvironmentUsage>();
+	for (const { file } of Object.values(copy.files)) {
+		const uploadedAt = typeof file.updatedAt === 'string' && !Number.isNaN(Date.parse(file.updatedAt)) ? file.updatedAt : undefined;
+		const known = byId.get(file.environment.id);
+		if (!known) { byId.set(file.environment.id, { environment: file.environment, rows: [...file.rows], ...(uploadedAt ? { uploadedAt } : {}) }); continue; }
+		known.rows.push(...file.rows);
+		// The name and type of the file that was written last.
+		if (uploadedAt && uploadedAt > (known.uploadedAt ?? '')) { Object.assign(known, { environment: file.environment, uploadedAt }); }
+	}
+	return [...byId.values()];
 }
 
 /**
@@ -132,21 +148,12 @@ export interface EnvironmentUsage {
  * would hold after a sync: its current sessions, plus stored ones whose logs are gone.
  */
 export function usageByEnvironment(copy: SyncedUsageCopy, thisMachine: UsageSyncEnvironment, localRows: readonly UsageSyncRow[]): EnvironmentUsage[] {
-	const byId = new Map<string, EnvironmentUsage>();
-	const newest = new Map<string, string>();
-	for (const { file } of Object.values(copy.files)) {
-		const { id } = file.environment;
-		const known = byId.get(id);
-		if (known) { known.rows.push(...file.rows); } else { byId.set(id, { environment: file.environment, rows: [...file.rows] }); }
-		// The name and type of the file that was written last.
-		if (known && file.updatedAt > (newest.get(id) ?? '')) { known.environment = file.environment; }
-		if (file.updatedAt > (newest.get(id) ?? '')) { newest.set(id, file.updatedAt); }
-	}
-	const stored = byId.get(thisMachine.id)?.rows ?? [];
-	byId.delete(thisMachine.id);
+	const uploaded = storedUsage(copy);
+	const own = uploaded.find(({ environment }) => environment.id === thisMachine.id);
+	const stored = own?.rows ?? [];
 	const months = new Set([...stored, ...localRows].map(row => monthOf(row.day)));
-	const own = [...months].flatMap(month => mergeUsageRows(stored.filter(row => monthOf(row.day) === month), localRows, month));
-	return [{ environment: thisMachine, rows: own }, ...byId.values()];
+	const rows = [...months].flatMap(month => mergeUsageRows(stored.filter(row => monthOf(row.day) === month), localRows, month));
+	return [{ environment: thisMachine, rows, ...(own?.uploadedAt ? { uploadedAt: own.uploadedAt } : {}) }, ...uploaded.filter(usage => usage !== own)];
 }
 
 /** One session with all its days, from the one environment it is counted in. */
@@ -220,7 +227,7 @@ export interface SyncedUsageReport {
 	/** First day of the period, `yyyy-mm-dd`. */
 	since: string;
 	total: SyncedUsageTotals;
-	environments: Array<SyncedUsageTotals & { id: string; name: string; type: string; thisMachine: boolean }>;
+	environments: Array<SyncedUsageTotals & { id: string; name: string; type: string; thisMachine: boolean; uploadedAt?: string }>;
 	/** Highest cost first. Usage without a known repository has no `repository`. */
 	repositories: Array<SyncedUsageTotals & { repository?: string; environments: string[] }>;
 	/** Most recent first. */
@@ -314,8 +321,8 @@ export function buildSyncedUsageReport(environments: readonly EnvironmentUsage[]
 	return {
 		since,
 		total: totals(sessions),
-		environments: environments.map(({ environment }) => ({
-			...environment, thisMachine: environment.id === thisMachineId, ...totals(sessions.filter(session => session.environment.id === environment.id)),
+		environments: environments.map(({ environment, uploadedAt }) => ({
+			...environment, thisMachine: environment.id === thisMachineId, ...(uploadedAt ? { uploadedAt } : {}), ...totals(sessions.filter(session => session.environment.id === environment.id)),
 		})),
 		repositories: totalsPerRepository(sessions),
 		sessions: listSessions(sessions, thisMachineId),
