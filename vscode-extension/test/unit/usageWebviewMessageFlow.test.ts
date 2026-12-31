@@ -774,6 +774,44 @@ test('renders the cleanup log with the worktree path for failing entries', async
 	assert.ok(rendered?.includes('Could not safely locate the main repository'), 'expected the cleanup reason to stay visible');
 });
 
+test('the Old Worktrees card sends every worktree older than the chosen age, pushed or not', async () => {
+	const harness = await bootWebview(buildStats());
+	const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+	const found = (name: string, lastActive: string | null, lastCommitDate: string, pushed: string, bytes = 1024) => harness.post({
+		command: 'worktreeFound',
+		worktree: { path: `/wt/${name}`, repoLabel: 'repo', branch: name, lastCommit: 'x', lastCommitDate, lastActive, pushed, files: 1, folders: 1, bytes },
+	});
+	found('unpushed', daysAgo(10), daysAgo(40), 'no');
+	found('ancient', null, daysAgo(40), 'yes'); // saved by a version without lastActive
+	found('fresh', daysAgo(2), daysAgo(40), 'yes');
+	found('pending', null, daysAgo(40), '?', -1);
+	harness.post({ command: 'worktreeScanComplete' });
+	await harness.settle();
+
+	const doc = harness.window.document;
+	const button = () => doc.querySelector('#btn-cleanup-old-worktrees') as HTMLButtonElement;
+	const choose = (days: string) => {
+		const select = doc.querySelector('#old-worktree-days') as HTMLSelectElement;
+		select.value = days;
+		select.dispatchEvent(new harness.window.Event('change', { bubbles: true }));
+	};
+	assert.match(button().textContent!, /\(2\)/);
+	choose('90');
+	assert.equal(button().disabled, true);
+	choose('30');
+	assert.match(button().textContent!, /\(1\)/);
+	choose('7');
+	button().click();
+	const sent = harness.posted.filter((m) => m.command === 'cleanupOldWorktrees');
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].days, 7);
+	assert.deepEqual([...sent[0].worktrees.map((w: { path: string }) => w.path)], ['/wt/unpushed', '/wt/ancient']);
+
+	assert.equal(button().disabled, true, 'a second click must not ask twice');
+	harness.post({ command: 'cleanupDeclined' });
+	assert.equal(button().disabled, false);
+});
+
 test('a blocked cleanup entry shows remediation details and actionable buttons', async () => {
 	// A bare "Has uncommitted or untracked changes." gives the user nothing to act on. The row
 	// has to say how stale the worktree is, whether the branch still exists on the remote, and

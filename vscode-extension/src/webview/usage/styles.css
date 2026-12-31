@@ -1531,6 +1531,15 @@ background: var(--bg-tertiary);
 	flex-wrap: wrap;
 }
 
+.worktree-cleanup-card-actions select {
+	font-size: 12px;
+	padding: 3px 6px;
+	color: var(--vscode-dropdown-foreground);
+	background: var(--vscode-dropdown-background);
+	border: 1px solid var(--vscode-dropdown-border);
+	border-radius: 4px;
+}
+
 .worktree-cleanup-card-actions .button {
 	font-size: 12px;
 	padding: 4px 10px;

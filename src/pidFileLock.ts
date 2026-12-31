@@ -16,7 +16,7 @@ export const PID_LOCK_MAX_AGE_MS = 60 * 60_000;
 const UNREADABLE_LOCK_GRACE_MS = 5_000;
 
 /** True when a process with this PID is running. EPERM means it exists but belongs to someone else. */
-function isProcessAlive(pid: number): boolean {
+export function isProcessAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;

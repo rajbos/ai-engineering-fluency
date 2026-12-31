@@ -14,6 +14,7 @@ const WORKTREE = '/work/wt';
 type RemoveResult = { ok: boolean; stderr: string };
 
 interface Scenario {
+	worktree?: string;
 	gitRoot?: string | null;
 	sessionRoot?: string;
 	pushed?: 'yes' | 'no' | '?';
@@ -38,7 +39,7 @@ async function cleanup(scenario: Scenario) {
 			return scenario.fallback ?? { ok: true, stderr: '' };
 		},
 	}) as unknown as { cleanupSinglePushedWorktree(path: string): Promise<{ status: string; reason?: string }> };
-	return { outcome: await service.cleanupSinglePushedWorktree(WORKTREE), steps };
+	return { outcome: await service.cleanupSinglePushedWorktree(scenario.worktree ?? WORKTREE), steps };
 }
 
 test('a pushed worktree is removed from the repository git resolved, without force', async () => {
@@ -62,6 +63,12 @@ test('nothing is removed when no safe main repository is found', async () => {
 	}
 });
 
+test('a worktree inside its own repository is removed from that repository', async () => {
+	const { outcome, steps } = await cleanup({ sessionRoot: MAIN, worktree: `${MAIN}/.claude/worktrees/agent-1` });
+	assert.deepEqual(outcome, { status: 'deleted' });
+	assert.deepEqual(steps, [`remove ${MAIN} force=false`]);
+});
+
 test('nothing is removed when git and the session disagree about the repository', async () => {
 	const { outcome, steps } = await cleanup({ sessionRoot: OTHER });
 	assert.equal(outcome.status, 'error');
@@ -71,7 +78,7 @@ test('nothing is removed when git and the session disagree about the repository'
 });
 
 test('unpushed or unconfirmed worktrees are skipped untouched', async () => {
-	for (const [pushed, reason] of [['no', /not pushed to any remote/], ['?', /Could not confirm push status/]] as const) {
+	for (const [pushed, reason] of [['no', /on no branch or remote/], ['?', /Could not confirm push status/]] as const) {
 		const { outcome, steps } = await cleanup({ pushed });
 		assert.equal(outcome.status, 'skipped');
 		assert.match(outcome.reason ?? '', reason);

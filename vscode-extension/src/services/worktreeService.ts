@@ -23,6 +23,7 @@ import { checkWebviewLocalPath } from '../webviewMessageGuards';
 import {
 	buildCleanupConfirmTitle as _buildCleanupConfirmTitle,
 	type CleanupWorktreeCandidate,
+	type OldWorktreeCleanupOptions,
 	enqueueCleanupCandidates as _enqueueCleanupCandidates,
 	formatBytesForNotification as _formatBytesForNotification,
 	parseCleanupPushedWorktreesMessage as _parseCleanupPushedWorktreesMessage,
@@ -42,6 +43,18 @@ import { scanWorktreeRootsWithTimeout as _scanWorktreeRootsWithTimeout } from '.
 import { t as l10nT } from '../l10n';
 import type { UsageAnalysisPanel } from '../panels/usageAnalysisPanel';
 import type { DiagnosticsPanel } from '../panels/diagnosticsPanel';
+import {
+	claudeTranscriptActivityMs,
+	collectSessionActivity,
+	isAbandonedAgentLock,
+	isSameOrInside,
+	oldWorktreeCutoff,
+	parseOldWorktreeDays,
+	parseStatusPaths,
+	parseWorktreeList,
+	sessionUseOfWorktree,
+	type WorktreeSessionActivity,
+} from '../worktreeStaleCleanup';
 import { trustedExecutable } from '../../../src/utils/trustedExecutable';
 import { plainNotificationText } from '../utils/notificationText';
 
@@ -73,6 +86,8 @@ interface WorktreeScanResult {
 	branch: string;
 	lastCommit: string;
 	lastCommitDate: string | null;
+	/** When the worktree was last worked in (ISO); null while pending or when it could not be read. */
+	lastActive: string | null;
 	pushed: "yes" | "no" | "?";
 	files: number;
 	folders: number;
@@ -114,6 +129,12 @@ interface WorktreeCleanupDiagnostics {
 	untrackedFiles?: number;
 }
 
+/** How a bulk cleanup ended for one worktree. */
+interface WorktreeCleanupOutcome {
+	status: "deleted" | "skipped" | "error";
+	reason?: string;
+}
+
 /** What {@link WorktreeService} needs from the extension; `CopilotTokenTracker` provides it. */
 export interface WorktreeServiceHost {
 	/** The open panel of each view. */
@@ -140,6 +161,8 @@ export class WorktreeService {
 	private worktreeCleanupId: number = 0;
 	// Candidates of the cleanup run in flight (undefined when idle); later requests append to it.
 	private worktreeCleanupQueue: CleanupWorktreeCandidate[] | undefined;
+	// The last answer of getSessionActivity
+	private sessionActivity: { days: number; readAt: number; sessions: WorktreeSessionActivity[] } | undefined;
 	// Incremented on each background worktree scan start/dispose; the in-flight drip scan checks this to stop early
 	backgroundWorktreeScanId: number = 0;
 	// True while a daily background worktree scan is in flight in this window, to avoid starting a second one concurrently
@@ -398,18 +421,20 @@ export class WorktreeService {
     let lastPost = 0;
     await this.host.runWithConcurrency(worktrees.map((w) => w.path), async (worktreePath) => {
       if (!isActive()) { return; }
-      const [stats, pushed] = await Promise.all([
+      const [stats, pushed, lastActiveMs] = await Promise.all([
         this.computeFolderStats(worktreePath),
         this.getWorktreePushedStatus(worktreePath),
+        this.getWorktreeLastActiveMs(worktreePath),
       ]);
       if (!isActive()) { return; }
+      const lastActive = lastActiveMs === undefined ? null : new Date(lastActiveMs).toISOString();
       // Patch the caller's own objects (not just the webview, which tracks its own copy from
       // the message below) so callers without a webview — the background scan — still end up
       // with fully-enriched results in `worktrees` once this resolves.
       const target = worktrees.find((w) => w.path === worktreePath);
-      if (target) { target.files = stats.files; target.folders = stats.folders; target.bytes = stats.bytes; target.pushed = pushed; }
+      if (target) { target.files = stats.files; target.folders = stats.folders; target.bytes = stats.bytes; target.pushed = pushed; target.lastActive = lastActive; }
       enriched++;
-      send({ command: "worktreeEnriched", path: worktreePath, files: stats.files, folders: stats.folders, bytes: stats.bytes, pushed });
+      send({ command: "worktreeEnriched", path: worktreePath, files: stats.files, folders: stats.folders, bytes: stats.bytes, pushed, lastActive });
       const now = Date.now();
       if (now - lastPost >= 200 || enriched === total) {
         lastPost = now;
@@ -487,6 +512,7 @@ export class WorktreeService {
       branch: gitInfo.branch,
       lastCommit: gitInfo.lastCommit,
       lastCommitDate: gitInfo.lastCommitDate,
+      lastActive: null,
       pushed: "?",
       files: -1,
       folders: -1,
@@ -551,9 +577,13 @@ export class WorktreeService {
     };
   }
 
-  /** Whether every local commit is present on some remote. "?" when it cannot be determined. */
+  /**
+   * Whether every commit of the worktree survives its deletion: "no" when some are on no remote and
+   * no local branch (a detached HEAD). "?" when it cannot be determined. Without the explicit HEAD
+   * git has nothing to list and every worktree looks pushed.
+   */
   private async getWorktreePushedStatus(worktreeRoot: string): Promise<"yes" | "no" | "?"> {
-    const r = await this.runGit(["log", "--oneline", "--not", "--remotes", "--branches"], worktreeRoot);
+    const r = await this.runGit(["log", "--oneline", "HEAD", "--not", "--remotes", "--branches"], worktreeRoot);
     if (!r.ok) { return "?"; }
     return r.stdout === "" ? "yes" : "no";
   }
@@ -854,6 +884,51 @@ export class WorktreeService {
       return;
     }
 
+    await this.runOrQueueCleanup(panel, candidates);
+  }
+
+  /**
+   * Bulk-deletes worktrees that nobody used for a number of days and that have no open agent session.
+   * Unlike the pushed cleanup it can also discard uncommitted changes, when the user picks that in the
+   * confirmation. Every worktree is checked again right before it is deleted, see
+   * {@link findOldWorktreeBlocker}.
+   */
+  async diagHandleCleanupOldWorktrees(message: unknown): Promise<void> {
+    const panel = this.host.panels.analysis;
+    if (!panel || !isPanelOpen(panel)) { return; }
+    const days = parseOldWorktreeDays((message as { days?: unknown } | undefined)?.days);
+    const requested = _parseCleanupPushedWorktreesMessage(message).candidates
+      .filter((c) => checkWebviewLocalPath(c.path, "cleanupOldWorktrees", m => this.host.log(m)));
+    const options = days === undefined || requested.length === 0 ? undefined : await this.confirmOldWorktreeCleanup(requested, days);
+    if (!options) {
+      panel.webview.postMessage({ command: "cleanupDeclined" });
+      return;
+    }
+    await this.runOrQueueCleanup(panel, options);
+  }
+
+  /** Leaves out worktrees that are in use, then asks what to do with the rest. Undefined when nothing is to be deleted. */
+  private async confirmOldWorktreeCleanup(requested: CleanupWorktreeCandidate[], days: number): Promise<CleanupWorktreeCandidate[] | undefined> {
+    const sessions = await this.getSessionActivity(days);
+    const unused = requested.filter((c) => !sessionUseOfWorktree(c.path, sessions, oldWorktreeCutoff(days)));
+    const inUse = requested.length - unused.length;
+    if (unused.length === 0) {
+      vscode.window.showInformationMessage(plainNotificationText(l10n.t('worktree.old.allInUse', inUse, days)));
+      return undefined;
+    }
+    const deleteAll = l10n.t('worktree.old.deleteAll');
+    const onlyClean = l10n.t('worktree.old.onlyClean');
+    const detail = [
+      ...(inUse > 0 ? [l10n.t('worktree.old.confirmInUse', inUse)] : []),
+      l10n.t('worktree.old.confirmDetail', deleteAll, onlyClean, days),
+    ].join("\n\n");
+    const choice = await vscode.window.showWarningMessage(l10n.t('worktree.old.confirmTitle', unused.length, days), { modal: true, detail }, deleteAll, onlyClean);
+    if (choice !== deleteAll && choice !== onlyClean) { return undefined; }
+    return unused.map((c) => ({ ...c, old: { days, discardChanges: choice === deleteAll } }));
+  }
+
+  /** Deletes the confirmed worktrees one at a time, or queues them behind the run that is in flight. */
+  private async runOrQueueCleanup(panel: vscode.WebviewPanel, candidates: CleanupWorktreeCandidate[]): Promise<void> {
     const send = (msg: Record<string, unknown>) => { if (isPanelOpen(panel)) { panel.webview.postMessage(msg); } };
     // A run is already in flight (checked after the modal, since it may have finished meanwhile): queue behind it.
     if (this.worktreeCleanupQueue) {
@@ -872,7 +947,9 @@ export class WorktreeService {
       if (!isActive()) { break; }
       const target = queue[i];
       send({ command: "cleanupWorktreeStarted", ...target });
-      const outcome = await this.cleanupSinglePushedWorktree(target.path);
+      const outcome = target.old
+        ? await this.cleanupSingleOldWorktree(target.path, target.old)
+        : await this.cleanupSinglePushedWorktree(target.path);
       if (outcome.status === "deleted") { deleted++; send({ command: "worktreeDeleted", path: target.path }); }
       else if (outcome.status === "skipped") { skipped++; }
       else { errors++; }
@@ -899,7 +976,8 @@ export class WorktreeService {
     const sessionEvidence = await this.findSessionRepoEvidenceForWorktree(worktreePath);
     const mainRepoRoot = await this.resolveMainRepoRoot(worktreePath);
     const validatedMainRepoRoot = mainRepoRoot ?? sessionEvidence?.repoRoot;
-    if (!validatedMainRepoRoot || _normalizePathForDedup(validatedMainRepoRoot) === _normalizePathForDedup(_normalizeToRepoRoot(worktreePath))) {
+    // Compared with the worktree itself: its repo root *is* the main repository for `<repo>/.claude/worktrees/<name>`.
+    if (!validatedMainRepoRoot || _normalizePathForDedup(validatedMainRepoRoot) === _normalizePathForDedup(worktreePath)) {
       return { reason: `Could not safely locate the main repository for "${worktreePath}".` };
     }
     if (mainRepoRoot && sessionEvidence && _normalizePathForDedup(mainRepoRoot) !== _normalizePathForDedup(sessionEvidence.repoRoot)) {
@@ -915,7 +993,7 @@ export class WorktreeService {
    * (never trusts the webview's cached value) and never passes --force: a dirty or unpushed
    * worktree is reported as "skipped", not force-removed.
    */
-  private async cleanupSinglePushedWorktree(worktreePath: string): Promise<{ status: "deleted" | "skipped" | "error"; reason?: string }> {
+  private async cleanupSinglePushedWorktree(worktreePath: string): Promise<WorktreeCleanupOutcome> {
     const located = await this.resolveCleanupRepoRoot(worktreePath);
     if (located.repoRoot === undefined) { return { status: "error", reason: located.reason }; }
 
@@ -924,17 +1002,115 @@ export class WorktreeService {
       return {
         status: "skipped",
         reason: pushed === "no"
-          ? `Worktree at "${worktreePath}" has commits not pushed to any remote.`
+          ? `Worktree at "${worktreePath}" has commits that are on no branch or remote.`
           : `Could not confirm push status for worktree at "${worktreePath}".`,
       };
     }
 
-    let result = await this.removeGitWorktree(located.repoRoot, worktreePath, false);
+    return this.removeCleanupWorktree(located.repoRoot, worktreePath, false);
+  }
+
+  /**
+   * Attempts to delete a single worktree of the old-worktree cleanup. Anything that shows it is still
+   * in use, or that its commits would be lost, is reported as "skipped".
+   */
+  private async cleanupSingleOldWorktree(worktreePath: string, options: OldWorktreeCleanupOptions): Promise<WorktreeCleanupOutcome> {
+    const located = await this.resolveCleanupRepoRoot(worktreePath);
+    if (located.repoRoot === undefined) { return { status: "error", reason: located.reason }; }
+    const blocker = await this.findOldWorktreeBlocker(located.repoRoot, worktreePath, options);
+    if (blocker) { return { status: "skipped", reason: blocker }; }
+    return this.removeCleanupWorktree(located.repoRoot, worktreePath, options.discardChanges);
+  }
+
+  /** Why an old worktree must stay, checked live, or undefined when it can go. */
+  private async findOldWorktreeBlocker(repoRoot: string, worktreePath: string, options: OldWorktreeCleanupOptions): Promise<string | undefined> {
+    const cutoff = oldWorktreeCutoff(options.days);
+    const use = sessionUseOfWorktree(worktreePath, await this.getSessionActivity(options.days), cutoff);
+    if (use === 'open') { return l10n.t('worktree.old.sessionOpen'); }
+    if (use === 'recent') { return l10n.t('worktree.old.usedRecently', options.days); }
+    // Agents make worktrees inside worktrees, and deleting the outer folder deletes those too.
+    const registered = await this.runGit(["worktree", "list", "--porcelain"], repoRoot);
+    if (!registered.ok) { return l10n.t('worktree.old.checkFailed'); }
+    const nested = parseWorktreeList(registered.stdout).filter((w) => isSameOrInside(w.path, worktreePath) && !isSameOrInside(worktreePath, w.path));
+    for (const inner of nested) {
+      if (!(await isLocalDirectory(inner.path))) { continue; } // already deleted, only its registration is left
+      const locked = inner.lockReason !== undefined && !isAbandonedAgentLock(inner.lockReason);
+      const reason = locked ? l10n.t('worktree.old.locked') : await this.findOldFolderBlocker(inner.path, options, cutoff);
+      if (reason) { return l10n.t('worktree.old.nested', inner.path, reason); }
+    }
+    return this.findOldFolderBlocker(worktreePath, options, cutoff);
+  }
+
+  /** The checks on one worktree folder: recent use, uncommitted files, and commits that exist nowhere else. */
+  private async findOldFolderBlocker(folder: string, options: OldWorktreeCleanupOptions, cutoff: number): Promise<string | undefined> {
+    const lastActive = await this.getWorktreeLastActiveMs(folder);
+    if (lastActive === undefined) { return l10n.t('worktree.old.checkFailed'); }
+    if (lastActive >= cutoff) { return l10n.t('worktree.old.usedRecently', options.days); }
+
+    const status = await this.runGit(["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all"], folder, 60000);
+    if (!status.ok) { return l10n.t('worktree.old.checkFailed'); }
+    const changed = parseStatusPaths(status.stdout);
+    if (changed.length > 0 && !options.discardChanges) { return l10n.t('worktree.old.hasChanges'); }
+    if (await this.anyModifiedSince(folder, changed, cutoff)) { return l10n.t('worktree.old.usedRecently', options.days); }
+
+    const kept = await this.getWorktreePushedStatus(folder);
+    if (kept === "yes") { return undefined; }
+    return l10n.t(kept === "no" ? 'worktree.old.commitsLost' : 'worktree.old.checkFailed');
+  }
+
+  private async anyModifiedSince(folder: string, relativePaths: string[], cutoff: number): Promise<boolean> {
+    for (const relative of relativePaths) {
+      try {
+        if ((await fs.promises.lstat(path.join(folder, relative))).mtimeMs >= cutoff) { return true; }
+      } catch { /* a deleted file has no date */ }
+    }
+    return false;
+  }
+
+  /**
+   * When a worktree was last worked in: its files, its HEAD (commits and checkouts) and Claude Code's
+   * transcripts for it. Undefined when the folder cannot be read.
+   */
+  private async getWorktreeLastActiveMs(worktreePath: string): Promise<number | undefined> {
+    const [lastModified, headMoved, transcript] = await Promise.all([
+      this.getWorktreeLastModified(worktreePath),
+      this.runGit(["log", "-g", "-1", "--date=unix", "--format=%gd"], worktreePath),
+      claudeTranscriptActivityMs(worktreePath),
+    ]);
+    if (!lastModified) { return undefined; }
+    const headMovedMs = Number(/@\{(\d+)\}$/.exec(headMoved.stdout)?.[1] ?? 0) * 1000;
+    return Math.max(Date.parse(lastModified), headMovedMs, transcript);
+  }
+
+  /** Sessions that are open or were used in the last `days` days. Kept for a minute, as a cleanup asks for every worktree. */
+  private async getSessionActivity(days: number): Promise<WorktreeSessionActivity[]> {
+    const cached = this.sessionActivity;
+    if (cached?.days === days && Date.now() - cached.readAt < 60_000) { return cached.sessions; }
+    const known = this.host.diagnosticsPanel.diagnosticsCachedFiles
+      .filter((details) => details.workspacePath && details.lastInteraction)
+      .map((details) => ({ cwd: details.workspacePath!, open: false, lastActiveMs: Date.parse(details.lastInteraction!) }));
+    const openFolders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({ cwd: folder.uri.fsPath, open: true, lastActiveMs: Date.now() }));
+    const sessions = [...await collectSessionActivity(oldWorktreeCutoff(days)), ...known, ...openFolders];
+    this.sessionActivity = { days, readAt: Date.now(), sessions };
+    return sessions;
+  }
+
+  /**
+   * The deletion step both bulk cleanups share. It only uses --force for changes the user chose to
+   * discard, and only lifts a lock whose Claude agent is no longer running.
+   */
+  private async removeCleanupWorktree(repoRoot: string, worktreePath: string, discardChanges: boolean): Promise<WorktreeCleanupOutcome> {
+    let result = await this.removeGitWorktree(repoRoot, worktreePath, false);
+    if (!result.ok && /locked working tree/i.test(result.stderr) && isAbandonedAgentLock(result.stderr)) {
+      await this.runGit(["worktree", "unlock", worktreePath], repoRoot);
+      result = await this.removeGitWorktree(repoRoot, worktreePath, false);
+    }
     if (!result.ok && /modified or untracked/i.test(result.stderr)) {
-      return { status: "skipped", reason: "Has uncommitted or untracked changes." };
+      if (!discardChanges) { return { status: "skipped", reason: l10n.t('worktree.old.hasChanges') }; }
+      result = await this.removeGitWorktree(repoRoot, worktreePath, true);
     }
     if (!result.ok && isWorktreeDirectoryRemovalFailure(result.stderr)) {
-      result = await this.removeWorktreeDirectoryFallback(located.repoRoot, worktreePath);
+      result = await this.removeWorktreeDirectoryFallback(repoRoot, worktreePath);
     }
     if (!result.ok) {
       return { status: "error", reason: `Could not delete worktree at "${worktreePath}": ${result.stderr || "unknown error"}` };
@@ -950,7 +1126,7 @@ export class WorktreeService {
 
   private async findSessionRepoEvidenceForWorktree(worktreePath: string): Promise<{ sessionWorkspacePath: string; repoRoot: string } | undefined> {
     const cachedMatch = _validateWorktreeRepoRootFromSessionPaths(worktreePath, this.getKnownSessionWorkspacePaths());
-    if (cachedMatch) { return cachedMatch; }
+    if (cachedMatch && await this.isMainRepository(cachedMatch.repoRoot)) { return cachedMatch; }
 
     const sessionFiles = await this.host.sessionDiscovery.getCopilotSessionFiles();
     const maxFilesToInspect = 25;
@@ -959,13 +1135,21 @@ export class WorktreeService {
         const details = await this.host.getSessionFileDetails(sessionFile);
         if (!details.workspacePath) { continue; }
         const match = _validateWorktreeRepoRootFromSessionPaths(worktreePath, [details.workspacePath]);
-        if (match) { return match; }
+        if (match && await this.isMainRepository(match.repoRoot)) { return match; }
       } catch {
         // Ignore individual session parse failures; this is only a best-effort validation path.
       }
     }
 
     return undefined;
+  }
+
+  /**
+   * Whether a folder is a main repository. A session that ran in the worktree itself, or in an agent's
+   * worktree store (`~/.claude/worktrees/<repo>`), says nothing about where the repository is.
+   */
+  private async isMainRepository(folder: string): Promise<boolean> {
+    return isLocalDirectory(path.join(folder, ".git"));
   }
 
   private async confirmDeleteWorktree(worktreePath: string, branch: string, repoLabel: string, pushed: "yes" | "no" | "?"): Promise<boolean> {
