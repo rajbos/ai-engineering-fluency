@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           prefix="🎉 Download milestone:"
-          title="${prefix} ${MILESTONE_FORMATTED} total downloads"
+          title="${prefix} ${MILESTONE_FORMATTED} installs"
 
           open_issues=$(gh issue list \
             --repo "$REPO" \
