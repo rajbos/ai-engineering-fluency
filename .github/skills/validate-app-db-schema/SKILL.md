@@ -22,7 +22,7 @@ This skill:
 |---|---|
 | `workspace_parent_links` | `child_workspace_id`, `parent_workspace_id`, `creator_session_id`, `created_at` |
 | `workspaces` | `id`, `session_id`, `name`, `updated_at` |
-| `sessions` | `id`, `title`, `created_at`, `updated_at` |
+| `sessions` | `id`, `title`, `created_at`, `updated_at`; optional: `total_nano_aiu`, `total_agent_merge_nano_aiu` (Agent Merge cost, already inside `total_nano_aiu`; read as a breakdown only, never added; not a required column) |
 | `persistent_projects` | `session_id` (a Copilot app Project's coordinator session) |
 | `persistent_project_assignments` | `coordinator_session_id`, `child_session_id`, `child_workspace_id` |
 | `persistent_project_results`, `persistent_project_subscriptions` | `coordinator_session_id`; `owner_session_id`, `enabled` (project hand-offs and watches, optional) |

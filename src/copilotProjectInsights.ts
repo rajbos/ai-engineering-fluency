@@ -132,11 +132,12 @@ function childTotals(
 }
 
 /** What the coordinator's own log (or, without one, data.db) says about its use and cost. */
-function coordinatorTotals(record: CopilotProjectRecord, data: SessionFileCache | undefined, deps: CopilotProjectInsightDeps): Pick<CopilotProjectInsight, 'activeDays' | 'spanMs' | 'interactions' | 'totalTokens' | 'costUsd' | 'compactions'> {
+function coordinatorTotals(record: CopilotProjectRecord, data: SessionFileCache | undefined, deps: CopilotProjectInsightDeps): Pick<CopilotProjectInsight, 'activeDays' | 'spanMs' | 'interactions' | 'totalTokens' | 'costUsd' | 'compactions' | 'agentMergeCostUsd'> {
 	const dbTokens = record.inputTokens + record.outputTokens;
 	const span = spanMs(data?.firstInteraction ?? record.createdAt, data?.lastInteraction ?? record.lastActivity);
 	const totals = {
 		activeDays: 0, interactions: 0, totalTokens: dbTokens, costUsd: record.exactCostUsd ?? 0, compactions: 0,
+		...(record.agentMergeCostUsd ? { agentMergeCostUsd: record.agentMergeCostUsd } : {}),
 		...(span !== undefined ? { spanMs: span } : {}),
 	};
 	if (!data) { return totals; }

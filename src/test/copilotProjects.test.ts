@@ -14,7 +14,7 @@ const CHILD_WS = 'a0000000-0000-4000-8000-000000000003';
 const LONE = 'b0000000-0000-4000-8000-000000000001';
 
 /** A data.db-shaped fixture with the Copilot app's Project tables (the columns the queries read). */
-function createProjectDbFixture(withProjects = true) {
+function createProjectDbFixture(withProjects = true, mergeByCoordinator?: { [id: string]: number }) {
 	const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-projects-db-'));
 	const dbPath = path.join(tmpDir, 'data.db');
@@ -47,6 +47,12 @@ function createProjectDbFixture(withProjects = true) {
 			INSERT INTO persistent_project_results VALUES ('r2', '${COORD}');
 			INSERT INTO persistent_project_subscriptions VALUES ('s1', '${COORD}', 1);
 			INSERT INTO persistent_project_subscriptions VALUES ('s2', '${COORD}', 0);`);
+	}
+	if (mergeByCoordinator) {
+		db.exec('ALTER TABLE sessions ADD COLUMN total_agent_merge_nano_aiu INTEGER DEFAULT 0');
+		for (const [id, nano] of Object.entries(mergeByCoordinator)) {
+			db.prepare('UPDATE sessions SET total_agent_merge_nano_aiu = ? WHERE id = ?').run(nano, id);
+		}
 	}
 	db.close();
 	return { dbPath, cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true }) };
@@ -84,6 +90,35 @@ test('getProjects: data.db totals, exact cost from nano-AIU, children newest fir
 	assert.equal(main.children[1].title, 'Workspace name', 'a child workspace name wins over its session title');
 	assert.equal(projects[1].exactCostUsd, undefined);
 	assert.deepEqual(projects[1].children, []);
+});
+
+test('getProjects: Agent Merge cost is a breakdown inside the total, never added on top', async (t) => {
+	// COORD total is 448959915250 nano-AIU; COORD2 has merge but no total (inconsistent row).
+	const fixture = createProjectDbFixture(true, { [COORD]: 100000000000, [COORD2]: 5000000000 });
+	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
+	t.after(() => { access.dispose(); fixture.cleanup(); });
+	const [main, other] = await access.getProjects();
+	assert.ok(Math.abs((main.agentMergeCostUsd ?? 0) - 1) < 0.001);
+	assert.ok(Math.abs((main.exactCostUsd ?? 0) - 4.4896) < 0.001, 'total unchanged by the merge column');
+	assert.equal(other.agentMergeCostUsd, undefined, 'merge without a total is dropped, not trusted');
+});
+
+test('getProjects: Agent Merge larger than the session total is ignored', async (t) => {
+	const fixture = createProjectDbFixture(true, { [COORD]: 900000000000 });
+	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
+	t.after(() => { access.dispose(); fixture.cleanup(); });
+	const [main] = await access.getProjects();
+	assert.equal(main.agentMergeCostUsd, undefined);
+	assert.ok(Math.abs((main.exactCostUsd ?? 0) - 4.4896) < 0.001);
+});
+
+test('getProjects: a data.db without the Agent Merge column still lists projects', async (t) => {
+	const fixture = createProjectDbFixture();
+	const access = new CopilotAutomationRunsAccess(fixture.dbPath);
+	t.after(() => { access.dispose(); fixture.cleanup(); });
+	const [main] = await access.getProjects();
+	assert.equal(main.agentMergeCostUsd, undefined);
+	assert.ok(main.exactCostUsd);
 });
 
 test('Project queries: an older data.db without Project tables yields nothing', async (t) => {

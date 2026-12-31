@@ -90,6 +90,12 @@ const PROJECTS_SQL = `
 	FROM persistent_projects pp
 	JOIN sessions s ON s.id = pp.session_id`;
 
+/**
+ * `sessions.total_agent_merge_nano_aiu`: the Agent Merge share of a session's cost. Queried apart
+ * from {@link PROJECTS_SQL} because the column is optional (absent on older app versions).
+ */
+const SESSION_MERGE_NANO_AIU_SQL = `SELECT id, total_nano_aiu, total_agent_merge_nano_aiu FROM sessions`;
+
 const PROJECT_HANDOFFS_SQL = `
 	SELECT coordinator_session_id, COUNT(*) AS handoffs
 	FROM persistent_project_results GROUP BY coordinator_session_id`;
@@ -192,6 +198,24 @@ function countsBySession(db: SqlDatabase, sql: string, column: string): Map<stri
 }
 
 /**
+ * Agent Merge nano-AIU per session id, only where it is consistent with the session total.
+ * The app counts merge cost inside `total_nano_aiu`, so it is a breakdown of the total and is
+ * never added to it. A row whose merge exceeds its total (or has no total) contradicts that, so
+ * it is dropped rather than guessed at. Empty when the column or table is missing.
+ */
+export function queryAgentMergeNanoAiu(db: SqlDatabase): Map<string, number> {
+	const merge = new Map<string, number>();
+	try {
+		for (const r of rows(db, SESSION_MERGE_NANO_AIU_SQL)) {
+			const id = str(r.id);
+			const part = num(r.total_agent_merge_nano_aiu);
+			if (id && part > 0 && part <= num(r.total_nano_aiu)) { merge.set(id, part); }
+		}
+	} catch { /* older data.db without the column */ }
+	return merge;
+}
+
+/**
  * Every Copilot app Project with the totals the app itself keeps for the coordinator session
  * (tokens, exact cost from nano-AIU, current context fill) and its children, newest first.
  */
@@ -201,10 +225,12 @@ export function queryCopilotProjects(db: SqlDatabase): CopilotProjectRecord[] {
 	const children = queryCopilotProjectChildren(db);
 	const handoffs = countsBySession(db, PROJECT_HANDOFFS_SQL, 'handoffs');
 	const subscriptions = countsBySession(db, PROJECT_SUBSCRIPTIONS_SQL, 'subscriptions');
+	const agentMerge = queryAgentMergeNanoAiu(db);
 	return projects.flatMap((p): CopilotProjectRecord[] => {
 		const sessionId = str(p.session_id);
 		if (!sessionId) { return []; }
 		const nanoAiu = num(p.total_nano_aiu);
+		const mergeNanoAiu = agentMerge.get(sessionId) ?? 0;
 		return [{
 			sessionId,
 			name: str(p.title)?.trim() || UNTITLED_PROJECT_NAME,
@@ -218,6 +244,7 @@ export function queryCopilotProjects(db: SqlDatabase): CopilotProjectRecord[] {
 			cachedTokens: num(p.total_cached_tokens),
 			reasoningTokens: num(p.total_reasoning_tokens),
 			...(nanoAiu > 0 ? { exactCostUsd: nanoAiu * NANO_AIU_TO_DOLLARS } : {}),
+			...(mergeNanoAiu > 0 ? { agentMergeCostUsd: mergeNanoAiu * NANO_AIU_TO_DOLLARS } : {}),
 			...(num(p.context_current_tokens) > 0 ? { contextCurrentTokens: num(p.context_current_tokens) } : {}),
 			...(num(p.context_input_token_limit) > 0 ? { contextWindowLimit: num(p.context_input_token_limit) } : {}),
 			handoffs: handoffs.get(sessionId) ?? 0,
