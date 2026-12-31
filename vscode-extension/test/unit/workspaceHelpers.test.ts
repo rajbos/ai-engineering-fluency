@@ -305,8 +305,8 @@ test('getEditorNameFromRoot: Code Insiders path returns VS Code Insiders', () =>
     assert.equal(getEditorNameFromRoot('C:\\Users\\user\\AppData\\Roaming\\Code - Insiders'), 'VS Code Insiders');
 });
 
-test('getEditorNameFromRoot: Cursor path returns Cursor', () => {
-    assert.equal(getEditorNameFromRoot('C:\\Users\\user\\AppData\\Roaming\\Cursor'), 'Cursor');
+test('getEditorNameFromRoot: Cursor path returns Grok Build (formerly Cursor)', () => {
+    assert.equal(getEditorNameFromRoot('C:\\Users\\user\\AppData\\Roaming\\Cursor'), 'Grok Build');
 });
 
 test('getEditorNameFromRoot: .continue path returns Continue', () => {
@@ -701,7 +701,7 @@ test('SYNCED_INTERACTION_MODE_LABELS stays in lockstep with MODE_USAGE_CONTENT_C
 });
 
 test('getEditorTypeFromPath: detects Cursor', () => {
-        assert.equal(getEditorTypeFromPath('/home/user/Cursor/User/workspaceStorage/abc/chatSessions/session.json'), 'Cursor');
+        assert.equal(getEditorTypeFromPath('/home/user/Cursor/User/workspaceStorage/abc/chatSessions/session.json'), 'Grok Build');
 });
 
 test('getEditorTypeFromPath: detects VS Code Insiders', () => {
@@ -875,7 +875,7 @@ test('globToRegExp: non-case-insensitive flag is false by default', () => {
 test('detectEditorSource: Cursor is detected before VS Code fallback', () => {
         // Path contains both "cursor" and "code" — cursor should win
         const path = '/home/user/.config/Cursor/User/workspaceStorage/abc/session.json';
-        assert.equal(detectEditorSource(path), 'Cursor');
+        assert.equal(detectEditorSource(path), 'Grok Build');
 });
 
 test('detectEditorSource: code-insiders hyphenated variant detected', () => {

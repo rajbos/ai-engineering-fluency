@@ -11,7 +11,7 @@
 			"src/adapters/mistralVibeAdapter.ts": 5,
 			"src/adapters/openCodeAdapter.ts": 2,
 			"src/adapters/piAdapter.ts": 13,
-			"src/adapters/visualStudioAdapter.ts": 8,
+			"src/adapters/visualStudioAdapter.ts": 7,
 			"src/claudecode.ts": 9,
 			"src/claudedesktop.ts": 6,
 			"src/cline.ts": 2,
@@ -116,7 +116,6 @@
 			"vscode-extension/src/extension.ts": 2,
 			"vscode-extension/src/panels/diagnosticsPanel.ts": 1,
 			"vscode-extension/src/services/usageStatsService.ts": 1,
-			"vscode-extension/src/services/viewNavigator.ts": 1,
 			"vscode-extension/src/services/worktreeService.ts": 1,
 			"vscode-extension/src/webview/usage/main.ts": 1
 		},
@@ -126,7 +125,6 @@
 		},
 		"no-restricted-properties": {
 			"src/adapters/copilotChatAdapter.ts": 1,
-			"src/adapters/visualStudioAdapter.ts": 1,
 			"src/claudedesktop.ts": 2,
 			"src/codexcli.ts": 2,
 			"src/copilotMemoryFiles.ts": 7,
@@ -142,7 +140,7 @@
 			"src/utils/safeFileRead.ts": 6,
 			"src/utils/sqliteWal.ts": 16,
 			"src/windsurf.ts": 1,
-			"src/workspaceHelpers.ts": 25,
+			"src/workspaceHelpers.ts": 24,
 			"src/workspacePathResolver.ts": 1,
 			"vscode-extension/src/badge/badgeSetupPanel.ts": 2,
 			"vscode-extension/src/cacheManager.ts": 1,
@@ -153,8 +151,7 @@
 			"vscode-extension/src/services/worktreeService.ts": 1
 		},
 		"sonarjs/cognitive-complexity": {
-			"vscode-extension/src/services/statsRefresher.ts": 1,
-			"vscode-extension/src/services/viewNavigator.ts": 1
+			"vscode-extension/src/services/statsRefresher.ts": 1
 		}
 	}
 }

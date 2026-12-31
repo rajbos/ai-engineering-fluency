@@ -10,7 +10,7 @@ Track your GitHub Copilot token usage and AI Fluency across VS Code, Visual Stud
 ## Supported AI engineering tools
 
 - VS Code + GitHub Copilot (Stable, Insiders, Exploration)
-- VSCodium / Cursor
+- VSCodium / Grok Build (formerly Cursor)
 - GitHub Copilot CLI
 - JetBrains IDEs + GitHub Copilot
 - Eclipse + GitHub Copilot

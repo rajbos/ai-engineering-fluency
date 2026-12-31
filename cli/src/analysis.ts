@@ -176,7 +176,8 @@ export function getEditorSourceFromPath(filePath: string, warn?: (message: strin
 	// Antigravity must be checked before Gemini CLI: both live under ~/.gemini/.
 	if (/\/\.gemini\/antigravity(?:-cli)?\/brain\//.test(normalized)) { return 'Antigravity'; }
 	if (normalized.includes('/.gemini/tmp/') && normalized.includes('/chats/session-') && normalized.endsWith('.jsonl')) { return 'Gemini CLI'; }
-	if (normalized.includes('/cursor/')) { return 'Cursor'; }
+	// Cursor was renamed Grok Build; ~/.grok is its CLI folder. Old Cursor paths keep working.
+	if (normalized.includes('/cursor/') || normalized.includes('/.grok/')) { return 'Grok Build'; }
 	if (normalized.includes('/code - insiders/')) { return 'VS Code Insiders'; }
 	if (normalized.includes('/code - exploration/')) { return 'VS Code Exploration'; }
 	if (normalized.includes('/vscodium/')) { return 'VSCodium'; }

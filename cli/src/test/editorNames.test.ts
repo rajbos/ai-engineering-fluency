@@ -265,3 +265,13 @@ test('getEditorSourceFromPath: terminal Copilot CLI sessions stay Copilot CLI', 
 	});
 	assert.equal(getEditorSourceFromPath('/nonexistent/.copilot/session-store.db#no-such-session'), 'Copilot CLI');
 });
+
+test('Cursor (renamed Grok Build) old and new paths share one friendly name in CLI and extension', () => {
+	for (const p of [
+		'/home/u/.config/Cursor/User/globalStorage/state.vscdb#abc',
+		'/home/u/.grok/sessions/a.jsonl',
+	]) {
+		assert.equal(getEditorSourceFromPath(p), 'Grok Build', p);
+		assert.equal(getEditorTypeFromPath(p), 'Grok Build', p);
+	}
+});

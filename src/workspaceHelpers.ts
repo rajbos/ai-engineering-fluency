@@ -534,7 +534,9 @@ export function getEditorNameFromRoot(rootPath: string): string {
 	if (isCodeInsidersRoot(lower)) { return 'VS Code Insiders'; }
 	if (isCodeExplorationRoot(lower)) { return 'VS Code Exploration'; }
 	if (lower.includes('vscodium')) { return 'VSCodium'; }
-	if (lower.includes('cursor')) { return 'Cursor'; }
+	// Cursor was renamed Grok Build (2026-11-30); its CLI keeps data in ~/.grok. Old Cursor paths
+	// keep working and map to the new friendly name.
+	if (isGrokBuildSource(lower)) { return 'Grok Build'; }
 	if (isVisualStudioRoot(lower)) { return 'Visual Studio'; }
 	// Generic 'code' match (catch AppData\\Roaming\\Code)
 	if (isVSCodeRoot(lower)) { return 'VS Code'; }
@@ -1417,6 +1419,16 @@ function detectCliAgentStoreFromPath(lowerPath: string, filePath?: string): stri
 	return detectRelocatedAgentHomeFromPath(lowerPath, process.env, filePath);
 }
 
+/** Grok Build session path: the Cursor virtual DB path or the new CLI's ~/.grok folder. @internal */
+function isGrokBuildSessionPath(lowerPath: string): boolean {
+	return lowerPath.includes('/cursor/user/globalstorage/state.vscdb#') || lowerPath.includes('/.grok/');
+}
+
+/** Grok Build (formerly Cursor): legacy 'cursor' paths or the new CLI's '.grok' folder. @internal */
+function isGrokBuildSource(lowerPath: string): boolean {
+	return lowerPath.includes('cursor') || lowerPath.includes('.grok');
+}
+
 /**
  * Detect tool-specific (non-VS Code family) editors from a lower-cased normalised path.
  * Returns the editor name or undefined if none matched.
@@ -1433,7 +1445,7 @@ function detectToolEditorFromPath(
 	const cliAgent = detectCliAgentStoreFromPath(lowerPath, filePath);
 	if (cliAgent) { return cliAgent; }
 	// Cursor virtual paths must be checked before the generic /cursor/ match in detectVSCodeVariantFromPath.
-	if (lowerPath.includes('/cursor/user/globalstorage/state.vscdb#')) { return 'Cursor'; }
+	if (isGrokBuildSessionPath(lowerPath)) { return 'Grok Build'; }
 	if (lowerPath.includes('/.pi/agent/sessions/')) { return 'Pi'; }
 	const globalStorageEditor = detectGlobalStorageEditorFromPath(lowerPath);
 	if (globalStorageEditor) { return globalStorageEditor; }
@@ -1459,7 +1471,7 @@ function detectVSCodeVariantFromPath(lowerPath: string): string | undefined {
 	if (isCodeInsidersPath(lowerPath)) { return 'VS Code Insiders'; }
 	if (isCodeExplorationPath(lowerPath)) { return 'VS Code Exploration'; }
 	if (lowerPath.includes('/vscodium/')) { return 'VSCodium'; }
-	if (lowerPath.includes('/cursor/')) { return 'Cursor'; }
+	if (lowerPath.includes('/cursor/')) { return 'Grok Build'; }
 	if (lowerPath.includes('.vscode-server-insiders/')) { return 'VS Code Server (Insiders)'; }
 	if (isVSCodeServerPath(lowerPath)) { return 'VS Code Server'; }
 	if (isSsmsPath(lowerPath)) { return 'SSMS'; }
@@ -1470,7 +1482,7 @@ function detectVSCodeVariantFromPath(lowerPath: string): string | undefined {
 
 /**
  * Determine the editor type from a session file path.
- * Returns: 'VS Code', 'VS Code Insiders', 'VSCodium', 'Cursor', 'Copilot CLI',
+ * Returns: 'VS Code', 'VS Code Insiders', 'VSCodium', 'Grok Build' (formerly Cursor), 'Copilot CLI',
  *          'JetBrains', 'OpenCode', 'Claude Code', 'Claude Desktop', 'Continue',
  *          'Mistral Vibe', 'Mistral Vibe Desktop', 'Gemini CLI', 'Claude Desktop Cowork', 'Crush', 'Cline',
  *          or 'Unknown'.
@@ -1652,7 +1664,7 @@ function copilotSessionWorkspaceYamlPath(filePath: string): string | undefined {
  * @internal
  */
 function detectIDEEditorSource(lowerPath: string): string | undefined {
-	if (lowerPath.includes('cursor')) { return 'Cursor'; }
+	if (isGrokBuildSource(lowerPath)) { return 'Grok Build'; }
 	if (isCodeInsidersSource(lowerPath)) { return 'VS Code Insiders'; }
 	if (lowerPath.includes('vscodium')) { return 'VSCodium'; }
 	// Devin must be checked before the generic 'windsurf' substring match below is

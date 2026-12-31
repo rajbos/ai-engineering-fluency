@@ -265,7 +265,7 @@ function resolveEditorName(details: SessionFileDetails, eco: IEcosystemAdapter |
 
 /** The info panel for editors whose local data is incomplete; empty for every other editor. */
 function buildEditorNoteField(editorName: string): Pick<SessionLogData, 'editorNote'> {
-	if (editorName !== 'Cursor') { return {}; }
+	if (editorName !== 'Grok Build' && editorName !== 'Cursor') { return {}; }
 	return {
 		editorNote: {
 			items: [
