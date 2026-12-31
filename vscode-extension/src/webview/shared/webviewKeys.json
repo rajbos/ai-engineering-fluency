@@ -739,6 +739,7 @@
   "diagnostics.teamServer.configureButton",
   "diagnostics.teamServer.manageButton",
   "diagnostics.usageSources.tab",
+  "hostConnection.lost",
   "diagnostics.environments.tab",
   "diagnostics.environments.title",
   "diagnostics.environments.intro",

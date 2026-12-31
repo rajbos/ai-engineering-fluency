@@ -10,6 +10,7 @@ import dataTableStyles from '../shared/dataTable.css';
 import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { watchHostConnection } from '../shared/hostConnection';
 import { buildStatsLoadingBanner, watchStatsLoading } from '../shared/statsLoading';
 import { localize } from '../shared/localization';
 import { applyWebviewLocale } from '../shared/webviewLocale';
@@ -307,6 +308,7 @@ function wireButtons(): void {
 }
 
 watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
+watchHostConnection();
 registerMessageHandler<{ command: string; data?: EnvironmentalStats }>((message) => {
 	if (message.command === 'updateStats') {
 		render(message.data as EnvironmentalStats);

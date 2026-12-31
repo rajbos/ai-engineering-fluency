@@ -15,6 +15,7 @@ import editorLogoStyles from "../shared/editorLogos.css";
 import { editorLogoHtml, syncLogoTheme } from "../shared/editorLogos";
 import { getWindowData } from "../../../../src/webview/shared/dataLoader";
 import { registerMessageHandler } from "../shared/messageHandler";
+import { watchHostConnection } from "../shared/hostConnection";
 import { localize, localizeFormat } from "../shared/localization";
 import type { AccountBudgetView } from "../usage/billingStatsSanitizer";
 import type { SyncedUsageView } from "../../syncedUsageView";
@@ -1370,6 +1371,7 @@ const DIAG_MESSAGE_HANDLERS: Record<string, (message: DiagMessage) => void> = {
 };
 
 function setupMessageHandlers(): void {
+  watchHostConnection();
   registerMessageHandler((message: DiagMessage) => {
     // Only one command carries a payload-shaped guard beyond its name, so it stays a special case
     // rather than forcing every entry in the table above to encode its own dispatch condition.

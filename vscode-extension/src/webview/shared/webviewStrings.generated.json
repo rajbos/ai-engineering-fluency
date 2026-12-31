@@ -739,6 +739,7 @@
   "diagnostics.teamServer.configureButton": "Configure Team Server",
   "diagnostics.teamServer.manageButton": "Manage Team Server",
   "diagnostics.usageSources.tab": "Usage Sources",
+  "hostConnection.lost": "This view lost its connection to the extension (it was probably restarted or updated), so the numbers shown may be out of date. Close this tab and open the view again.",
   "diagnostics.environments.tab": "Environments",
   "diagnostics.environments.title": "Usage on All Your Environments",
   "diagnostics.environments.intro": "This machine's usage together with that of your other machines and containers. Each of them uploads its usage to a private GitHub repository you own, from VS Code or with the command-line tool's sync command, and this tab reads it. Each session is counted once.",

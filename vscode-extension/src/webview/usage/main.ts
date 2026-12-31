@@ -45,6 +45,7 @@ import { syncLogoTheme } from '../shared/editorLogos';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import type { UsageAnalysisViewData } from '../../../../src/usageAnalysisViewBuilder';
 import { registerMessageHandler } from '../shared/messageHandler';
+import { watchHostConnection } from '../shared/hostConnection';
 import { statsLoadingBannerHtml, watchStatsLoading } from '../shared/statsLoading';
 import { handleSessionsSearchMessage, noteHostSearchSupport, sessionsSearchBarHtml, wireSessionsSearch } from './sessionSearch';
 import { getModelDisplayName, getModelLookupCandidates } from '../../../../src/webview/shared/modelUtils';
@@ -5920,6 +5921,7 @@ function traceToHost(stage: string, details: Record<string, unknown>): void {
 }
 
 watchStatsLoading(() => vscode.postMessage({ command: 'queryStatsLoading' }));
+watchHostConnection();
 registerMessageHandler<HostMessage>((message) => {
 	// An exception thrown here escapes the listener uncaught and is only visible in the
 	// webview devtools, which nobody has open — the panel just silently stays on "Loading…".

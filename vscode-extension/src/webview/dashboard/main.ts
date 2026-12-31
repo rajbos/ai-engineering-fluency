@@ -12,6 +12,7 @@ import styles from "./styles.css";
 import { getWindowData } from "../../../../src/webview/shared/dataLoader";
 import type { ModelUsage } from "../shared/types";
 import { registerMessageHandler } from "../shared/messageHandler";
+import { watchHostConnection } from "../shared/hostConnection";
 import { applyWebviewLocale } from "../shared/webviewLocale";
 import { installSurfaceNavigation } from "../shared/surfaceNavigation";
 import { renderDataTable, type DataTableColumn, type DataTableRowOptions } from "../shared/dataTable";
@@ -713,6 +714,7 @@ function wireButtons(): void {
 }
 
 // Listen for messages from the extension
+watchHostConnection();
 registerMessageHandler((message: any) => {
   switch (message.command) {
     case "dashboardData":
