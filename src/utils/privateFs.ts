@@ -2,8 +2,8 @@
  * Owner-only file helpers for local caches and config (security check DA-01).
  *
  * Caches such as the session search index, the shared session-cache snapshot and the CLI cache
- * hold prompt text, session titles, workspace paths and repository names; the CLI config can hold
- * a digest webhook URL, which is a secret. Written with Node's defaults they land as `0o644` under
+ * hold prompt text, session titles, workspace paths and repository names; the CLI config keeps
+ * keys it does not know, which can include a hand-written webhook URL (a secret). Written with Node's defaults they land as `0o644` under
  * a typical `022` umask: readable by every other account on a shared POSIX machine. These helpers
  * create such files `0o600` and the directories this code creates `0o700`.
  *

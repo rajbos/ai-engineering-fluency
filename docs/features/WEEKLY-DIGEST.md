@@ -1,25 +1,25 @@
 ---
 title: Weekly digest webhook
-description: Optional outgoing webhook (Slack / Teams / generic POST) with a weekly usage summary — local settings (extension + CLI config) and the team-level digest sent by the sharing server (issue #2804 §4)
-lastUpdated: 2026-12-09
-status: team side implemented on the sharing server; local sender settings shipped, local sending still to come
+description: Optional outgoing webhook (Slack / Teams / generic POST) with a weekly team usage summary, sent by the sharing server (issue #2804 §4)
+lastUpdated: 2026-12-31
+status: implemented on the sharing server; there is no per-user digest in the extension or CLI
 ---
 
 # Weekly digest webhook (issue #2804 §4)
 
 An optional outgoing webhook that posts a **weekly summary** of AI usage to a Slack or
-Teams channel (or any HTTP endpoint). Two halves:
+Teams channel (or any HTTP endpoint). The sharing server posts the team aggregate to a
+server-configured webhook (`DIGEST_WEBHOOK_URL`), weekly on a configured UTC day, plus a
+manual admin trigger.
 
-- **Team digest (sharing server, implemented):** the server posts the team aggregate to a
-  server-configured webhook (`DIGEST_WEBHOOK_URL`), weekly on a configured UTC day, plus a
-  manual admin trigger.
-- **Local digest (extension/CLI, settings shipped):** the settings below define where a
-  per-user digest would be sent. The local sender itself is not built yet — only the
-  configuration schema is.
+There is no per-user digest in the extension or the CLI. VS Code 0.22.0 and 0.23.0 offered
+`aiEngineeringFluency.digest.*` settings for one, and the CLI read a `digest` block in
+`cli-config.json`, but nothing ever sent a digest from them, so they were removed. A leftover
+`digest` block in `cli-config.json` is ignored and kept as is; delete it by hand if it holds a
+webhook URL.
 
 **Privacy rule (binding):** a digest never contains prompt or response content, and never
-per-member rows. Local digests carry one user's own aggregates; team digests carry team
-totals only. The sharing-server data-separation contract
+per-member rows, only team totals. The sharing-server data-separation contract
 ([sharing-server/AGENTS.md](../../sharing-server/AGENTS.md)) applies to webhook payloads
 exactly as to HTTP responses.
 
@@ -27,16 +27,11 @@ exactly as to HTTP responses.
 
 | Where | Key | Default | Meaning |
 |---|---|---|---|
-| Extension settings | `aiEngineeringFluency.digest.webhookUrl` | `""` (off) | Webhook URL; Slack/Teams hosts get a markdown `text` payload, anything else gets JSON |
-| Extension settings | `aiEngineeringFluency.digest.dayOfWeek` | `1` (Monday) | UTC day of week to send, 0–6 |
-| Extension settings | `aiEngineeringFluency.digest.includeAnomalies` | `true` | Include burn-rate anomalies |
-| CLI `cli-config.json` | `digest.webhookUrl` / `digest.dayOfWeek` / `digest.includeAnomalies` / `digest.lastSentPeriod` | off | Same schema as the extension settings |
-| Server env | `DIGEST_WEBHOOK_URL` | unset (off) | Team digest webhook; unset means the server never makes outbound requests |
+| Server env | `DIGEST_WEBHOOK_URL` | unset (off) | Team digest webhook; Slack/Teams hosts get a markdown `text` payload, anything else gets JSON. Unset means the server never makes outbound requests |
 | Server env | `DIGEST_DAY_OF_WEEK` | `1` | UTC day of week for the scheduled team digest, 0–6 |
 | Server env | `DIGEST_TIMEOUT_MS` | `10000` | Per-attempt timeout (max 60000) |
 
-Local delivery state (`digest.lastSentPeriod` in cli-config.json, `digest.lastSentPeriod`
-in the server's `digest_state` table) makes delivery **at most once per period**.
+Delivery state (`digest.lastSentPeriod` in the server's `digest_state` table) makes delivery **at most once per period**.
 
 ## Payload schema (version 1)
 
@@ -60,7 +55,7 @@ Generic endpoints receive this JSON (`Content-Type: application/json`):
 Field notes:
 
 - `period` — the last 7 complete UTC days (`to` = yesterday). Team digests from the server
-  use this window; `scope` is `"team"` for server digests and `"local"` for future local ones.
+  use this window; `scope` is always `"team"`.
 - `tokens.byModel` / `byEditor` — **team totals per label** (model ids and editor names are
   allowed work-context labels as team aggregates). Workspace/repository names, machine and
   dataset identifiers, logins and per-member rows are never included.

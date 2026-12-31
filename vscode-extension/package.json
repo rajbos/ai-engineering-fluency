@@ -52,7 +52,6 @@
         "aiEngineeringFluency.backend.sharingServer.enabled",
         "aiEngineeringFluency.backend.sharingServer.endpointUrl",
         "aiEngineeringFluency.sampleDataDirectory",
-        "aiEngineeringFluency.digest.webhookUrl",
         "aiEngineeringFluency.usageSync.repository",
         "aiEngineeringFluency.usageSync.upload",
         "aiEngineeringFluency.usageSync.uploadTitles",
@@ -385,25 +384,6 @@
           ],
           "default": "auto",
           "description": "%config.creditLedger.dailyCollection.description%"
-        },
-        "aiEngineeringFluency.digest.webhookUrl": {
-          "type": "string",
-          "scope": "application",
-          "default": "",
-          "maxLength": 2048,
-          "description": "%config.digest.webhookUrl.description%"
-        },
-        "aiEngineeringFluency.digest.dayOfWeek": {
-          "type": "number",
-          "default": 1,
-          "minimum": 0,
-          "maximum": 6,
-          "description": "%config.digest.dayOfWeek.description%"
-        },
-        "aiEngineeringFluency.digest.includeAnomalies": {
-          "type": "boolean",
-          "default": true,
-          "description": "%config.digest.includeAnomalies.description%"
         },
         "aiEngineeringFluency.backend.enabled": {
           "type": "boolean",

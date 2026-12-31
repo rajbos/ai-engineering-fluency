@@ -61,7 +61,6 @@ const EXPECTED_RESTRICTED = [
 	'aiEngineeringFluency.backend.blobCompressFiles',
 	'aiEngineeringFluency.backend.sharingServer.enabled',
 	'aiEngineeringFluency.backend.sharingServer.endpointUrl',
-	'aiEngineeringFluency.digest.webhookUrl',
 	'aiEngineeringFluency.usageSync.includeInTotals',
 	'aiEngineeringFluency.usageSync.repository',
 	'aiEngineeringFluency.usageSync.upload',
@@ -114,11 +113,10 @@ describe('DS-04 manifest: workspace trust', () => {
 		assert.deepEqual(unrestricted, [], 'new backend.* settings must be added to restrictedConfigurations');
 	});
 
-	test('the digest webhook and prompt-content opt-in are user-level only (application scope)', () => {
+	test('the prompt-content opt-in is user-level only (application scope)', () => {
 		const properties: Record<string, { scope?: string }> = Object.assign({}, ...sections.map((s) => s.properties ?? {}));
-		for (const key of ['aiEngineeringFluency.digest.webhookUrl', 'aiEngineeringFluency.optimizationBacklog.includePromptContent']) {
-			assert.equal(properties[key]?.scope, 'application', `${key} must be application-scoped`);
-		}
+		const key = 'aiEngineeringFluency.optimizationBacklog.includePromptContent';
+		assert.equal(properties[key]?.scope, 'application', `${key} must be application-scoped`);
 	});
 
 	test('every setting naming a destination, path or credential is restricted', () => {
