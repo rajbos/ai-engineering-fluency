@@ -16,6 +16,18 @@ import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 
+buildscript {
+    dependencies {
+        constraints {
+            // Security floors for libraries the IntelliJ Platform Gradle plugin brings in
+            // at older versions. Drop them once the plugin itself asks for these or newer.
+            classpath("com.fasterxml.jackson.core:jackson-core:2.21.7")
+            classpath("com.fasterxml.jackson.core:jackson-databind:2.21.7")
+            classpath("org.jsoup:jsoup:1.23.2")
+        }
+    }
+}
+
 plugins {
     // CodeQL 2.27.6 supports Kotlin < 2.4.30 and rejects 2.5.0.
     // Keep this version and the ceiling in .github/dependabot.yml aligned
@@ -39,6 +51,15 @@ repositories {
 //   ./gradlew dependencies --write-locks
 dependencyLocking {
     lockAllConfigurations()
+}
+
+// The IntelliJ Platform Gradle plugin always adds a `testUi` source set with JetBrains'
+// IDE Starter and Driver frameworks (150+ transitive packages, several with known
+// vulnerabilities). There are no UI tests here (no src/testUi), so leave them out.
+// Remove this block when adding UI tests.
+configurations.matching { it.name == "testUiCompileClasspath" || it.name == "testUiRuntimeClasspath" }.configureEach {
+    exclude(group = "com.jetbrains.intellij.tools")
+    exclude(group = "com.jetbrains.intellij.driver")
 }
 
 kotlin {
@@ -74,6 +95,14 @@ dependencies {
 
         // Test fixtures (IntelliJ Platform test framework + JUnit 5).
         testFramework(TestFrameworkType.Platform)
+    }
+
+    // Security floors for libraries the IntelliJ test framework brings in at older versions.
+    // Drop them once the framework itself asks for these or newer.
+    constraints {
+        intellijPlatformTestDependencies("com.fasterxml.jackson.core:jackson-core:2.18.11")
+        intellijPlatformTestDependencies("com.fasterxml.jackson.core:jackson-databind:2.18.11")
+        intellijPlatformTestDependencies("org.assertj:assertj-core:3.27.7")
     }
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
