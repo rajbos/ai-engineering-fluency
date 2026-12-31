@@ -425,6 +425,8 @@
   ,"search_workspace_symbols": "Search Workspace Symbols"
   ,"semantic_search": "Semantic Search"
   ,"switch_agent": "Switch Agent"
+  ,"request_agent_handoff": "Request Agent Handoff"
+  ,"run_program": "Run Program"
   ,"terminal_selection": "Terminal Selection"
   ,"test_failure": "Test Failure"
   ,"test_search": "Test Search"

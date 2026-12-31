@@ -99,6 +99,7 @@
   "copilot_askQuestions",
 
   "switch_agent",
+  "request_agent_handoff",
   "copilot_switchAgent",
 
   "bash",
