@@ -4,6 +4,7 @@
  */
 import { type StatusBarDisplaySetting, sumBillingGroupCosts } from '../../src/statusBarText';
 import type { DetailedStats, PeriodStats } from '../../src/types';
+import { unpricedTokensToShow } from '../../src/unpricedUsage';
 import { escapeMarkdownText } from '../../src/utils/markdownText';
 import { t as l10nT } from './l10n';
 
@@ -114,6 +115,11 @@ export function formatTooltipStatsTable(
 	const syncedRow = [today, month, last30Days].some(period => period.syncedUsage)
 		? row(`↳ ${l10n.t('tooltip.syncedLabel')} :`, syncedTokens(today), syncedTokens(month), syncedTokens(last30Days))
 		: '';
+	const leftOut = [today, month, last30Days].map(unpricedTokensToShow);
+	const leftOutCell = (count: number) => count > 0 ? count.toLocaleString() : '—';
+	const leftOutRow = leftOut.some(count => count > 0)
+		? row(`${l10n.t('tooltip.unpricedTokensLabel')} :`, leftOutCell(leftOut[0]), leftOutCell(leftOut[1]), leftOutCell(leftOut[2]))
+		: '';
 
 	return (
 		row('', `📅 ${l10n.t('tooltip.todayLabel')}`, `📊 ${l10n.t('tooltip.currentMonthLabel')}`, `📈 ${l10n.t('tooltip.last30DaysLabel')}`) +
@@ -122,6 +128,7 @@ export function formatTooltipStatsTable(
 		syncedRow +
 		row(`${l10n.t('tooltip.copilotCostLabel')} :`, copilotCost(today), copilotCost(month), copilotCost(last30Days)) +
 		row(`${l10n.t('tooltip.allProvidersCostLabel')} :`, allProvidersCost(today), allProvidersCost(month), allProvidersCost(last30Days)) +
+		leftOutRow +
 		row(`${l10n.t('tooltip.co2Label')} :`, grams(today.co2), grams(month.co2), grams(last30Days.co2)) +
 		row(`${l10n.t('tooltip.waterLabel')} :`, liters(today.waterUsage), liters(month.waterUsage), liters(last30Days.waterUsage))
 	);

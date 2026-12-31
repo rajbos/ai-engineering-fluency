@@ -6,6 +6,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ### Features
 - `sync report --json` has the time of each environment's last upload (`uploadedAt`)
+- `usage --cost` adds the estimated cost across all providers when you used more than GitHub Copilot, so a period with only Claude Code usage shows a cost too, and says how many tokens the cost leaves out because their model has no known price. `usage --json` and `all --json` have these as `unpricedTokens` per period
 
 ### Changed
 - `sync` also uploads reasoning tokens and the one-hour cache writes, which cost more. The first sync after this update sends months whose session logs still exist once more

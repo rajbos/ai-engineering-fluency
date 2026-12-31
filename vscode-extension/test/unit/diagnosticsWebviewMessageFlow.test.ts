@@ -802,6 +802,27 @@ test('Pricing Check warns about unreadable files, and shows no total when the sc
 	assert.doesNotMatch(harness.text('#model-usage-results') ?? '', /\$/);
 });
 
+test('Pricing Check says a price is missing instead of showing $0.00, and how many tokens that leaves out', async () => {
+	const harness = await bootWithLoadedFiles();
+	await openPricingCheck(harness);
+	const row = (model: string, hasKnownPrice: boolean, estimatedCost = 0) => ({ model, sessionCount: 1, inputTokens: 1000, outputTokens: 200, cachedReadTokens: 0, cacheCreationTokens: 0, cacheCreation1hTokens: 0, estimatedCost, hasKnownPrice });
+	const show = (rows: unknown[]) => {
+		harness.post({ command: 'modelUsageResult', editor: 'all', timeRange: 'all', fileCount: 1, filesWithUsage: 1, totalCost: 1.5, rows });
+		const cells = Array.from(harness.window.document.querySelectorAll('#model-usage-results tbody tr'), (tr: any) => Array.from(tr.querySelectorAll('td'), (td: any) => td.textContent.trim()));
+		return new Map(cells.map((c: any) => [c[0], c.at(-1)]));
+	};
+
+	const costs = show([row('gpt-x', true, 1.5), row('free-model', true), row('brand-new-model', false), row('auto', false)]);
+	assert.equal(costs.get('gpt-x'), '$1.50');
+	assert.equal(costs.get('free-model'), '$0.00', 'a model listed as free keeps its $0.00');
+	assert.equal(costs.get('brand-new-model'), 'No known price');
+	assert.equal(costs.get('auto'), 'Model not recorded');
+	assert.match(harness.text('#model-usage-results') ?? '', /Leaves out 2\.4K tokens without a known price/);
+
+	show([row('gpt-x', true, 1.5), row('free-model', true)]);
+	assert.doesNotMatch(harness.text('#model-usage-results') ?? '', /Leaves out/);
+});
+
 test('GitHub Auth tab: a session the host already restored shows as Authenticated on first paint', async () => {
 	// The bootstrap payload carried no githubAuth, so the tab said "Not Authenticated" until the
 	// full diagnostics load finished — while the log already said the session was found.

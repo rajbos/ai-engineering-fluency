@@ -11,7 +11,8 @@ import { discoverWslSessionFiles, getWslDiagnosticRows, isWslScanAllowedByEnviro
 import { findWorkspacePathForDiscoveredPath, type IEcosystemAdapter } from '../../src/ecosystemAdapter';
 import { findRepositoryRemoteForFolder, getRepoNameFromWorkspacePath, resolveExactWorkspacePath } from '../../src/workspaceHelpers';
 import { resolveFileUri } from '../../src/workspacePathResolver';
-import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
+import { calculateEstimatedCost, hasKnownPrice, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
+import { computeUnpricedTokens } from '../../src/unpricedUsage';
 import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
 import { readStoredCopilotQuotaUsedUsd, withUntrackedCopilotCost } from '../../src/copilotQuotaCost';
 import { getDataDirPath } from '../../src/dataDir';
@@ -887,6 +888,8 @@ export async function calculateDetailedStats(
 			copilotCost,
 			(modelUsage, pricingSource) => calculateEstimatedCost(modelUsage, modelPricing, pricingSource),
 		);
+		const unpricedTokens = computeUnpricedTokens(period.editorModelUsage, copilotAccumulator.modelUsageNoExact, model => hasKnownPrice(model, modelPricing));
+		if (unpricedTokens) { period.unpricedTokens = unpricedTokens; }
 	}
 
 	return {

@@ -28,6 +28,7 @@ import {
 	sessionCountingForCache,
 } from '../../../src/statsHelpers';
 import type { TaskCategory, TaskCategoryBreakdown } from '../../../src/taskClassification';
+import { hasKnownPrice } from '../../../src/tokenEstimation';
 import type {
 	DailyTokenStats,
 	DetailedStats,
@@ -40,6 +41,7 @@ import type {
 	SyncedPeriodUsage,
 	TokenUsageStats,
 } from '../../../src/types';
+import { computeUnpricedTokens } from '../../../src/unpricedUsage';
 import { addSyncedSessions, type SyncedPeriods } from '../../../src/usageSyncTotals';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import {
@@ -254,6 +256,7 @@ export class PeriodStatsService {
 	private buildSinglePeriodStats(acc: ReturnType<typeof makePeriodAccumulator>, synced?: SyncedPeriodUsage): PeriodStats {
 		const environmentalImpact = calculateEnvironmentalImpact(acc.modelUsage, acc.tokens, this.host.modelPricing);
 		const copilotCost = acc.exactCopilotCostDollars + this.host.calculateEstimatedCost(acc.modelUsageNoExact, 'copilot');
+		const unpricedTokens = computeUnpricedTokens(acc.editorModelUsage, acc.modelUsageNoExact, model => hasKnownPrice(model, this.host.modelPricing));
 		return {
 			tokens: acc.tokens, thinkingTokens: acc.thinkingTokens,
 			estimatedTokens: acc.estimatedTokens, actualTokens: acc.actualTokens,
@@ -268,6 +271,7 @@ export class PeriodStatsService {
 			estimatedCostCopilot: copilotCost,
 			billingGroupCosts: this.computeBillingGroupCosts(acc.editorModelUsage, copilotCost),
 			editorModelUsage: acc.editorModelUsage,
+			...(unpricedTokens ? { unpricedTokens } : {}),
 			...(acc.actualTokens > 0 ? { estimatedTokensWithActual: acc.estimatedTokensWithActual } : {}),
 			...(acc.cachedTokens > 0 ? { cachedTokens: acc.cachedTokens } : {}),
 			...(acc.subAgentSessions > 0 ? { subAgentSessions: acc.subAgentSessions } : {}),

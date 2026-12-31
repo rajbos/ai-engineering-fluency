@@ -37,6 +37,8 @@ export type ModelUsageRow = {
   cacheCreationTokens: number;
   cacheCreation1hTokens: number;
   estimatedCost: number;
+  /** False when the model has no pricing entry, so `estimatedCost` is $0 for lack of a price. */
+  hasKnownPrice?: boolean;
 };
 
 type CacheInfo = {
