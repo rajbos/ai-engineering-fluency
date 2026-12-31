@@ -121,7 +121,7 @@ Detailed documentation for individual features.
 | [features/WRAPPED.md](features/WRAPPED.md) | Wrapped: an animated year-in-review of tokens, models, tools, rhythm and usage style |
 | [features/LOCAL-API.md](features/LOCAL-API.md) | CLI `serve`: a localhost HTTP JSON API (bearer-token auth) so widgets, dashboards and CI can poll stats, usage, fluency and work items |
 | [features/PR-AI-COST.md](features/PR-AI-COST.md) | PR AI cost — the reusable GitHub Action that comments per-PR AI cost on pull requests and reports repo AI spend to the sharing server |
-| [features/WEEKLY-DIGEST.md](features/WEEKLY-DIGEST.md) | Weekly digest webhook (#2804) — payload schema, retry policy, and the config on the extension, CLI and sharing server |
+| [features/WEEKLY-DIGEST.md](features/WEEKLY-DIGEST.md) | Weekly digest webhook (#2804) — payload schema, retry policy, and the config on the sharing server |
 | [features/TTFT-TRENDS.md](features/TTFT-TRENDS.md) | Efficiency > TTFT tab — time-to-first-token averages and per-model trendlines from VS Code Chat's debug log |
 | [features/BADGE-SETUP-PLAN.md](features/BADGE-SETUP-PLAN.md) | GitHub Universe 2026 badge: design decisions, payload format, controls and roadmap (Wi-Fi push, motion features) |
 | [features/BADGE-SETUP.md](features/BADGE-SETUP.md) | Badge setup view: install the badge app and sync the fluency payload over USB, theme colours, what is sent |
@@ -143,6 +143,7 @@ Decisions and plans captured during development. Every ADR starts with a **Statu
 | [adr/EXTENSION-TS-DECOMPOSITION.md](adr/EXTENSION-TS-DECOMPOSITION.md) | Executed | How `extension.ts` was split into panels, services and commands, and what is left |
 | [adr/SHARED-SRC-API-BOUNDARY.md](adr/SHARED-SRC-API-BOUNDARY.md) | Proposed | Analysis and recommended incremental API boundary for the shared `src/` folder |
 | [adr/TEAM-BUDGET-DEFERRED.md](adr/TEAM-BUDGET-DEFERRED.md) | Rejected for now | Why the sharing server gets no team budget/ceiling of its own — GitHub owns Copilot spend budgets natively (issue #2804) |
+| [adr/INSIGHT-DONE-FOLLOW-UP-DEFERRED.md](adr/INSIGHT-DONE-FOLLOW-UP-DEFERRED.md) | Known, not implemented | Marking an insight Done hides it for good, with no check whether the pattern continued; what to build if this is picked up |
 
 ### Historical PR and implementation notes
 

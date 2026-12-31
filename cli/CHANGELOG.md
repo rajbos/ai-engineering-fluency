@@ -4,6 +4,9 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 
 ## [Unreleased]
 
+### Removed
+- The `digest` block in `cli-config.json`, which the CLI read but never used to send anything. A block you added by hand is left in the file; delete it if it holds a webhook URL
+
 ## [0.11.0] - 2026-12-29
 
 ### Features
