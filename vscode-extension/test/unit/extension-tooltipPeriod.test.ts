@@ -113,6 +113,13 @@ test('formatTooltipStatsTable renders 3 columns: Today, Current Month, and Last 
 	assert.ok(markdown.includes(`| Water estimated :${g} | ${waterToday}${g} | ${waterMonth}${g} | ${water30Days} |`));
 });
 
+test('formatTooltipStatsTable shows the part of other environments only when there is one', () => {
+	assert.ok(!formatTooltipStatsTable(createDetailedStats()).includes('↳'));
+	const markdown = formatTooltipStatsTable(createDetailedStats({ month: { tokens: 900, syncedUsage: { sessions: 1, tokens: 321, costUsd: 1 } } }));
+	const synced = markdown.split('\n').find(line => line.includes('↳')) ?? '';
+	assert.deepEqual(synced.split('|').map(cell => cell.replaceAll('&nbsp;', '').trim()).slice(2, 5), ['0', '321', '0']);
+});
+
 test('formatTooltipStatsTable formats small CO2 and water values with decimals', () => {
 	const stats = createDetailedStats({
 		today: { co2: 12.345, waterUsage: 0.123 },

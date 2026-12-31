@@ -61,6 +61,7 @@ const EXPECTED_RESTRICTED = [
 	'aiEngineeringFluency.backend.blobCompressFiles',
 	'aiEngineeringFluency.backend.sharingServer.enabled',
 	'aiEngineeringFluency.backend.sharingServer.endpointUrl',
+	'aiEngineeringFluency.usageSync.includeInTotals',
 	'aiEngineeringFluency.usageSync.repository',
 	'aiEngineeringFluency.usageSync.upload',
 	'aiEngineeringFluency.usageSync.uploadTitles',

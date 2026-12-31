@@ -862,7 +862,8 @@ function syncedUsageView(overrides: Record<string, unknown> = {}): Record<string
 		report: {
 			since: '2026-11-29',
 			total: { sessions: 2, interactions: 8, tokens: 3000, costUsd: 0.5 },
-			environments: [{ id: 'laptop-1', name: 'Laptop', type: 'local', thisMachine: true, ...usage }, { id: 'box-1', name: 'Box', type: 'container', thisMachine: false, ...usage }],
+			environments: [{ id: 'laptop-1', name: 'Laptop', type: 'local', thisMachine: true, ...usage }, { id: 'box-1', name: 'Box', type: 'container', thisMachine: false, uploadedAt: '2026-12-25T10:00:00.000Z', ...usage }],
+			repositories: [{ repository: 'github.com/octo/<b>lib</b>', environments: ['Laptop', 'Box'], ...usage }, { environments: ['Box'], ...usage }],
 			sessions: [
 				{ environment: 'Box', environmentId: 'box-1', thisMachine: false, session: 'abcdef1234567890', title: '<img src=x onerror=alert(1)>', editor: 'Claude Code', repository: 'github.com/octo/app', models: [], lastActivity: '2026-12-27T09:00:00.000Z', interactions: 4, tokens: 1500, costUsd: 0.25, subAgents: 2 },
 				{ environment: 'Box', environmentId: 'box-1', thisMachine: false, session: 'fedcba0987654321', editor: 'Copilot CLI', models: [], lastActivity: '2026-12-26', interactions: 1, tokens: 10, costUsd: 0, subAgents: 0 },
@@ -945,6 +946,25 @@ test('Environments tab: says whether this machine is uploaded, and a click chang
 	assert.equal(document.getElementById('btn-environments-upload-off'), null);
 });
 
+test('Environments tab: says whether other environments count in the totals, and a click changes it', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
+	await harness.settle();
+	const { document } = harness.window;
+	const show = (totals: Record<string, unknown>): string => {
+		harness.post({ command: 'syncedUsage', view: syncedUsageView({ totals }) });
+		return harness.text('#tab-environments') ?? '';
+	};
+	assert.ok(show({ included: true }).includes('count the usage of your other environments too'));
+	document.getElementById('btn-environments-totals-off').focus();
+	document.getElementById('btn-environments-totals-off').click();
+	const failing = show({ included: false, error: '<b>no</b>' });
+	assert.ok(failing.includes("count only this machine's usage") && failing.includes('<b>no</b>'), failing);
+	assert.equal(document.activeElement.id, 'btn-environments-totals-on', 'keyboard focus moves to the button that took its place');
+	document.getElementById('btn-environments-totals-on').click();
+	assert.deepEqual(harness.posted.filter(message => message.command === 'setSyncedUsageTotals').map(message => message.enabled), [false, true]);
+});
+
 test('Environments tab: asks for the usage when opened, and lists other environments and their sessions', async () => {
 	await preloadBundle();
 	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }));
@@ -959,15 +979,15 @@ test('Environments tab: asks for the usage when opened, and lists other environm
 	harness.post({ command: 'syncedUsage', view: syncedUsageView() });
 	assert.ok(document.getElementById('tab-environments').classList.contains('active'), 'the new content stays open');
 	const rendered = harness.text('#tab-environments') ?? '';
-	for (const expected of ['Laptop (this machine)', 'Box', 'container', '<img src=x onerror=alert(1)>', '(no title, fedcba09)', 'github.com/octo/app', 'Dec 26, 2026', '1.5K', '$0.25']) {
+	for (const expected of ['Laptop (this machine)', 'Box', 'container', '<img src=x onerror=alert(1)>', '(no title, fedcba09)', 'github.com/octo/app', 'Dec 26, 2026', '1.5K', '$0.25', 'Dec 25, 2026', 'Never', 'github.com/octo/<b>lib</b>', 'Laptop, Box', '(unknown repository)']) {
 		assert.ok(rendered.includes(expected), `shows ${expected}: ${rendered}`);
 	}
 	assert.equal(document.querySelector('#tab-environments img'), null, 'an uploaded title is text, never markup');
 
 	// Newest first; a click on the header sorts the other way round.
-	const firstTitle = (): string => document.querySelectorAll('#tab-environments table')[1].querySelector('tbody tr td:nth-child(3)').textContent;
+	const firstTitle = (): string => document.querySelectorAll('#tab-environments table')[2].querySelector('tbody tr td:nth-child(3)').textContent;
 	assert.ok(firstTitle().includes('<img'));
-	document.querySelectorAll('#tab-environments table')[1].querySelector('thead button').click();
+	document.querySelectorAll('#tab-environments table')[2].querySelector('thead button').click();
 	assert.ok(firstTitle().includes('no title'));
 });
 

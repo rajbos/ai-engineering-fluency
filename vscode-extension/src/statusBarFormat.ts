@@ -111,6 +111,10 @@ export function formatTooltipStatsTable(
 	const copilotCost = (period: PeriodStats) => `$ ${(period.estimatedCostCopilot ?? 0).toFixed(2)}`;
 	const allProvidersCost = (period: PeriodStats) => `$ ${sumCosts(period.billingGroupCosts).toFixed(2)}`;
 	const { today, month, last30Days } = detailedStats;
+	const syncedTokens = (period: PeriodStats) => (period.syncedUsage?.tokens ?? 0).toLocaleString();
+	const syncedRow = [today, month, last30Days].some(period => period.syncedUsage)
+		? row(`↳ ${l10n.t('tooltip.syncedLabel')} :`, syncedTokens(today), syncedTokens(month), syncedTokens(last30Days))
+		: '';
 	const leftOut = [today, month, last30Days].map(unpricedTokensToShow);
 	const leftOutCell = (count: number) => count > 0 ? count.toLocaleString() : '—';
 	const leftOutRow = leftOut.some(count => count > 0)
@@ -121,6 +125,7 @@ export function formatTooltipStatsTable(
 		row('', `📅 ${l10n.t('tooltip.todayLabel')}`, `📊 ${l10n.t('tooltip.currentMonthLabel')}`, `📈 ${l10n.t('tooltip.last30DaysLabel')}`) +
 		`|:---|:---|:---|:---|\n` +
 		row(`${l10n.t('tooltip.tokensLabel')} :`, tokens(today), tokens(month), tokens(last30Days)) +
+		syncedRow +
 		row(`${l10n.t('tooltip.copilotCostLabel')} :`, copilotCost(today), copilotCost(month), copilotCost(last30Days)) +
 		row(`${l10n.t('tooltip.allProvidersCostLabel')} :`, allProvidersCost(today), allProvidersCost(month), allProvidersCost(last30Days)) +
 		leftOutRow +

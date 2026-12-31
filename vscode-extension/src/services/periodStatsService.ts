@@ -38,9 +38,11 @@ import type {
 	PeriodStats,
 	SessionFileCache,
 	SessionFileDetails,
+	SyncedPeriodUsage,
 	TokenUsageStats,
 } from '../../../src/types';
 import { computeUnpricedTokens } from '../../../src/unpricedUsage';
+import { addSyncedSessions, type SyncedPeriods } from '../../../src/usageSyncTotals';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import {
 	primeSessionEditorVariant as _primeSessionEditorVariant,
@@ -58,6 +60,7 @@ import type { GitHubActivityService } from './githubActivityService';
 import { t as l10nT } from '../l10n';
 import type { StatsRefresher } from './statsRefresher';
 import type { StatsStore } from './statsStore';
+import type { SyncedTotals } from './syncedTotals';
 
 const l10n = { t: l10nT };
 
@@ -71,6 +74,8 @@ export interface PeriodStatsServiceHost {
 	readonly githubActivity: Pick<GitHubActivityService, '_cloudAgentCreditsByMonth' | 'ensureCloudAgentCreditsLoaded'>;
 	/** The signed-in account's latest Copilot quota reading. */
 	readonly github: Pick<GitHubAccountService, 'copilotQuotaReading'>;
+	/** Sessions of the user's other environments, from the private usage repository. */
+	readonly syncedTotals: Pick<SyncedTotals, 'load' | 'sessions'>;
 	getEditorTypeFromPath(filePath: string): string;
 	/** Stat a session file, handling virtual paths for both OpenCode and Crush. */
 	statSessionFile(sessionFile: string): Promise<import('fs').Stats>;
@@ -135,14 +140,15 @@ export class PeriodStatsService {
 		await this.host.githubActivity.ensureCloudAgentCreditsLoaded();
 		const editorTypeOf = (file: string) => provisional ? _withoutEditorVariantReads(() => this.host.getEditorTypeFromPath(file)) : this.host.getEditorTypeFromPath(file);
 		const now = new Date();
-		const { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs } = computeUtcDateRanges(now);
-		const fileLoadCutoffMs = Math.min(last30DaysStartMs, lastMonthStartMs);
+		const dates = computeUtcDateRanges(now);
+		const fileLoadCutoffMs = Math.min(dates.last30DaysStartMs, dates.lastMonthStartMs);
 
 		let todayStats = makePeriodAccumulator();
 		let monthStats = makePeriodAccumulator();
 		let lastMonthStats = makePeriodAccumulator();
 		let last30DaysStats = makePeriodAccumulator();
 		let dailyStatsMap = new Map<string, DailyTokenStats>();
+		let synced: SyncedPeriods | undefined;
 
 		try {
 			let cacheHits = 0; let cacheMisses = 0; let skippedFiles = 0;
@@ -171,10 +177,13 @@ export class PeriodStatsService {
 			// Sessions whose files are gone keep counting (issue #2728); skipped for sample data.
 			if (!this.host.isSampleDataModeActive()) { aggregateInputs.push(...this.host.cacheManager.usageHistory.toAggregateInputs(this.host.cacheManager.cache.keys(), editorTypeOf, fileLoadCutoffMs)); }
 
-			const aggregated = busy.trackSync('adding up session totals', () => aggregatePeriodStats(aggregateInputs, { todayUtcKey, monthUtcStartKey, lastMonthUtcStartKey, lastMonthUtcEndKey, last30DaysUtcStartKey, last30DaysStartMs, lastMonthStartMs }));
+			const aggregated = busy.trackSync('adding up session totals', () => aggregatePeriodStats(aggregateInputs, dates));
 			todayStats = aggregated.todayStats; monthStats = aggregated.monthStats;
 			lastMonthStats = aggregated.lastMonthStats; last30DaysStats = aggregated.last30DaysStats;
 			dailyStatsMap = aggregated.dailyStatsMap; skippedFiles += aggregated.skippedCount;
+			// After this machine's own totals are kept, so that a problem here can't lose them.
+			await this.host.syncedTotals.load();
+			synced = busy.trackSync('adding synced sessions', () => addSyncedSessions(aggregated, this.host.syncedTotals.sessions(aggregateInputs.flatMap(input => input.sessionFile ?? [])), dates));
 
 			const analysisElapsedSec = ((Date.now() - analysisStartMs) / 1000).toFixed(1);
 			this.host.log(`✅ Analysis complete in ${analysisElapsedSec}s: Today ${todayStats.sessions} sessions, Month ${monthStats.sessions} sessions, Last 30 Days ${last30DaysStats.sessions} sessions, Previous Month ${lastMonthStats.sessions} sessions`);
@@ -186,7 +195,7 @@ export class PeriodStatsService {
 		}
 
 		const dailyStats = this.fillMissingDailyStats(dailyStatsMap, now);
-		const result = this.buildDetailedStatsResult(todayStats, monthStats, lastMonthStats, last30DaysStats, now);
+		const result = this.buildDetailedStatsResult(todayStats, monthStats, lastMonthStats, last30DaysStats, synced, now);
 		return { stats: result, dailyStats };
 	}
 
@@ -244,7 +253,7 @@ export class PeriodStatsService {
 		);
 	}
 
-	private buildSinglePeriodStats(acc: ReturnType<typeof makePeriodAccumulator>): PeriodStats {
+	private buildSinglePeriodStats(acc: ReturnType<typeof makePeriodAccumulator>, synced?: SyncedPeriodUsage): PeriodStats {
 		const environmentalImpact = calculateEnvironmentalImpact(acc.modelUsage, acc.tokens, this.host.modelPricing);
 		const copilotCost = acc.exactCopilotCostDollars + this.host.calculateEstimatedCost(acc.modelUsageNoExact, 'copilot');
 		const unpricedTokens = computeUnpricedTokens(acc.editorModelUsage, acc.modelUsageNoExact, model => hasKnownPrice(model, this.host.modelPricing));
@@ -265,7 +274,8 @@ export class PeriodStatsService {
 			...(unpricedTokens ? { unpricedTokens } : {}),
 			...(acc.actualTokens > 0 ? { estimatedTokensWithActual: acc.estimatedTokensWithActual } : {}),
 			...(acc.cachedTokens > 0 ? { cachedTokens: acc.cachedTokens } : {}),
-			...(acc.subAgentSessions > 0 ? { subAgentSessions: acc.subAgentSessions } : {})
+			...(acc.subAgentSessions > 0 ? { subAgentSessions: acc.subAgentSessions } : {}),
+			...(synced && synced.tokens + synced.sessions > 0 ? { syncedUsage: synced } : {})
 		};
 	}
 
@@ -280,16 +290,17 @@ export class PeriodStatsService {
 		monthStats: ReturnType<typeof makePeriodAccumulator>,
 		lastMonthStats: ReturnType<typeof makePeriodAccumulator>,
 		last30DaysStats: ReturnType<typeof makePeriodAccumulator>,
+		synced: SyncedPeriods | undefined,
 		now: Date
 	): DetailedStats {
 		return {
-			today: this.buildSinglePeriodStats(todayStats),
+			today: this.buildSinglePeriodStats(todayStats, synced?.today),
 			month: this.withUntrackedCopilotCost(withCloudAgentCost(
-					this.buildSinglePeriodStats(monthStats),
+					this.buildSinglePeriodStats(monthStats, synced?.month),
 					cloudAgentCreditsForMonth(this.host.githubActivity._cloudAgentCreditsByMonth, utcMonthKey(now) ?? ''),
 				), now),
-			lastMonth: this.buildSinglePeriodStats(lastMonthStats),
-			last30Days: this.buildSinglePeriodStats(last30DaysStats),
+			lastMonth: this.buildSinglePeriodStats(lastMonthStats, synced?.lastMonth),
+			last30Days: this.buildSinglePeriodStats(last30DaysStats, synced?.last30Days),
 			lastUpdated: now
 		};
 	}

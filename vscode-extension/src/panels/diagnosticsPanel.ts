@@ -98,7 +98,7 @@ export interface DiagnosticsPanelHost extends PanelHost {
 	/** The plain-text diagnostic report. */
 	readonly diagnosticReport: Pick<DiagnosticReportBuilder, 'generateDiagnosticReport'>;
 	/** Usage of other environments, from the user's private repository; only a setup without its setting. */
-	readonly syncedUsage: Pick<SyncedUsageService, 'tab' | 'load' | 'setUp' | 'setUpload'>;
+	readonly syncedUsage: Pick<SyncedUsageService, 'tab' | 'load' | 'setUp' | 'setSwitch'>;
 	readonly backend: BackendFacade | undefined;
 	getRepositoryUrl(): string;
 	/** Returns the first adapter that claims this session file, or null for Copilot Chat sessions. */
@@ -238,7 +238,8 @@ export class DiagnosticsPanel {
       // Not behind dispatch(): its in-flight guard would drop the click that allows access while a load runs.
       loadSyncedUsage: () => this.host.syncedUsage.load(message.signIn === true),
       setUpSyncedUsage: () => this.host.dispatch('setUpSyncedUsage:diagnostics', () => this.host.syncedUsage.setUp()),
-      setSyncedUsageUpload: () => this.host.dispatch('setSyncedUsageUpload:diagnostics', () => this.host.syncedUsage.setUpload(message.enabled === true)),
+      setSyncedUsageUpload: () => this.host.dispatch('setSyncedUsageUpload:diagnostics', () => this.host.syncedUsage.setSwitch('upload', message.enabled === true)),
+      setSyncedUsageTotals: () => this.host.dispatch('setSyncedUsageTotals:diagnostics', () => this.host.syncedUsage.setSwitch('includeInTotals', message.enabled === true)),
     };
     if (simpleCommands[message.command]) { await simpleCommands[message.command](); return; }
     await this.handleDiagnosticConditionalCommand(message);

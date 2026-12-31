@@ -99,6 +99,7 @@ function syncModels(modelUsage: ModelUsage): Record<string, UsageSyncModel> {
 		outputTokens: Math.round(usage.outputTokens),
 		...(usage.cachedReadTokens ? { cachedReadTokens: Math.round(usage.cachedReadTokens) } : {}),
 		...(usage.cacheCreationTokens ? { cacheCreationTokens: Math.round(usage.cacheCreationTokens) } : {}),
+		...(usage.cacheCreation1hTokens ? { cacheCreation1hTokens: Math.round(usage.cacheCreation1hTokens) } : {}),
 	}]));
 }
 
@@ -156,6 +157,7 @@ export function buildSessionUsageRows(data: SyncableSession, repository: string 
 			interactions: turns[i],
 			tokens: tokens[i],
 			costUsd: dayCostUsd(rollup, models[i], data.editorSource),
+			...(rollup.thinkingTokens > 0 ? { thinkingTokens: Math.round(rollup.thinkingTokens) } : {}),
 			models: syncModels(models[i]),
 		}))
 		.filter(hasCounts);

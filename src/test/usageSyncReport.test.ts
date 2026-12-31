@@ -171,3 +171,12 @@ test('loading returns the new copy and saves it, or the stored one with the reas
 	assert.equal(failed.copy, stored);
 	assert.ok(failed.problem?.kind === 'failed' && /could not reach/.test(failed.problem.error.message));
 });
+
+test('the report says when each environment last uploaded, also when an older month was read last', async () => {
+	const copy = await copyOf({
+		'usage/v1/box-1/2026-11.json': fileText(BOX, '2026-11', [row('a', '2026-11-30', 1)], '2026-12-21T00:00:00.000Z'),
+		'usage/v1/box-1/2026-12.json': fileText({ ...BOX, name: 'Old name' }, '2026-12', [row('a', '2026-12-01', 1)], '2026-12-20T00:00:00.000Z'),
+	});
+	const { environments } = buildSyncedUsageReport(usageByEnvironment(copy, LAPTOP, [row('b', '2026-12-02', 1)]), '2026-11-01');
+	assert.deepEqual(environments.map(({ name, uploadedAt }) => [name, uploadedAt]), [['Laptop', undefined], ['Box', '2026-12-21T00:00:00.000Z']]);
+});

@@ -18,7 +18,7 @@ export interface SyncedUsageView {
 	/** ISO time of the last successful check with GitHub. */
 	checkedAt?: string;
 	/** Absent until GitHub was reached once. `sessions` has only the ones that ran elsewhere. */
-	report?: Pick<SyncedUsageReport, 'since' | 'total' | 'environments' | 'sessions'>;
+	report?: Pick<SyncedUsageReport, 'since' | 'total' | 'environments' | 'sessions'> & Partial<Pick<SyncedUsageReport, 'repositories'>>;
 	problem?: SyncedUsageProblem;
 	/** What went wrong, for `failed`. */
 	detail?: string;
@@ -28,4 +28,6 @@ export interface SyncedUsageView {
 	saveFailed?: true;
 	/** Whether this extension uploads this machine's usage, with session titles, and why the last upload failed. */
 	upload?: { enabled: boolean; titles: boolean; error?: string };
+	/** Whether the usage of other environments counts in the status bar, Details and Chart, and why the last change was not saved. */
+	totals?: { included: boolean; error?: string };
 }

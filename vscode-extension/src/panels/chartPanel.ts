@@ -3,6 +3,7 @@
  */
 import * as vscode from 'vscode';
 import { buildChartData as _buildChartData } from '../../../src/chartDataBuilder';
+import { withSyncedDays } from '../../../src/usageSyncTotals';
 import { getBundledModelDisplayName } from '../../../src/modelDisplayNames';
 import { calculateEstimatedCost as _calculateEstimatedCost } from '../../../src/tokenEstimation';
 import type { ChartDataPayload, ChartTimeWindow, DailyTokenStats, ModelPricing } from '../../../src/types';
@@ -20,6 +21,7 @@ import type { DashboardPanel } from './dashboardPanel';
 import type { PeriodStatsService } from '../services/periodStatsService';
 import type { StatsRefresher } from '../services/statsRefresher';
 import type { StatsStore } from '../services/statsStore';
+import type { SyncedTotals } from '../services/syncedTotals';
 import { plainNotificationText } from '../utils/notificationText';
 
 const l10n = { t: l10nT };
@@ -39,6 +41,8 @@ export interface ChartPanelHost extends PanelHost {
 	getCompactNumbersSetting(): boolean;
 	readonly periodStats: Pick<PeriodStatsService, 'calculateDailyStats'>;
 	readonly dashboardPanel: Pick<DashboardPanel, 'isBackendConfigured'>;
+	/** Sessions of the user's other environments, from the private usage repository. */
+	readonly syncedTotals: Pick<SyncedTotals, 'sessions'>;
 }
 
 export class ChartPanel {
@@ -238,8 +242,9 @@ export class ChartPanel {
     this.host.log(`Chart image saved to ${uri.fsPath}`);
   }
 
+  /** `fullDailyStats` has this machine's sessions only; the ones of other environments are added here. */
   buildChartData(fullDailyStats: DailyTokenStats[]): ChartDataPayload & { statsLoading: boolean } {
-    return { statsLoading: this.host.statsLoading.active, ..._buildChartData(fullDailyStats, {
+    return { statsLoading: this.host.statsLoading.active, ..._buildChartData(withSyncedDays(fullDailyStats, this.host.syncedTotals.sessions()), {
       getRepoDisplayName: _getRepoDisplayName,
       calculateEstimatedCost: (modelUsage, pricingSource) => _calculateEstimatedCost(modelUsage, this.host.modelPricing, pricingSource),
       backendConfigured: this.host.dashboardPanel.isBackendConfigured(),

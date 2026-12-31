@@ -30,7 +30,7 @@ import type {
   BackendStorageInfo, CopilotCliOtelComparison, DiagnosticsData, DiagnosticsViewState, GitHubAuthStatus, GlobalStateCounters,
   ModelUsageRow, OtelDeltaPeriod, QuotaEntitlements, SessionFileDetails, SessionFolder, SkippedSessionFileRow,
 } from "./diagnosticsTypes";
-import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, ENVIRONMENTS_SETUP_BUTTON, ENVIRONMENTS_UPLOAD_OFF_BUTTON, ENVIRONMENTS_UPLOAD_ON_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
+import { ENVIRONMENTS_ACCESS_BUTTON, ENVIRONMENTS_CHECK_BUTTON, ENVIRONMENTS_SETUP_BUTTON, ENVIRONMENTS_TOTALS_OFF_BUTTON, ENVIRONMENTS_TOTALS_ON_BUTTON, ENVIRONMENTS_UPLOAD_OFF_BUTTON, ENVIRONMENTS_UPLOAD_ON_BUTTON, renderEnvironmentsTab } from "./environmentsTab";
 import { renderFolderAnalysisResults, renderFolderAnalyzerTab } from "./pathAnalyzerTab";
 import { editorCountsFromFiles, renderModelUsageEditorOptions, renderModelUsageResults, renderModelUsageTab } from "./pricingCheckTab";
 import {
@@ -969,6 +969,22 @@ function handleDebugFlagSetClick(target: HTMLElement): void {
   }
 }
 
+function handleEnvironmentsClick(buttonId: string): void {
+  if (buttonId === ENVIRONMENTS_CHECK_BUTTON || buttonId === ENVIRONMENTS_ACCESS_BUTTON) {
+    // Only the access button may bring up VS Code's sign-in prompt.
+    requestSyncedUsage(buttonId === ENVIRONMENTS_ACCESS_BUTTON);
+  }
+  if (buttonId === ENVIRONMENTS_UPLOAD_ON_BUTTON || buttonId === ENVIRONMENTS_UPLOAD_OFF_BUTTON) {
+    vscode.postMessage({ command: "setSyncedUsageUpload", enabled: buttonId === ENVIRONMENTS_UPLOAD_ON_BUTTON });
+  }
+  if (buttonId === ENVIRONMENTS_TOTALS_ON_BUTTON || buttonId === ENVIRONMENTS_TOTALS_OFF_BUTTON) {
+    vscode.postMessage({ command: "setSyncedUsageTotals", enabled: buttonId === ENVIRONMENTS_TOTALS_ON_BUTTON });
+  }
+  if (buttonId === ENVIRONMENTS_SETUP_BUTTON) {
+    vscode.postMessage({ command: "setUpSyncedUsage" });
+  }
+}
+
 function handleGlobalClickEvent(event: MouseEvent): void {
   // Resolve to the button: these have <span> children, and a click usually lands on one of them.
   const target = (event.target as HTMLElement | null)?.closest<HTMLElement>("button");
@@ -976,16 +992,7 @@ function handleGlobalClickEvent(event: MouseEvent): void {
   if (target.id === "btn-clear-cache" || target.id === "btn-clear-cache-tab") {
     handleClearCacheClick(target);
   }
-  if (target.id === ENVIRONMENTS_CHECK_BUTTON || target.id === ENVIRONMENTS_ACCESS_BUTTON) {
-    // Only the access button may bring up VS Code's sign-in prompt.
-    requestSyncedUsage(target.id === ENVIRONMENTS_ACCESS_BUTTON);
-  }
-  if (target.id === ENVIRONMENTS_UPLOAD_ON_BUTTON || target.id === ENVIRONMENTS_UPLOAD_OFF_BUTTON) {
-    vscode.postMessage({ command: "setSyncedUsageUpload", enabled: target.id === ENVIRONMENTS_UPLOAD_ON_BUTTON });
-  }
-  if (target.id === ENVIRONMENTS_SETUP_BUTTON) {
-    vscode.postMessage({ command: "setUpSyncedUsage" });
-  }
+  handleEnvironmentsClick(target.id);
   if (target.id === "btn-reset-insights-tab") {
     vscode.postMessage({ command: "resetInsightsState" });
   }
@@ -1153,8 +1160,9 @@ function handleSyncedUsage(message: DiagMessage): void {
   replaceTabContent("environments", renderEnvironmentsTab("usage", currentSyncedUsage), () => {
     // The buttons are replaced too; the one just pressed keeps the keyboard focus.
     if (focusedId?.startsWith("btn-environments-")) {
-      const swapped = focusedId === ENVIRONMENTS_UPLOAD_ON_BUTTON ? ENVIRONMENTS_UPLOAD_OFF_BUTTON : ENVIRONMENTS_UPLOAD_ON_BUTTON;
-      const replacement = document.getElementById(focusedId) ?? (focusedId.includes("-upload-") ? document.getElementById(swapped) : null);
+      // An on button is replaced by its off button and the other way round.
+      const swapped = focusedId.endsWith("-on") ? focusedId.replace(/-on$/, "-off") : focusedId.replace(/-off$/, "-on");
+      const replacement = document.getElementById(focusedId) ?? document.getElementById(swapped);
       (replacement ?? document.getElementById(ENVIRONMENTS_CHECK_BUTTON))?.focus();
     }
   });

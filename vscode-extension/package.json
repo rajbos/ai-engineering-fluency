@@ -55,6 +55,7 @@
         "aiEngineeringFluency.usageSync.repository",
         "aiEngineeringFluency.usageSync.upload",
         "aiEngineeringFluency.usageSync.uploadTitles",
+        "aiEngineeringFluency.usageSync.includeInTotals",
         "aiEngineeringFluency.optimizationBacklog.includePromptContent",
         "aiEngineeringFluency.wsl.scanRunningDistros",
         "aiEngineeringFluency.windsurf.enabled"
@@ -590,6 +591,12 @@
           "scope": "application",
           "default": true,
           "description": "%config.usageSync.uploadTitles.description%"
+        },
+        "aiEngineeringFluency.usageSync.includeInTotals": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "%config.usageSync.includeInTotals.description%"
         },
         "aiEngineeringFluency.sampleDataDirectory": {
           "type": "string",

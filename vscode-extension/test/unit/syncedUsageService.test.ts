@@ -78,6 +78,8 @@ function harness(options: Options = {}) {
 	const warnings: string[] = [];
 	const requests: string[] = [];
 	const upload = { enabled: options.upload ?? false };
+	const totals = { included: true };
+	const totalsShown: Array<SyncedUsageView['totals']> = [];
 	const uploads: Array<SyncedUsageView['upload']> = [];
 	const repositories: Array<string | undefined> = [];
 	const disk: Record<string, string> = { [path.join(DATA_DIR, 'usage-sync-id')]: INSTALLATION, ...options.files };
@@ -97,7 +99,8 @@ function harness(options: Options = {}) {
 	const deps: SyncedUsageDeps = {
 		repositorySetting: () => options.setting ?? REPOSITORY,
 		uploadSetting: () => ({ enabled: upload.enabled, titles: true }),
-		saveUpload: async enabled => { upload.enabled = enabled; },
+		totalsSetting: () => totals.included,
+		saveSetting: async (name, enabled) => { if (name === 'upload') { upload.enabled = enabled; } else { totals.included = enabled; } },
 		getToken: options.token ?? (async () => TOKEN),
 		readText: async file => disk[file],
 		writePrivate: async (file, text) => { disk[file] = text; },
@@ -105,10 +108,10 @@ function harness(options: Options = {}) {
 		env: options.env ?? {}, hostname: 'laptop', homeDir: HOME, now: () => NOW,
 		github: { fetchFn: options.fetchFn ?? repositoryFetch(options.remote ?? [[BOX, [row('box-session', '2026-12-21', 50, { title: 'Fix the example' })]]], requests) },
 		// Without what every view says about the upload, which has a test of its own.
-		post: ({ upload: status, repository, ...view }) => { views.push(view); uploads.push(status); repositories.push(repository); },
+		post: ({ upload: status, totals: counted, repository, ...view }) => { views.push(view); uploads.push(status); totalsShown.push(counted); repositories.push(repository); },
 		setup: { pickRepository: async () => assert.fail('no picker is expected'), saveRepository: async () => assert.fail('nothing may be saved'), warn: message => { warnings.push(message); }, ...options.setup },
 	};
-	return { warnings, uploads, repositories, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
+	return { warnings, uploads, totalsShown, repositories, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
 }
 
 const names = (view: SyncedUsageView): string[] => view.report?.environments.map(e => `${e.name}:${e.thisMachine}:${e.tokens}`) ?? [];
@@ -210,23 +213,30 @@ test('every view says whether this machine is uploaded, and a click changes only
 	const h = harness({ uploadError: 'HTTP 500' });
 	await h.service.load();
 	assert.deepEqual(h.uploads.at(-1), { enabled: false, titles: true }, 'an old error does not matter when it is off');
-	await h.service.setUpload(true);
+	await h.service.setSwitch('upload', true);
 	assert.deepEqual(h.uploads.at(-1), { enabled: true, titles: true, error: 'HTTP 500' });
-	await h.service.setUpload(false);
+	assert.deepEqual(h.totalsShown.at(-1), { included: true });
+	await h.service.setSwitch('upload', false);
 	assert.equal(h.uploads.at(-1)?.enabled, false);
+	await h.service.setSwitch('includeInTotals', false);
+	assert.deepEqual([h.totalsShown.at(-1), h.uploads.at(-1)?.enabled], [{ included: false }, false]);
 
 	const unset = harness({ setting: '' });
-	unset.deps.saveUpload = async () => assert.fail('without a repository there is nothing to turn on');
-	await unset.service.setUpload(true);
+	unset.deps.saveSetting = async () => assert.fail('without a repository there is nothing to turn on');
+	await unset.service.setSwitch('upload', true);
 });
 
 test('a refused upload setting is shown instead of thrown, and the view names the repository', async () => {
 	const h = harness();
-	h.deps.saveUpload = async () => { throw new Error('Unable to write to User Settings because aiEngineeringFluency.usageSync.upload is not a registered configuration.'); };
-	await h.service.setUpload(true);
+	h.deps.saveSetting = async () => { throw new Error('Unable to write to User Settings because aiEngineeringFluency.usageSync.upload is not a registered configuration.'); };
+	await h.service.setSwitch('upload', true);
 	assert.equal(h.repositories.at(-1), REPOSITORY);
 	assert.match(h.uploads.at(-1)?.error ?? '', /Reload/);
 	assert.ok(h.logs.length === 1 && !h.logs[0].includes('registered'));
+	assert.equal(h.totalsShown.at(-1)?.error, undefined, 'the other button did not fail');
+	await h.service.setSwitch('includeInTotals', false);
+	assert.match(h.totalsShown.at(-1)?.error ?? '', /Reload/);
+	assert.equal(h.uploads.at(-1)?.error, undefined);
 });
 
 test('an unexpected error is shown, and logged without its message', async () => {

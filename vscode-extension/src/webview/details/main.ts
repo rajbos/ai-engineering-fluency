@@ -15,7 +15,7 @@ import styles from './styles.css';
 import { getWindowData } from '../../../../src/webview/shared/dataLoader';
 import { registerMessageHandler } from '../shared/messageHandler';
 import { watchHostConnection } from '../shared/hostConnection';
-import type { PeriodStats } from '../../../../src/types';
+import type { PeriodStats, SyncedPeriodUsage } from '../../../../src/types';
 import { getBillingGroup } from '../../../../src/chartDataBuilder';
 import { unpricedTokensToShow } from '../../../../src/unpricedUsage';
 import { ALL_PERIODS, getAllProviders, getFilterableProviders, getActiveExcludedProviders } from './providerFilter';
@@ -410,10 +410,33 @@ function buildUnpricedTokensRow(stats: DetailedStats): MetricRow[] {
 		: [];
 }
 
+/** The part of the row above that came from the private usage repository; absent without any. */
+function buildSyncedRow(stats: DetailedStats, color: string, valueOf: (synced: SyncedPeriodUsage) => string): MetricRow[] {
+	const periods = [stats.today, stats.last30Days, stats.month, stats.lastMonth];
+	if (!periods.some(period => period.syncedUsage)) { return []; }
+	const [today, last30Days, month, lastMonth] = periods.map(period => (period.syncedUsage ? valueOf(period.syncedUsage) : '—'));
+	return [{ label: localize('details.synced.label'), labelTooltip: localize('details.synced.hint'), icon: '↳', color, today, last30Days, month, lastMonth, projected: '—' }];
+}
+
+function buildCostRows(stats: DetailedStats, projections: Projections, allProviders: string[]): MetricRow[] {
+	const selectedProvidersCostRows = buildProvidersCostRows(stats, projections, allProviders);
+	// The uploaded cost is not split by provider, so it is only a part of the row for all of them.
+	const syncedCostRow = activeExcludedProviders.size > 0 ? [] : buildSyncedRow(stats, '#7ce38b', synced => formatCost(synced.costUsd));
+	return [
+		...selectedProvidersCostRows,
+		...(selectedProvidersCostRows.length > 0 ? syncedCostRow : []),
+		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: localize('details.copilotCostTooltip'), icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
+		...(selectedProvidersCostRows.length > 0 ? [] : syncedCostRow),
+		...buildUntrackedCostRow(stats),
+		...buildUnpricedTokensRow(stats),
+	];
+}
+
 function buildMetricsGroups(stats: DetailedStats, projections: Projections): MetricGroup[] {
 	const allProviders = getAllProviders(stats);
 	const tokenRows: MetricRow[] = [
 		{ label: 'Total tokens', labelTooltip: 'All LLM API tokens counted across every call in this period — matches the status bar. When debug logs are available this is the definitive total; otherwise it falls back to per-model attribution or the text-based estimate.', icon: '🟣', color: '#c37bff', today: totalTokenCell(stats.today), last30Days: totalTokenCell(stats.last30Days), month: totalTokenCell(stats.month), lastMonth: totalTokenCell(stats.lastMonth), projected: formatCompact(projections.projectedTokens) },
+		...buildSyncedRow(stats, '#c37bff', synced => formatCompact(synced.tokens)),
 		{ label: 'Input tokens', labelTooltip: 'Total prompt tokens sent to the model, including any cache-read tokens (shown separately below).', icon: '⬆️', color: '#c37bff', today: inputTokenCell(stats.today), last30Days: inputTokenCell(stats.last30Days), month: inputTokenCell(stats.month), lastMonth: inputTokenCell(stats.lastMonth), projected: '—' },
 		{ label: 'Output tokens', icon: '⬇️', color: '#c37bff', today: outputTokenCell(stats.today), last30Days: outputTokenCell(stats.last30Days), month: outputTokenCell(stats.month), lastMonth: outputTokenCell(stats.lastMonth), projected: '—' },
 		...buildCachedTokenRow(stats),
@@ -421,22 +444,16 @@ function buildMetricsGroups(stats: DetailedStats, projections: Projections): Met
 		{ label: 'Service overhead %', icon: '☁️', color: '#90a4ae', today: serviceOverheadPct(stats.today), last30Days: serviceOverheadPct(stats.last30Days), month: serviceOverheadPct(stats.month), lastMonth: serviceOverheadPct(stats.lastMonth), projected: '—' },
 		{ label: 'Thinking tokens', icon: '🧠', color: '#a78bfa', today: formatCompact(stats.today.thinkingTokens || 0), last30Days: formatCompact(stats.last30Days.thinkingTokens || 0), month: formatCompact(stats.month.thinkingTokens || 0), lastMonth: formatCompact(stats.lastMonth.thinkingTokens || 0), projected: '—' },
 	];
-	const selectedProvidersCostRows = buildProvidersCostRows(stats, projections, allProviders);
-	const costRows: MetricRow[] = [
-		...selectedProvidersCostRows,
-		{ label: 'Estimated cost (GitHub Copilot UBB)', labelTooltip: localize('details.copilotCostTooltip'), icon: '🟢', color: '#7ce38b', today: formatCost(stats.today.estimatedCostCopilot ?? 0), last30Days: formatCost(stats.last30Days.estimatedCostCopilot ?? 0), month: formatCost(stats.month.estimatedCostCopilot ?? 0), lastMonth: formatCost(stats.lastMonth.estimatedCostCopilot ?? 0), projected: formatCost(projections.projectedCostCopilot ?? 0) },
-		...buildUntrackedCostRow(stats),
-		...buildUnpricedTokensRow(stats),
-	];
 	const activityRows: MetricRow[] = [
 		{ label: 'Sessions', icon: '📂', color: '#66aaff', today: formatNumber(stats.today.sessions), last30Days: formatNumber(stats.last30Days.sessions), month: formatNumber(stats.month.sessions), lastMonth: formatNumber(stats.lastMonth.sessions), projected: formatNumber(projections.projectedSessions) },
+		...buildSyncedRow(stats, '#66aaff', synced => formatNumber(synced.sessions)),
 		{ label: 'Sessions with sub-agents', labelTooltip: 'Sessions that delegated work to sub-agents in this period (task/read_agent/write_agent/list_agents, runSubagent, delegate_* tool calls detected in the session logs).', icon: '🤖', color: '#66aaff', today: formatNumber(stats.today.subAgentSessions ?? 0), last30Days: formatNumber(stats.last30Days.subAgentSessions ?? 0), month: formatNumber(stats.month.subAgentSessions ?? 0), lastMonth: formatNumber(stats.lastMonth.subAgentSessions ?? 0), projected: '—' },
 		{ label: 'Average interactions/session', icon: '💬', color: '#8ce0ff', today: formatNumber(stats.today.avgInteractionsPerSession), last30Days: formatNumber(stats.last30Days.avgInteractionsPerSession), month: formatNumber(stats.month.avgInteractionsPerSession), lastMonth: formatNumber(stats.lastMonth.avgInteractionsPerSession), projected: '—' },
 		{ label: 'Average tokens/session', icon: '🔢', color: '#7ce38b', today: formatCompact(stats.today.avgTokensPerSession), last30Days: formatCompact(stats.last30Days.avgTokensPerSession), month: formatCompact(stats.month.avgTokensPerSession), lastMonth: formatCompact(stats.lastMonth.avgTokensPerSession), projected: '—' },
 	];
 	return [
 		{ heading: '🔢 Tokens', rows: tokenRows },
-		{ heading: '💰 Cost', rows: costRows },
+		{ heading: '💰 Cost', rows: buildCostRows(stats, projections, allProviders) },
 		{ heading: '💬 Activity', rows: activityRows },
 	];
 }
