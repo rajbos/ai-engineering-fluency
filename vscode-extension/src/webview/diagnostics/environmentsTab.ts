@@ -110,7 +110,7 @@ function renderControls(view: SyncedUsageView): string {
   const access = view.problem === "no-access" ? `<button class="button" id="${ENVIRONMENTS_ACCESS_BUTTON}">🔑 ${html("allowAccess")}</button>` : "";
   const check = view.problem === "invalid-repository" ? "" : `<button class="button secondary" id="${ENVIRONMENTS_CHECK_BUTTON}">🔄 ${html("checkAgain")}</button>`;
   // The main action when the setting is unusable, otherwise a way to correct the choice.
-  const change = `<button class="button${view.problem === "invalid-repository" ? "" : " secondary"}" id="${ENVIRONMENTS_SETUP_BUTTON}">📦 ${html("setup.choose")}</button>`;
+  const change = `<button class="button${view.problem === "invalid-repository" ? "" : " secondary"}" id="${ENVIRONMENTS_SETUP_BUTTON}">📦 ${html("setup.choose")}${view.repository ? ` (${escapeHtml(view.repository)})` : ""}</button>`;
   return `<div class="environments-status"><span role="status">${escapeHtml(statusText(view))}</span>${access}${check}${change}</div>`;
 }
 

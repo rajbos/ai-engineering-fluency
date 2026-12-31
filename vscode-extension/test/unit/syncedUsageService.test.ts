@@ -79,6 +79,7 @@ function harness(options: Options = {}) {
 	const requests: string[] = [];
 	const upload = { enabled: options.upload ?? false };
 	const uploads: Array<SyncedUsageView['upload']> = [];
+	const repositories: Array<string | undefined> = [];
 	const disk: Record<string, string> = { [path.join(DATA_DIR, 'usage-sync-id')]: INSTALLATION, ...options.files };
 	const loading = { active: false, settle: () => { /* replaced by whenSettled */ }, whenSettled: (): Promise<void> => new Promise(resolve => { loading.settle = resolve; }) };
 	const host: SyncedUsageServiceHost = {
@@ -104,10 +105,10 @@ function harness(options: Options = {}) {
 		env: options.env ?? {}, hostname: 'laptop', homeDir: HOME, now: () => NOW,
 		github: { fetchFn: options.fetchFn ?? repositoryFetch(options.remote ?? [[BOX, [row('box-session', '2026-12-21', 50, { title: 'Fix the example' })]]], requests) },
 		// Without what every view says about the upload, which has a test of its own.
-		post: ({ upload: status, ...view }) => { views.push(view); uploads.push(status); },
+		post: ({ upload: status, repository, ...view }) => { views.push(view); uploads.push(status); repositories.push(repository); },
 		setup: { pickRepository: async () => assert.fail('no picker is expected'), saveRepository: async () => assert.fail('nothing may be saved'), warn: message => { warnings.push(message); }, ...options.setup },
 	};
-	return { warnings, uploads, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
+	return { warnings, uploads, repositories, service: new SyncedUsageService(host, deps), views, logs, requests, disk, loading, deps };
 }
 
 const names = (view: SyncedUsageView): string[] => view.report?.environments.map(e => `${e.name}:${e.thisMachine}:${e.tokens}`) ?? [];
@@ -217,6 +218,15 @@ test('every view says whether this machine is uploaded, and a click changes only
 	const unset = harness({ setting: '' });
 	unset.deps.saveUpload = async () => assert.fail('without a repository there is nothing to turn on');
 	await unset.service.setUpload(true);
+});
+
+test('a refused upload setting is shown instead of thrown, and the view names the repository', async () => {
+	const h = harness();
+	h.deps.saveUpload = async () => { throw new Error('Unable to write to User Settings because aiEngineeringFluency.usageSync.upload is not a registered configuration.'); };
+	await h.service.setUpload(true);
+	assert.equal(h.repositories.at(-1), REPOSITORY);
+	assert.match(h.uploads.at(-1)?.error ?? '', /Reload/);
+	assert.ok(h.logs.length === 1 && !h.logs[0].includes('registered'));
 });
 
 test('an unexpected error is shown, and logged without its message', async () => {

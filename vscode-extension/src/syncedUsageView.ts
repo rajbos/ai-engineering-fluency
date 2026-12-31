@@ -9,6 +9,8 @@ export type SyncedUsageProblem = 'invalid-repository' | 'signed-out' | 'no-acces
 
 /** What the Environments tab renders. */
 export interface SyncedUsageView {
+	/** The chosen repository, as owner/name. */
+	repository?: string;
 	/** GitHub is being asked; a newer view follows. */
 	refreshing?: true;
 	/** This machine's sessions are still being read, so its numbers can go up. */
