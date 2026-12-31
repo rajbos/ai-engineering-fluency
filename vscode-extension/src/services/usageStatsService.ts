@@ -36,7 +36,7 @@ import {
 	type MultiAgentCandidate,
 	type MultiAgentSource,
 } from '../../../src/multiAgentSources';
-import { buildRecentSessionBucket as bucketRecentSessionWindow, buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds, type RecentSessionBucketItem } from '../../../src/recentSessions';
+import { buildRecentSessionBucket as bucketRecentSessionWindow, buildRecentSessionBuckets as bucketRecentSessions, collectSessionModelIds, resolveSessionDisplayTitle, type RecentSessionBucketItem } from '../../../src/recentSessions';
 import { buildRepeatedTaskReport as _buildRepeatedTaskReport, repoDisplayName as _repoDisplayName } from '../../../src/repeatedTasks';
 import { readClaudeScheduledTasks } from '../../../src/scheduledTaskSources';
 import { sessionContributesToTotals, sessionCountsAsSession } from '../../../src/sessionCounting';
@@ -1186,7 +1186,7 @@ export class UsageStatsService {
 		const activeDurationMs = rawActiveDurationMs !== undefined && rawActiveDurationMs > 0 ? rawActiveDurationMs : undefined;
 		const workspace = this.resolveSessionWorkspaceName(sessionData, sessionFile);
 		return {
-			title: sessionData.title || null, filePath: sessionFile, interactions,
+			title: resolveSessionDisplayTitle(sessionData.title, analysis.firstUserPrompt), filePath: sessionFile, interactions,
 			toolCalls: analysis.toolCalls.total, inputTokens: inputTok, outputTokens: outputTok,
 			thinkingTokens: sessionData.thinkingTokens || 0, cachedTokens: cachedTok,
 			totalTokens: computeSessionTotalTokens(inputTok, outputTok, sessionData.thinkingTokens || 0),

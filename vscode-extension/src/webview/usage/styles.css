@@ -1137,7 +1137,7 @@ background: var(--bg-tertiary);
 
 /* Recent Sessions table cells */
 .data-table.sessions-table {
-	min-width: 1050px;
+	min-width: 0;
 }
 
 .sessions-table td.session-col-rank {
@@ -1145,7 +1145,7 @@ background: var(--bg-tertiary);
 }
 
 .sessions-table td.session-col-title {
-	max-width: 200px;
+	max-width: 320px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1163,7 +1163,7 @@ background: var(--bg-tertiary);
 }
 
 .sessions-table td.session-col-models {
-	max-width: 180px;
+	max-width: 150px;
 	font-size: 11px;
 }
 

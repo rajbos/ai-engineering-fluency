@@ -9,7 +9,7 @@ import chalk from 'chalk';
 import { SessionDiscovery } from '../../src/sessionDiscovery';
 import { discoverWslSessionFiles, getWslDiagnosticRows, isWslScanAllowedByEnvironment } from '../../src/wslDiscovery';
 import { findWorkspacePathForDiscoveredPath, type IEcosystemAdapter } from '../../src/ecosystemAdapter';
-import { findRepositoryRemoteForFolder, resolveExactWorkspacePath } from '../../src/workspaceHelpers';
+import { findRepositoryRemoteForFolder, getRepoNameFromWorkspacePath, resolveExactWorkspacePath } from '../../src/workspaceHelpers';
 import { resolveFileUri } from '../../src/workspacePathResolver';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { computeBillingGroupCosts } from '../../src/chartDataBuilder';
@@ -31,7 +31,7 @@ import { EFFICIENCY_BEHAVIOR_WEEKS, toEfficiencySessionAnalysis, toEfficiencySes
 import type { EfficiencySessionInput } from '../../src/efficiencyAnalysis';
 import { calculateEnvironmentalImpact } from '../../src/environmentalImpact';
 import { withErrorRecovery, withErrorRecoverySync } from '../../src/utils/errors';
-import { buildRecentSessionBuckets, type RecentSessionBucketItem } from '../../src/recentSessions';
+import { buildRecentSessionBuckets, collectSessionModelIds, resolveSessionDisplayTitle, type RecentSessionBucketItem } from '../../src/recentSessions';
 import { groupWorkspaces, groupFolders, stripWindowsLongPathPrefix, type WorkspaceGroup, type WorkspaceGroupingProbes, type WorkspaceUsageEntry } from '../../src/workspaceGrouping';
 import { buildWorkspaceCustomization, type WorkspaceCustomization } from '../../src/customizationMatrix';
 import { prefetchWorkspaceGroupingProbes } from '../../src/workspaceGroupingProbes';
@@ -897,7 +897,10 @@ export async function calculateDetailedStats(
 }
 
 /** One row of the Usage Analysis session tables (Today and Recent Sessions), from a parsed and analysed session. */
-function buildSessionListSummary(file: string, data: SessionData, analysis: SessionUsageAnalysis, activeAt: Date): TodaySessionSummary {
+async function buildSessionListSummary(file: string, data: SessionData, analysis: SessionUsageAnalysis, activeAt: Date): Promise<TodaySessionSummary> {
+	// The adapter's own title and workspace; without them every desktop-app row read "Untitled session" with no workspace.
+	const meta = await getSessionMeta(file);
+	const workspace = meta?.repository ?? (meta?.workspacePath ? getRepoNameFromWorkspacePath(meta.workspacePath) : undefined);
 	let inputTokens = 0, outputTokens = 0, cachedTokens = 0;
 	for (const usage of Object.values(data.modelUsage)) {
 		inputTokens += usage.inputTokens;
@@ -905,7 +908,7 @@ function buildSessionListSummary(file: string, data: SessionData, analysis: Sess
 		cachedTokens += usage.cachedReadTokens ?? 0;
 	}
 	return {
-		title: null,
+		title: resolveSessionDisplayTitle(meta?.title, analysis.firstUserPrompt),
 		filePath: file,
 		interactions: data.interactions,
 		toolCalls: analysis.toolCalls.total,
@@ -916,10 +919,12 @@ function buildSessionListSummary(file: string, data: SessionData, analysis: Sess
 		totalTokens: data.tokens,
 		estimatedCost: calculateEstimatedCost(data.modelUsage, modelPricing),
 		editor: data.editorSource,
-		models: Object.keys(data.modelUsage),
+		models: collectSessionModelIds(data.modelUsage, analysis.modelEfficiency),
 		// The same activity time the period buckets use, so a WAL-backed session
 		// counted in today's totals is also shown, and bucketed, as active today.
 		lastActivity: activeAt.toISOString(),
+		...(workspace ? { workspace } : {}),
+		...(countSessionSubAgentCalls(analysis) > 0 ? { subAgentCalls: countSessionSubAgentCalls(analysis) } : {}),
 		...(analysis.sessionDuration?.totalDurationMs !== undefined ? { durationMs: analysis.sessionDuration.totalDurationMs } : {}),
 		...(analysis.sessionDuration?.activeDurationMs !== undefined ? { activeDurationMs: analysis.sessionDuration.activeDurationMs } : {}),
 	};
@@ -956,7 +961,7 @@ export async function calculateRecentSessionSummaries(
 			if (dayKey < startKey) { continue; }
 			const projectRow = projectLookbackRow({ file, data, analysis, lastActivity: activeAt.toISOString() }, startKey, projectSources, projectSessionsById, modelPricing);
 			if (projectRow === null) { continue; }
-			const value = projectRow ?? buildSessionListSummary(file, data, analysis, activeAt);
+			const value = projectRow ?? await buildSessionListSummary(file, data, analysis, activeAt);
 			items.push({ activityKey: dayKey, interactions: value.interactions, value });
 		} catch {
 			// Skip files that can't be processed
@@ -1081,7 +1086,7 @@ export async function calculateUsageAnalysisStats(sessionFiles: string[], option
 				continue;
 			}
 			if (data && data.interactions > 0) {
-				sessionSummary = buildSessionListSummary(file, data, analysis, activeAt);
+				sessionSummary = await buildSessionListSummary(file, data, analysis, activeAt);
 				recentSessionItems.push({
 					activityKey: dayKey,
 					interactions: data.interactions,

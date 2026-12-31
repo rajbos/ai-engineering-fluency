@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { buildRecentSessionBuckets, collectSessionModelIds } from '../../../src/recentSessions';
+import { buildRecentSessionBuckets, collectSessionModelIds, resolveSessionDisplayTitle, withoutSyntheticModels } from '../../../src/recentSessions';
 import { sanitizeRecentSessionBuckets } from '../../src/webview/usage/recentSessionsSanitizer';
 
 const validSessionSummary = {
@@ -100,5 +100,20 @@ describe('buildRecentSessionBuckets with per-window rows (Copilot app Project se
 	test('a project session with no activity in a window is left out of it', () => {
 		const idle = { activityKey: '2026-12-18', interactions: 5, value: 'x', valueForWindow: () => null };
 		assert.deepEqual(buildRecentSessionBuckets([idle], now), { last7: [], last30: [], currentMonth: [] });
+	});
+});
+
+describe('recent session display helpers', () => {
+	test('the <synthetic> placeholder is dropped from a session model list', () => {
+		assert.deepEqual(collectSessionModelIds({ 'claude-opus-5-6': {}, '<synthetic>': {} }, { '<synthetic>': {}, 'claude-fable-5-2': {} }), ['claude-opus-5-6', 'claude-fable-5-2']);
+		assert.deepEqual(withoutSyntheticModels(['<synthetic>', 'gpt-5']), ['gpt-5']);
+	});
+
+	test('a stored title wins, else the first line of the first prompt, else null', () => {
+		assert.equal(resolveSessionDisplayTitle('  My title ', 'ignored'), 'My title');
+		assert.equal(resolveSessionDisplayTitle(null, '\n  Fix the build\nmore detail'), 'Fix the build');
+		assert.equal(resolveSessionDisplayTitle(undefined, 'x'.repeat(80)), `${'x'.repeat(60)}…`);
+		assert.equal(resolveSessionDisplayTitle('', '   '), null);
+		assert.equal(resolveSessionDisplayTitle(null, undefined), null);
 	});
 });
