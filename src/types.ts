@@ -1766,7 +1766,8 @@ export interface UsageAnalysisPeriod {
   modeUsage: ModeUsage;
   /**
    * Interactions per editor display name (`getEditorTypeFromPath()`), so fluency scoring can weigh
-   * each surface by the time spent on it (see `surfaceProfile.ts`). Absent when the host merged
+   * each surface by the time spent on it (see `surfaceProfile.ts`). Copilot harness sessions in VS Code
+   * have a key of their own, because their log has no `#`/`@` context. Absent when the host merged
    * sessions without naming their editor; scoring then falls back to the mode buckets.
    */
   interactionsByEditor?: { [editor: string]: number };

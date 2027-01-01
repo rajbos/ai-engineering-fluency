@@ -9,7 +9,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { SessionSearchService, type SessionSearchServiceDeps } from '../../src/backend/sessionSearchService';
-import { getEditorTypeFromPath, noteJetBrainsCopilotSession } from '../../../src/workspaceHelpers';
+import { getEditorTypeFromPath, noteCopilotRuntimeHost } from '../../../src/workspaceHelpers';
 import { CopilotCliAdapter } from '../../../src/adapters/copilotCliAdapter';
 
 /** A minimal VS Code Chat delta-format session whose only request is `prompt`. */
@@ -126,7 +126,7 @@ test('persisted search labels follow late runtime metadata without event file ch
 	fs.writeFileSync(metadata, 'client_name: [broken\n');
 	assert.equal((await reloaded.updateIndex()).indexed, 0);
 	fs.appendFileSync(file, '\n');
-	noteJetBrainsCopilotSession(file, false);
+	noteCopilotRuntimeHost(file, undefined);
 	const restarted = new SessionSearchService(deps);
 	assert.equal((await restarted.updateIndex()).indexed, 1);
 	assert.equal((await restarted.search({ text: 'zebra', editor: 'JetBrains' })).sessionsMatched, 1);
@@ -160,6 +160,9 @@ test('virtual Copilot sessions refresh their persisted editor label when metadat
 	fs.writeFileSync(metadata, 'client_name: copilot-intellij\n');
 	assert.equal((await new SessionSearchService(deps).updateIndex()).indexed, 1);
 	assert.equal(indexedEditor(), 'JetBrains');
+	fs.writeFileSync(metadata, 'client_name: vscode-agent-host\n');
+	assert.equal((await new SessionSearchService(deps).updateIndex()).indexed, 1);
+	assert.equal(indexedEditor(), 'VS Code');
 	fs.writeFileSync(metadata, 'client_name: github/cli\n');
 	assert.equal((await new SessionSearchService(deps).updateIndex()).indexed, 1);
 	assert.equal(indexedEditor(), 'Copilot CLI');

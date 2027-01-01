@@ -11,7 +11,8 @@ import * as path from 'path';
 import * as os from 'os';
 import { buildAdapterRegistry, createDataAccessInstances, type DataAccessInstances } from '../../src/adapters';
 import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
-import { isMcpTool, extractMcpServerName, resolveDebugLogCandidatePaths, isJetBrainsCopilotSessionFileSync } from '../../src/workspaceHelpers';
+import { isMcpTool, extractMcpServerName, resolveDebugLogCandidatePaths, copilotRuntimeHostSync } from '../../src/workspaceHelpers';
+import { isCopilotRuntimeHostLabel } from '../../src/copilotCliStore';
 import { parseSessionFileContent } from '../../src/sessionParser';
 import { estimateTokensFromText, getModelFromRequest, isJsonlContent, estimateTokensFromJsonlSession, extractAllTokensFromDebugLog } from '../../src/tokenEstimation';
 import { extractCopilotCliSessionId, getCopilotCliExactUsage, getCopilotCliOtelDir } from '../../src/copilotCliOtel';
@@ -59,9 +60,9 @@ const noCache: SessionDataCache = { get: () => null, set: () => { /* no-op */ } 
 
 /** Refresh attribution without reparsing tokens; missing metadata never erases a verified label. */
 export function refreshCopilotSessionEditorSource<T extends { readonly editorSource: string }>(filePath: string, data: T, warn?: (message: string) => void): T {
-	return data.editorSource !== 'JetBrains' && isJetBrainsCopilotSessionFileSync(filePath, warn)
-		? { ...data, editorSource: 'JetBrains' }
-		: data;
+	if (isCopilotRuntimeHostLabel(data.editorSource)) { return data; }
+	const host = copilotRuntimeHostSync(filePath, warn);
+	return host ? { ...data, editorSource: host } : data;
 }
 
 export interface ProcessSessionFileOptions {

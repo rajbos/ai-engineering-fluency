@@ -125,21 +125,21 @@ Applied, confirmed on 2026-12-27: the Open VSX trusted publisher for `release.ym
 `JB_PUBLISH_TOKEN` as an environment secret, both publish tokens deleted from repository scope,
 and `production` restricted to `main`.
 
+Decided on 2026-12-31: **no required reviewer on `jetbrains-marketplace`**. The maintainer
+starts the releases, so approving each run again only slows them down. The branch and tag
+policy still limits which refs can read `JB_PUBLISH_TOKEN`. This is not an open step.
+
 Still open:
 
-1. **Required reviewer on `jetbrains-marketplace`** (Settings → Environments →
-   `jetbrains-marketplace` → *Required reviewers* → add yourself, and leave *Prevent
-   self-review* off). It holds the only stored publish token, and releases are manual, so the
-   extra approval is cheap. Consider the same for `open-vsx` and `production`.
-2. **Confirm what the API cannot show:**
+1. **Confirm what the API cannot show:**
    - the trusted publisher at <https://open-vsx.org/user-settings/trusted-publishers> has
      environment name `open-vsx` (without it, any branch that runs `release.yml` can publish);
    - the old Open VSX token is revoked at <https://open-vsx.org/user-settings/tokens>;
    - the JetBrains token was replaced by a new one when it moved, and the old one revoked at
      <https://plugins.jetbrains.com/author/me/tokens>, since it was readable repository-wide.
-3. **`GH_PAT`** (finding 5): move it to an environment, or replace it with a GitHub App token
+2. **`GH_PAT`** (finding 5): move it to an environment, or replace it with a GitHub App token
    per workflow. Not a publish token, so it does not block CI-05.
-4. Optional hardening: pin the npm trusted-publisher entries and the Marketplace Trusted
+3. Optional hardening: pin the npm trusted-publisher entries and the Marketplace Trusted
    Publishing policies to an environment. This needs a workflow change (`environment:` on those
    jobs) and the registry setting together; doing only one of them can break publishing.
 

@@ -14,6 +14,7 @@ All notable changes to the VS Code extension will be documented in this file.
 - The cost now says when it is incomplete. When a model has no known price, or the log does not say which model was used, its tokens add $0 to the estimate. Details and the status bar tooltip show how many tokens that is, once it is at least 1% of a period, and Diagnostics → Pricing Check says **No known price** or **Model not recorded** instead of $0.00. Copilot usage with an exact charge is not affected
 
 ### Fixed
+- Sessions you run in VS Code with the **Copilot** harness are now labelled **VS Code** instead of **Copilot CLI**. VS Code keeps them in the Copilot CLI's folder, and they replace the Local harness that VS Code removes in February 2027. Their tokens and cost don't change. VS Code Insiders sessions get the same label, because VS Code marks both the same way
 - The worktree cleanup no longer fails with "Could not safely locate the main repository" for worktrees inside their own repository, such as `.claude/worktrees/<name>`, and no longer stops at a lock left behind by a Claude agent that is not running anymore
 - A worktree on a detached HEAD whose commits are on no branch or remote no longer counts as pushed, so **Clean Up** can't delete those commits
 - A view left open while the extension restarted or updated (for example Diagnostics → Environments still saying "Last checked" yesterday) now shows a warning that it lost its connection to the extension, so you know to close and reopen it instead of trusting stale numbers

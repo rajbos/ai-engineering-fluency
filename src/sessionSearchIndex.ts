@@ -18,6 +18,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { isCopilotRuntimeHostLabel, type CopilotRuntimeHost } from './copilotCliStore';
 import type { ChatTurn, ModelPricing } from './types';
 import {
 	extractResponseItemText,
@@ -350,9 +351,16 @@ export function sessionNeedsReindex(index: SearchIndex, file: string, fingerprin
 }
 
 /** An unavailable metadata file is not evidence that a known origin changed. */
-export function jetBrainsOriginChanged(index: SearchIndex, file: string, origin: boolean | undefined): boolean {
+export function runtimeHostChanged(index: SearchIndex, file: string, host: CopilotRuntimeHost | null | undefined): boolean {
 	const ordinal = index.byFile[file];
-	return origin !== undefined && ordinal !== undefined && (index.sessions[ordinal].editor === 'JetBrains') !== origin;
+	if (host === undefined || ordinal === undefined) { return false; }
+	return (indexedRuntimeHost(index, file) ?? null) !== host;
+}
+
+/** The editor the index has for a Copilot runtime session, if it is one that {@link CopilotRuntimeHost} names. */
+export function indexedRuntimeHost(index: SearchIndex, file: string): CopilotRuntimeHost | undefined {
+	const editor = index.sessions[index.byFile[file]]?.editor;
+	return isCopilotRuntimeHostLabel(editor) ? editor : undefined;
 }
 
 /** Rebuild the path → ordinal map after the sessions array changed. */

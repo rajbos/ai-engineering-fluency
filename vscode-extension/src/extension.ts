@@ -53,7 +53,7 @@ import type { ClaudeDesktopDataAccess } from '../../src/claudedesktop';
 import type { MistralVibeDataAccess } from '../../src/mistralvibe';
 import type { GeminiCliDataAccess } from '../../src/geminicli';
 import type { IEcosystemAdapter } from '../../src/ecosystemAdapter';
-import type { CopilotCliAdapter } from '../../src/adapters/copilotCliAdapter';
+import type { CopilotCliAdapter, CopilotCliSessionKind } from '../../src/adapters/copilotCliAdapter';
 import { WindsurfDataAccess } from '../../src/windsurf';
 import { getEcosystemDisplayName } from '../../src/ecosystemAdapter';
 import { buildAdapterRegistry, createDataAccessInstances } from '../../src/adapters';
@@ -1495,7 +1495,7 @@ class CopilotTokenTracker implements vscode.Disposable, PanelHost {
 	 * What this window's discovery learned about a Copilot CLI session (Scout / desktop app). The workers never run
 	 * discovery, so it travels with the request; see CopilotCliSessionKind.
 	 */
-	private copilotCliKindsFor(sessionFile: string): Array<'scout' | 'app' | 'jetbrains'> {
+	private copilotCliKindsFor(sessionFile: string): CopilotCliSessionKind[] {
 		const adapter = this.ecosystems.find((eco) => eco.id === 'copilotcli') as CopilotCliAdapter | undefined;
 		return adapter?.getSessionKinds?.(sessionFile) ?? [];
 	}

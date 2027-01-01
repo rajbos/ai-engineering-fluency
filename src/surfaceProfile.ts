@@ -39,6 +39,21 @@ export function agentSurfaceInteractions(m: ModeUsage): number {
 	return (m.cli ?? 0) + (m.cliApp ?? 0) + (m.claudeDesktop ?? 0) + (m.claudeVsCode ?? 0);
 }
 
+/** Surface name for Copilot harness (agent host) interactions in a VS Code family editor. Must not match {@link EXPLICIT_CONTEXT_EDITOR_RE}. */
+const COPILOT_HARNESS_SURFACE = 'Copilot harness';
+
+/**
+ * A session's interactions per surface. The VS Code family has two: its own chat, which logs the explicit-context
+ * catalogue, and the Copilot harness, which runs the Copilot CLI runtime and logs none of it. Without this split,
+ * using the harness would lower the context score for references its log cannot show.
+ */
+export function interactionsBySurface(editor: string, m: ModeUsage): Array<[surface: string, interactions: number]> {
+	const total = totalModeInteractions(m);
+	const harness = hasExplicitContextAffordance(editor) ? agentSurfaceInteractions(m) : 0;
+	const surfaces: Array<[string, number]> = [[editor, total - harness], [COPILOT_HARNESS_SURFACE, harness]];
+	return surfaces.filter(([, count]) => count > 0);
+}
+
 /** Every interaction a session's mode counters recorded, whatever the mode. */
 export function totalModeInteractions(m: ModeUsage): number {
 	return (m.ask ?? 0) + (m.agent ?? 0) + (m.plan ?? 0) + (m.customAgent ?? 0) + agentSurfaceInteractions(m);

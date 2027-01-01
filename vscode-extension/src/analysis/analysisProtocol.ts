@@ -6,17 +6,18 @@
  * `SessionFileCache` entry comes out. The worker never touches the cache, the VS Code API
  * or any webview — that separation is what makes it safe to run off the host's thread.
  */
+import type { CopilotCliSessionKind } from '../../../src/adapters/copilotCliAdapter';
 import type { CopilotCliOtelSessionUsage } from '../../../src/copilotCliOtel';
 import type { CustomizationFileEntry, SessionFileCache, SessionFileDetails } from '../../../src/types';
 import type { SessionDetailsResult } from './sessionDetailsAnalyzer';
 import type { QuickSessionAnalysis } from './sessionFileAnalyzer';
 
 /**
- * How the host classified a Copilot CLI session (Microsoft Scout, the Copilot desktop app, or JetBrains). The worker
+ * How the host classified a Copilot CLI session (Microsoft Scout, the Copilot desktop app, JetBrains, or the VS Code agent host). The worker
  * never runs discovery, so without this its adapter reports every database-only CLI session as plain terminal CLI:
  * the usage mode (`cli` vs `cliApp`) and the editor label would silently differ from the in-process result.
  */
-export type CopilotCliSessionKind = 'scout' | 'app' | 'jetbrains';
+export type { CopilotCliSessionKind };
 
 export type AnalysisRequest =
 	| { id: number; op: 'analyze'; path: string; mtime: number; size: number; existingRepository?: string; copilotCliKinds?: CopilotCliSessionKind[] }

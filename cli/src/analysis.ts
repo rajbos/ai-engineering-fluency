@@ -8,7 +8,7 @@
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from '../../src/tokenEstimation';
 import { addEditorUsage, addModelUsage, accumulateCopilotCost, scaleModelUsage, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { sessionCountsAsSession } from '../../src/sessionCounting';
-import { normalizePathForComparison, refineEditorLabelForInteractionModeSplit, isJetBrainsCopilotSessionFileSync, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
+import { normalizePathForComparison, refineEditorLabelForInteractionModeSplit, copilotRuntimeHostSync, detectClaudeCodeEditorVariant, detectRelocatedAgentHomeFromPath, detectVibeSessionEditorVariant, getRepoDisplayName } from '../../src/workspaceHelpers';
 import { buildChartData } from '../../src/chartDataBuilder';
 import { getBundledModelDisplayName } from '../../src/modelDisplayNames';
 import { buildEfficiencyViewData, formatAttributionDateEnUs, NO_PR_VALUE_INPUTS, type EfficiencySessionAnalysis } from '../../src/efficiencyViewBuilder';
@@ -147,7 +147,9 @@ export function getEditorSourceFromPath(filePath: string, warn?: (message: strin
 	// Sessions the Copilot desktop app launched carry `client_name: github/autopilot` in their
 	// workspace.yaml; label them 'Copilot App' like the extension's Copilot CLI adapter does.
 	if (normalized.includes('/.copilot/session-store.db#') || normalized.includes('/.copilot/session-state/')) {
-		if (isJetBrainsCopilotSessionFileSync(filePath, warn)) { return 'JetBrains'; }
+		// Sessions an editor ran itself (JetBrains, the VS Code agent host) get that editor's label.
+		const runtimeHost = copilotRuntimeHostSync(filePath, warn);
+		if (runtimeHost) { return runtimeHost; }
 		return refineEditorLabelForInteractionModeSplit(filePath, 'Copilot CLI', warn);
 	}
 	if (normalized.includes('/.crush/crush.db#')) { return 'Crush'; }
