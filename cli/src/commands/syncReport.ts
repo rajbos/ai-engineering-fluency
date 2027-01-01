@@ -17,7 +17,7 @@ import { mkdirPrivateSync } from '../privateFsSync';
 import { ProgressTracker } from '../progress';
 import { collectUsageRows } from './sync';
 import { currentSyncEnvironment, requireSyncRepository, resolveSyncToken, SYNC_TOKEN_ENV } from '../usageSyncRun';
-import { buildSyncedUsageReport, loadSyncedUsage as loadSyncedUsageCopy, parseSyncedUsageCopy, usageByEnvironment, type SyncedUsageCopy, type SyncedUsageReport, type SyncedUsageSession } from '../../../src/usageSyncReport';
+import { buildSyncedUsageReport, loadSyncedUsage as loadSyncedUsageCopy, parseSyncedUsageCopy, usageByEnvironment, type SyncedUsageActivity, type SyncedUsageCopy, type SyncedUsageReport, type SyncedUsageSession } from '../../../src/usageSyncReport';
 import type { UsageSyncGithubDeps } from '../../../src/usageSyncGithub';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
@@ -80,6 +80,9 @@ function table(header: string[], rows: string[][]): string[] {
 	return [chalk.bold(line(header)), ...rows.map(line)];
 }
 
+/** Lines of code as `+added -removed`; `-` when no session had them measured. */
+const lineChanges = (lines: SyncedUsageActivity['lines']): string => (lines ? `+${fmt(lines.added)} -${fmt(lines.removed)}` : '-');
+
 const money = (value: number): string => `$${value.toFixed(2)}`;
 
 function when(lastActivity: string): string {
@@ -112,13 +115,17 @@ export function formatSyncedUsageReport(report: SyncedUsageReport, limit: number
 	const remote = report.sessions.filter(session => !session.thisMachine);
 	const lines = [
 		'', chalk.bold.cyan(`Usage on all environments since ${report.since}`), '',
-		...table(['Environment', 'Type', 'Sessions', 'Turns', 'Tokens', 'Cost'], [
-			...report.environments.map(e => [`${sanitizeForDisplay(e.name)}${e.thisMachine ? ' (this machine)' : ''}`, sanitizeForDisplay(e.type), fmt(e.sessions), fmt(e.interactions), formatTokens(e.tokens), money(e.costUsd)]),
-			['Total', '', fmt(report.total.sessions), fmt(report.total.interactions), formatTokens(report.total.tokens), money(report.total.costUsd)],
+		...table(['Environment', 'Type', 'Sessions', 'Turns', 'Tokens', 'Cost', 'Lines', 'Tool calls'], [
+			...report.environments.map(e => [`${sanitizeForDisplay(e.name)}${e.thisMachine ? ' (this machine)' : ''}`, sanitizeForDisplay(e.type), fmt(e.sessions), fmt(e.interactions), formatTokens(e.tokens), money(e.costUsd), lineChanges(e.lines), fmt(e.toolCalls)]),
+			['Total', '', fmt(report.total.sessions), fmt(report.total.interactions), formatTokens(report.total.tokens), money(report.total.costUsd), lineChanges(report.total.lines), fmt(report.total.toolCalls)],
 		]),
 		'', chalk.bold.cyan('Repositories'), '',
 		...table(['Repository', 'Sessions', 'Tokens', 'Cost', 'Environments'], report.repositories.slice(0, limit)
 			.map(r => [sanitizeForDisplay(r.repository ?? 'Unknown'), fmt(r.sessions), formatTokens(r.tokens), money(r.costUsd), sanitizeForDisplay(r.environments.join(', '))])),
+		...(report.tasks.some(({ task }) => task) ? ['', chalk.bold.cyan('Kinds of task'), '',
+			...table(['Task', 'Tokens', 'Cost'], report.tasks.map(({ task, tokens, costUsd }) => [sanitizeForDisplay(task ?? 'Unknown'), formatTokens(tokens), money(costUsd)]))] : []),
+		...(report.tools.length > 0 ? ['', chalk.bold.cyan('Most used tools'), '',
+			...table(['Tool', 'Calls', 'Environments'], report.tools.slice(0, limit).map(({ tool, calls, environments }) => [sanitizeForDisplay(tool), fmt(calls), sanitizeForDisplay(environments.join(', '))]))] : []),
 		'', chalk.bold.cyan('Sessions on other environments'), '',
 		...(remote.length > 0
 			? table(['Last active', 'Environment', 'Title', 'Repository', 'Editor', 'Turns', 'Tokens', 'Cost'], remote.slice(0, limit).map(sessionCells))
@@ -158,7 +165,7 @@ async function reportAction(options: SyncReportOptions): Promise<void> {
 export const syncReportCommand = new Command('report')
 	.description('Show the usage of all your environments together, from the private repository and this machine')
 	.option('--days <n>', 'How many days to include, today included', String(DEFAULT_DAYS))
-	.option('--limit <n>', 'How many repositories and sessions to print', String(DEFAULT_LIMIT))
+	.option('--limit <n>', 'How many repositories, tools and sessions to print', String(DEFAULT_LIMIT))
 	.option('--json', 'Output raw JSON (for machine consumption)')
 	.action(async (options: SyncReportOptions) => {
 		try {

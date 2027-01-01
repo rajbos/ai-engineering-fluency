@@ -200,8 +200,8 @@ export class SyncedUsageService {
 	}
 
 	private reportOf(copy: SyncedUsageCopy, thisMachine: UsageSyncEnvironment, rows: UsageSyncRow[], since: string): SyncedUsageView['report'] {
-		const { total, environments, repositories, sessions } = buildSyncedUsageReport(usageByEnvironment(copy, thisMachine, rows), since);
-		return { since, total, environments, repositories, sessions: sessions.filter(session => !session.thisMachine) };
+		const { sessions, ...report } = buildSyncedUsageReport(usageByEnvironment(copy, thisMachine, rows), since);
+		return { ...report, sessions: sessions.filter(session => !session.thisMachine) };
 	}
 
 	/** Read without creating anything: only an upload gives an installation its ID. */

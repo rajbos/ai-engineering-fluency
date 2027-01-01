@@ -9,9 +9,13 @@ import type { ImportedSessionNumbers } from './extensionSessionCache';
 import modelPricingData from './modelPricing.json';
 import { sessionContributesToTotals } from './sessionCounting';
 import { dailyRollupsFromCliData } from './sessionDailyRollups';
+import { sessionLocFromUsageAnalysis } from './statsHelpers';
+import { resolveSessionTaskAttribution } from './taskClassification';
 import { calculateEstimatedCost, NANO_AIU_TO_DOLLARS } from './tokenEstimation';
-import type { DailyRollupEntry, ModelPricing, ModelUsage } from './types';
-import { apportion, syncParentSessionId, syncSessionId, syncTitle, withSessionDetails, type UsageSyncModel, type UsageSyncRow } from './usageSync';
+import type { DailyRollupEntry, ModelPricing, ModelUsage, SessionUsageAnalysis } from './types';
+import { apportion, syncParentSessionId, syncSessionId, syncTitle, withSessionDetails, type UsageSyncActivity, type UsageSyncModel, type UsageSyncRow } from './usageSync';
+import { isUnsafeObjectKey } from './utils/protoGuard';
+import { sanitizeForDisplay } from './utils/terminalSanitize';
 import { repositoryIdentity } from './workspaceGrouping';
 
 const modelPricing = modelPricingData.pricing as Record<string, ModelPricing>;
@@ -20,7 +24,7 @@ const modelPricing = modelPricingData.pricing as Record<string, ModelPricing>;
 export interface SyncableSession extends ImportedSessionNumbers {
 	file: string;
 	editorSource: string;
-	syncDetails?: { title?: string; lastActivity?: string };
+	syncDetails?: { title?: string; lastActivity?: string; activity?: UsageSyncActivity };
 }
 
 /** Tools whose session title is a name the user or the tool gave it. Others can fall back to the text of the first prompt. */
@@ -36,6 +40,34 @@ export function syncSessionDetails(adapterId: string | undefined, file: string, 
 	return {
 		...(meta?.title && TOOLS_WITH_REAL_TITLES.has(adapterId ?? '') ? { title: meta.title } : {}),
 		...(meta?.lastInteraction && hasLastActivity ? { lastActivity: meta.lastInteraction } : {}),
+	};
+}
+
+const MAX_TOOL_NAME_LENGTH = 100;
+
+/** Calls per tool. Names that start with `__` are not tools: slash commands the user typed, and automatic compactions. */
+function syncToolCalls({ toolCalls, mcpTools }: Partial<SessionUsageAnalysis>): Record<string, number> {
+	const calls = new Map<string, number>();
+	for (const [tool, count] of [...Object.entries(toolCalls?.byTool ?? {}), ...Object.entries(mcpTools?.byTool ?? {})]) {
+		const name = sanitizeForDisplay(tool).slice(0, MAX_TOOL_NAME_LENGTH);
+		if (!name || name.startsWith('__') || isUnsafeObjectKey(name) || !(count > 0)) { continue; }
+		calls.set(name, (calls.get(name) ?? 0) + Math.round(count));
+	}
+	// In a fixed order, so the same session gives the same row in both hosts.
+	return Object.fromEntries([...calls].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** What `sync` uploads about what a session did, attributed as the Chart attributes it for local sessions. */
+export function syncActivity(analysis: SessionUsageAnalysis | undefined, title?: string | null): UsageSyncActivity {
+	if (!analysis) { return {}; }
+	const { taskCategory, taskCategoryShares } = resolveSessionTaskAttribution(analysis, title);
+	const shares = Object.entries(taskCategoryShares ?? { [taskCategory]: 1 }).filter(([, share]) => share > 0);
+	const { linesAdded, linesRemoved } = sessionLocFromUsageAnalysis(analysis);
+	const tools = syncToolCalls(analysis);
+	return {
+		...(shares.length > 0 ? { tasks: Object.fromEntries(shares.map(([task, share]) => [task, Math.round(share * 1000) / 1000])) } : {}),
+		...(linesAdded !== undefined && linesRemoved !== undefined ? { lines: { added: linesAdded, removed: linesRemoved } } : {}),
+		...(Object.keys(tools).length > 0 ? { tools } : {}),
 	};
 }
 
@@ -165,5 +197,6 @@ export function buildSessionUsageRows(data: SyncableSession, repository: string 
 		title: withTitle ? syncTitle(data.syncDetails?.title) : undefined,
 		lastActivity: data.syncDetails?.lastActivity,
 		parent: syncParentSessionId(data.file, homeDir),
+		...data.syncDetails?.activity,
 	});
 }

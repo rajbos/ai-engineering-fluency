@@ -76,3 +76,16 @@ test('days are added to a copy, under the repository name this machine uses, wit
 	assert.deepEqual(local, before, 'the stored days are not changed');
 	assert.equal(withSyncedDays(local, []), local);
 });
+
+test('kind of task is split over the days and lines land on the last one; without an upload the task stays unknown', () => {
+	const days = withSyncedDays([], sessionsOf([
+		row('a', '2026-12-18', 100), row('a', '2026-12-20', 300, { tasks: { Coding: 0.25, Testing: 0.75, 'Newer kind': 1 }, lines: { added: 8, removed: 3 }, repository: 'github.com/octo/app' }),
+		row('old', '2026-12-20', 50),
+	]));
+	assert.deepEqual(days.map(day => [day.date, day.tokens, day.taskCategoryTokens, day.linesAdded, day.linesRemoved]), [
+		['2026-12-18', 100, { Coding: 25, Testing: 75 }, undefined, undefined],
+		['2026-12-20', 350, { Coding: 75, Testing: 225 }, 8, 3],
+	]);
+	assert.deepEqual(days[1].taskCategoryUsage, { Testing: { tokens: 300, sessions: 1 } });
+	assert.equal(days[1].repositoryUsage['github.com/octo/app'].linesAdded, 8);
+});

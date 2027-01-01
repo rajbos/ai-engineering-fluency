@@ -4,7 +4,8 @@
  * twice. Host-neutral: the caller supplies the credential, the stored copy and the local rows.
  */
 import { sessionCountsAsSession } from './sessionCounting';
-import { mergeUsageRows, monthOf, parseUsageSyncFile, usageSyncPath, isUsageMonth, type UsageSyncEnvironment, type UsageSyncFile, type UsageSyncRow } from './usageSync';
+import { TASK_CATEGORIES } from './taskClassification';
+import { mergeUsageRows, monthOf, parseUsageSyncFile, usageSyncPath, isUsageMonth, type UsageSyncActivity, type UsageSyncEnvironment, type UsageSyncFile, type UsageSyncLines, type UsageSyncRow } from './usageSync';
 import { listRepositoryTree, readRepositoryBlob, type UsageSyncGithubDeps } from './usageSyncGithub';
 import { sanitizeForDisplay } from './utils/terminalSanitize';
 
@@ -223,13 +224,24 @@ export interface SyncedUsageSession {
 	subAgents: number;
 }
 
+/** What the sessions did. A session's lines and tool calls are not dated: they count on its last day, as in the Chart. */
+export interface SyncedUsageActivity {
+	/** Absent when no session had them measured. */
+	lines?: UsageSyncLines;
+	toolCalls: number;
+}
+
 export interface SyncedUsageReport {
 	/** First day of the period, `yyyy-mm-dd`. */
 	since: string;
-	total: SyncedUsageTotals;
-	environments: Array<SyncedUsageTotals & { id: string; name: string; type: string; thisMachine: boolean; uploadedAt?: string }>;
+	total: SyncedUsageTotals & SyncedUsageActivity;
+	environments: Array<SyncedUsageTotals & SyncedUsageActivity & { id: string; name: string; type: string; thisMachine: boolean; uploadedAt?: string }>;
 	/** Highest cost first. Usage without a known repository has no `repository`. */
 	repositories: Array<SyncedUsageTotals & { repository?: string; environments: string[] }>;
+	/** Tokens per kind of task, most first. Sessions uploaded without it have no `task`. */
+	tasks: Array<{ task?: string; tokens: number; costUsd: number }>;
+	/** Most called first. */
+	tools: Array<{ tool: string; calls: number; environments: string[] }>;
 	/** Most recent first. */
 	sessions: SyncedUsageSession[];
 }
@@ -255,6 +267,7 @@ interface PeriodSession {
 	lastActivity?: string;
 	parent?: string;
 	repository?: string;
+	activity: UsageSyncActivity;
 }
 
 function sessionInPeriod(id: string, { environment, rows }: CombinedSession, since: string): PeriodSession | undefined {
@@ -263,9 +276,10 @@ function sessionInPeriod(id: string, { environment, rows }: CombinedSession, sin
 	const usage: SyncedUsageTotals = { sessions: 0, interactions: sum(inPeriod, row => row.interactions), tokens: sum(inPeriod, row => row.tokens), costUsd: sum(inPeriod, row => row.costUsd) };
 	// Looked up in every row: the details are on the session's last day only.
 	const [title, lastActivity, parent, repository] = (['title', 'lastActivity', 'parent', 'repository'] as const).map(key => rows.find(row => row[key])?.[key]);
+	const [tasks, lines, tools] = [rows.find(row => row.tasks)?.tasks, rows.find(row => row.lines)?.lines, rows.find(row => row.tools)?.tools];
 	usage.sessions = !parent && sessionCountsAsSession(usage) ? 1 : 0;
 	return {
-		id, environment, usage, title, lastActivity, parent, repository,
+		id, environment, usage, title, lastActivity, parent, repository, activity: { tasks, lines, tools },
 		models: [...new Set(inPeriod.flatMap(row => Object.keys(row.models)))],
 		editor: inPeriod[0].editor,
 		lastDay: inPeriod.reduce((last, row) => (row.day > last ? row.day : last), ''),
@@ -309,14 +323,65 @@ function totalsPerRepository(sessions: readonly PeriodSession[]): SyncedUsageRep
 		.sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens);
 }
 
+function activityTotals(sessions: readonly PeriodSession[]): SyncedUsageActivity {
+	const measured = sessions.flatMap(({ activity }) => activity.lines ?? []);
+	return {
+		...(measured.length > 0 ? { lines: {
+			added: measured.reduce((total, lines) => total + lines.added, 0),
+			removed: measured.reduce((total, lines) => total + lines.removed, 0),
+		} } : {}),
+		toolCalls: sessions.reduce((total, { activity }) => total + Object.values(activity.tools ?? {}).reduce((a, b) => a + b, 0), 0),
+	};
+}
+
+const KNOWN_TASKS: ReadonlySet<string> = new Set(TASK_CATEGORIES);
+
+/** A session's usage is divided over its kinds of task by their shares. */
+function usagePerTask(sessions: readonly PeriodSession[]): SyncedUsageReport['tasks'] {
+	const byTask = new Map<string, { tokens: number; costUsd: number }>();
+	for (const { activity, usage } of sessions) {
+		const shares = Object.entries(activity.tasks ?? {}).filter(([task, share]) => KNOWN_TASKS.has(task) && share > 0);
+		// Rounded when uploaded, so they can be slightly off 1.
+		const all = shares.reduce((total, [, share]) => total + share, 0);
+		for (const [task, share] of all > 0 ? shares : [['', 1] as const]) {
+			const entry = byTask.get(task) ?? { tokens: 0, costUsd: 0 };
+			byTask.set(task, entry);
+			entry.tokens += usage.tokens * share / (all || 1);
+			entry.costUsd += usage.costUsd * share / (all || 1);
+		}
+	}
+	return [...byTask]
+		.map(([task, { tokens, costUsd }]) => ({ ...(task ? { task } : {}), tokens: Math.round(tokens), costUsd }))
+		.filter(({ tokens, costUsd }) => tokens > 0 || costUsd > 0)
+		.sort((a, b) => b.tokens - a.tokens);
+}
+
+function callsPerTool(sessions: readonly PeriodSession[]): SyncedUsageReport['tools'] {
+	const byTool = new Map<string, { calls: number; environments: Set<string> }>();
+	for (const { activity, environment } of sessions) {
+		for (const [name, calls] of Object.entries(activity.tools ?? {})) {
+			// Another client wrote it.
+			const tool = sanitizeForDisplay(name);
+			if (!tool || calls <= 0) { continue; }
+			const entry = byTool.get(tool) ?? { calls: 0, environments: new Set<string>() };
+			byTool.set(tool, entry);
+			entry.calls += calls;
+			entry.environments.add(environment.name);
+		}
+	}
+	return [...byTool]
+		.map(([tool, { calls, environments }]) => ({ tool, calls, environments: [...environments].sort() }))
+		.sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool));
+}
+
 /** The combined view from `since` on. `environments` is what usageByEnvironment() returns: this machine first. */
 export function buildSyncedUsageReport(environments: readonly EnvironmentUsage[], since: string): SyncedUsageReport {
 	const thisMachineId = environments[0]?.environment.id;
 	const sessions = [...combineSessions(environments)].flatMap(([id, session]) => sessionInPeriod(id, session, since) ?? []);
-	const totals = (part: readonly PeriodSession[]): SyncedUsageTotals => {
+	const totals = (part: readonly PeriodSession[]): SyncedUsageTotals & SyncedUsageActivity => {
 		const result = noUsage();
 		for (const { usage } of part) { add(result, usage); }
-		return result;
+		return { ...result, ...activityTotals(part) };
 	};
 	return {
 		since,
@@ -325,6 +390,8 @@ export function buildSyncedUsageReport(environments: readonly EnvironmentUsage[]
 			...environment, thisMachine: environment.id === thisMachineId, ...(uploadedAt ? { uploadedAt } : {}), ...totals(sessions.filter(session => session.environment.id === environment.id)),
 		})),
 		repositories: totalsPerRepository(sessions),
+		tasks: usagePerTask(sessions),
+		tools: callsPerTool(sessions),
 		sessions: listSessions(sessions, thisMachineId),
 	};
 }
