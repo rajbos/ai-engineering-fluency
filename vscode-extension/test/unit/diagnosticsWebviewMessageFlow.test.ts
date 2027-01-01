@@ -993,6 +993,17 @@ test('Environments tab: asks for the usage when opened, and lists other environm
 	assert.ok(firstTitle().includes('no title'));
 });
 
+test('Environments tab: usage without lines, tool calls or kinds of task still shows', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
+	await harness.settle();
+	const usage = { sessions: 1, interactions: 4, tokens: 1500, costUsd: 0.25 };
+	harness.post({ command: 'syncedUsage', view: { report: { since: '2026-11-29', total: usage, environments: [{ id: 'box-1', name: 'Box', type: 'container', thisMachine: false, ...usage }], sessions: [] } } });
+	const rendered = harness.text('#tab-environments') ?? '';
+	assert.ok(rendered.includes('Box') && rendered.includes('—'), rendered);
+	assert.ok(!rendered.includes('Checking GitHub') && !rendered.includes('Most used tools'), rendered);
+});
+
 test('Environments tab: only the access button may prompt for a sign-in, and a refresh asks again', async () => {
 	await preloadBundle();
 	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });

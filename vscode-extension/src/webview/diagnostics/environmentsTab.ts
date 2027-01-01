@@ -49,6 +49,10 @@ function linesText(lines: EnvironmentRow["lines"]): string {
   return lines ? `+${formatNumber(lines.added)} −${formatNumber(lines.removed)}` : "—";
 }
 
+function toolCallsText(calls: number | undefined): string {
+  return calls === undefined ? "—" : formatNumber(calls);
+}
+
 function renderTotals({ environments, total }: Report): string {
   const columns: DataTableColumn<EnvironmentRow>[] = [
     { id: "name", label: text("col.environment"), sortValue: row => row.name, render: row => (row.thisMachine ? text("thisMachine", row.name) : row.name) },
@@ -56,7 +60,7 @@ function renderTotals({ environments, total }: Report): string {
     { id: "sessions", label: text("col.sessions"), align: "right", sortValue: row => row.sessions, render: row => formatNumber(row.sessions) },
     ...numberColumns<EnvironmentRow>(),
     { id: "lines", label: text("col.lines"), align: "right", sortValue: row => (row.lines ? row.lines.added + row.lines.removed : -1), render: row => linesText(row.lines), cellTitle: () => text("activityHint") },
-    { id: "toolCalls", label: text("col.toolCalls"), align: "right", sortValue: row => row.toolCalls, render: row => formatNumber(row.toolCalls), cellTitle: () => text("activityHint") },
+    { id: "toolCalls", label: text("col.toolCalls"), align: "right", sortValue: row => row.toolCalls ?? -1, render: row => toolCallsText(row.toolCalls), cellTitle: () => text("activityHint") },
     {
       id: "lastUpload", label: text("col.lastUpload"), sortValue: row => row.uploadedAt ?? "",
       render: row => (row.uploadedAt ? formatAbsoluteDateTime(row.uploadedAt) : text("neverUploaded")), cellTitle: () => text("lastUploadHint"),
@@ -69,7 +73,7 @@ function renderTotals({ environments, total }: Report): string {
     columns,
     footerRows: [{ cells: {
       name: text("total"), sessions: formatNumber(total.sessions), turns: formatNumber(total.interactions), tokens: tokensHtml(total.tokens), cost: formatCost(total.costUsd),
-      lines: linesText(total.lines), toolCalls: formatNumber(total.toolCalls),
+      lines: linesText(total.lines), toolCalls: toolCallsText(total.toolCalls),
     } }],
   });
 }
