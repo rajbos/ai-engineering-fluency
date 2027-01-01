@@ -9,6 +9,7 @@ All notable changes to the CLI (@rajbos/ai-engineering-fluency) will be document
 - `usage --cost` adds the estimated cost across all providers when you used more than GitHub Copilot, so a period with only Claude Code usage shows a cost too, and says how many tokens the cost leaves out because their model has no known price. `usage --json` and `all --json` have these as `unpricedTokens` per period
 
 ### Changed
+- Sessions you run in VS Code with the **Copilot** harness are now labelled **VS Code** instead of **Copilot CLI**. VS Code keeps them in the Copilot CLI's folder, and they replace the Local harness that VS Code removes in February 2027. Their tokens and cost don't change. VS Code Insiders sessions get the same label, because VS Code marks both the same way
 - `sync` also uploads reasoning tokens and the one-hour cache writes, which cost more. The first sync after this update sends months whose session logs still exist once more
 
 ### Removed

@@ -60,6 +60,8 @@ There is no config file. The CLI finds sessions in each tool's default location 
 
 Runtime-backed JetBrains Copilot conversations use the existing `~/.copilot/session-state/` logs. A sibling `workspace.yaml` with exactly `client_name: copilot-intellij` (Regular Chat) or `client_name: air-plugin:idea` (IntelliJ ACP) labels the session **JetBrains**. Accounting still uses the Copilot runtime, with no extra session or interaction-mode bucket. Missing or unrecognized markers keep existing attribution; cached CLI labels can upgrade when verified metadata appears. No IDE database or Java runtime is required.
 
+Sessions from VS Code's **Copilot** harness (`client_name: vscode-agent-host`) are in the same folder and are labelled **VS Code**, in the same way. VS Code stable and Insiders write the same marker, so both get that label.
+
 Details: [Configuration](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#configuration) · [Supported data sources](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#data-sources) (with which ones record actual token counts and which are estimated) · [Troubleshooting](https://github.com/rajbos/ai-engineering-fluency/blob/main/docs/cli/README.md#troubleshooting)
 
 ## Privacy

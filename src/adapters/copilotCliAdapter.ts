@@ -30,13 +30,16 @@ import { createEmptyContextRefs } from '../tokenEstimation';
 import { createEmptySessionUsageAnalysis } from '../usageAnalysis';
 import { pathExists } from '../utils/fsAsync';
 import { readTextFileWithSizeGuard } from '../utils/safeFileRead';
-import { isJetBrainsCopilotSessionFile, noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../workspaceHelpers';
+import { copilotRuntimeHost, noteCopilotRuntimeHost, primeCopilotRuntimeHost } from '../workspaceHelpers';
 
 /** Returns the canonical Copilot CLI session-state directory (~/.copilot/session-state). */
 export function getCopilotCliSessionStateDir(): string {
 	return path.join(os.homedir(), '.copilot', 'session-state');
 }
 
+
+/** What discovery can learn about who started a Copilot CLI session. */
+export type CopilotCliSessionKind = 'scout' | 'app' | 'jetbrains' | 'vscode';
 
 export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosystem, IAnalyzableEcosystem {
 	readonly id = 'copilotcli';
@@ -69,21 +72,22 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Discovery runs only where the adapter was asked to discover (the extension host), so a second instance — the
 	 * analysis worker's — has to be told; see {@link noteSessionKinds}.
 	 */
-	getSessionKinds(sessionFile: string): Array<'scout' | 'app' | 'jetbrains'> {
+	getSessionKinds(sessionFile: string): CopilotCliSessionKind[] {
 		const id = this.classificationId(sessionFile);
-		const kinds: Array<'scout' | 'app' | 'jetbrains'> = [];
+		const kinds: CopilotCliSessionKind[] = [];
 		if (!id) { return kinds; }
 		if (this._scoutSessionIds.has(id)) { kinds.push('scout'); }
 		if (this._appSessionIds.has(id)) { kinds.push('app'); }
-		if (isJetBrainsCopilotSessionFile(sessionFile)) { kinds.push('jetbrains'); }
+		const host = copilotRuntimeHost(sessionFile);
+		if (host) { kinds.push(host === 'JetBrains' ? 'jetbrains' : 'vscode'); }
 		return kinds;
 	}
 
 	/** Records classifications made elsewhere (by discovery in another instance) for this session. */
-	noteSessionKinds(sessionFile: string, kinds: ReadonlyArray<'scout' | 'app' | 'jetbrains'>): void {
+	noteSessionKinds(sessionFile: string, kinds: readonly CopilotCliSessionKind[]): void {
 		const id = this.classificationId(sessionFile);
 		if (!id) { return; }
-		noteJetBrainsCopilotSession(sessionFile, kinds.includes('jetbrains'));
+		noteCopilotRuntimeHost(sessionFile, kinds.includes('jetbrains') ? 'JetBrains' : kinds.includes('vscode') ? 'VS Code' : undefined);
 		if (kinds.includes('scout')) { this._scoutSessionIds.add(id); }
 		if (kinds.includes('app')) { this._appSessionIds.add(id); }
 	}
@@ -93,10 +97,11 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	 * Sessions whose cwd is under Documents\Microsoft Scout are shown as
 	 * "MS Scout (Copilot CLI)" to distinguish them from regular CLI sessions.
 	 * Sessions started via the Copilot desktop app are shown as "Copilot App".
-	 * Verified JetBrains runtime clients are shown as "JetBrains".
+	 * Verified editor runtime clients are shown as that editor ("JetBrains", "VS Code").
 	 */
 	getDisplayName(sessionFile: string): string {
-		if (isJetBrainsCopilotSessionFile(sessionFile)) { return 'JetBrains'; }
+		const host = copilotRuntimeHost(sessionFile);
+		if (host) { return host; }
 		// DB virtual path: session-store.db#<uuid>
 		const sessionId = this.store.getSessionId(sessionFile);
 		// events.jsonl path: ~/.copilot/session-state/<uuid>/events.jsonl
@@ -113,11 +118,12 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	/**
 	 * Called for files that were *discovered* by this adapter but not *handled*
 	 * (i.e. events.jsonl files, which are parsed by the JSONL fallback parser).
-	 * Returns 'JetBrains' from runtime metadata, or 'MS Scout (Copilot CLI)' / 'Copilot App'
+	 * Returns 'JetBrains' / 'VS Code' from runtime metadata, or 'MS Scout (Copilot CLI)' / 'Copilot App'
 	 * when the session UUID was marked as such during discover(), undefined otherwise.
 	 */
 	getDisplayNameForDiscoveredPath(sessionFile: string): string | undefined {
-		if (isJetBrainsCopilotSessionFile(sessionFile)) { return 'JetBrains'; }
+		const host = copilotRuntimeHost(sessionFile);
+		if (host) { return host; }
 		const eventsUuid = path.basename(path.dirname(sessionFile));
 		if (eventsUuid && this._scoutSessionIds.has(eventsUuid)) {
 			return 'MS Scout (Copilot CLI)';
@@ -310,7 +316,7 @@ export class CopilotCliAdapter implements IEcosystemAdapter, IDiscoverableEcosys
 	private async _tryMarkScoutFromWorkspaceYaml(uuidDir: string, uuid: string): Promise<void> {
 		const yamlPath = path.join(uuidDir, 'workspace.yaml');
 		if (!await pathExists(yamlPath)) { return; }
-		await primeJetBrainsCopilotSession(path.join(uuidDir, 'events.jsonl'));
+		await primeCopilotRuntimeHost(path.join(uuidDir, 'events.jsonl'));
 		const content = await readTextFileWithSizeGuard(yamlPath, 'copilotCliAdapter');
 		if (content === undefined) { return; }
 		const cwdMatch = content.match(/^cwd:\s*(.+)$/m);

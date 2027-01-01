@@ -3,10 +3,13 @@ import * as assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { isJetBrainsCopilotWorkspaceYaml } from '../copilotCliStore';
+import { copilotRuntimeHostFromWorkspaceYaml } from '../copilotCliStore';
 import { CopilotCliAdapter } from '../adapters/copilotCliAdapter';
-import { detectEditorSource, getEditorTypeFromPath, isCopilotAppSessionFile, isJetBrainsCopilotSessionFile, primeJetBrainsCopilotSession, primeSessionEditorVariant, refineEditorLabelForInteractionModeSplitAsync, withoutEditorVariantReads } from '../workspaceHelpers';
+import { detectEditorSource, getEditorTypeFromPath, isCopilotAppSessionFile, copilotRuntimeHost, primeCopilotRuntimeHost, primeSessionEditorVariant, refineEditorLabelForInteractionModeSplitAsync, withoutEditorVariantReads } from '../workspaceHelpers';
 import { readSmallMetadataFile, readSmallMetadataFileSync } from '../utils/safeFileRead';
+
+const isJetBrainsCopilotSessionFile = (file: string): boolean => copilotRuntimeHost(file) === 'JetBrains';
+const isJetBrainsCopilotWorkspaceYaml = (yaml: string): boolean => copilotRuntimeHostFromWorkspaceYaml(yaml) === 'JetBrains';
 
 test('JetBrains runtime origin requires one exact top-level client marker', () => {
 	for (const marker of ['copilot-intellij', 'air-plugin:idea']) {
@@ -45,7 +48,7 @@ test('unavailable client metadata falls back with sanitized diagnostics and no s
 	});
 	const warn = (message: string) => { warnings.push(message); };
 	assert.equal(withoutEditorVariantReads(() => isJetBrainsCopilotSessionFile(file)), false);
-	await primeJetBrainsCopilotSession(file, warn);
+	await primeCopilotRuntimeHost(file, warn);
 	assert.equal(isJetBrainsCopilotSessionFile(file), false);
 	assert.equal(getEditorTypeFromPath(file), 'Copilot CLI');
 	assert.equal(detectEditorSource(file), 'Copilot CLI');
@@ -100,7 +103,7 @@ test('both runtime origins use the existing Copilot adapter and shared JetBrains
 	assert.equal(isJetBrainsCopilotSessionFile(files[0]), true, 'missing metadata is not negatively cached');
 	fs.writeFileSync(yaml, 'client_name: copilot-intellij\n' + 'x'.repeat(64 * 1024));
 	const warnings: string[] = [];
-	await primeJetBrainsCopilotSession(files[0], message => warnings.push(message));
+	await primeCopilotRuntimeHost(files[0], message => warnings.push(message));
 	assert.equal(isJetBrainsCopilotSessionFile(files[0]), true, 'oversized metadata does not replace the verified origin');
 	assert.deepEqual(warnings, ['[workspaceHelpers] Skipped oversized Copilot client metadata.']);
 	const lateYaml = path.join(path.dirname(files[2]), 'workspace.yaml');
@@ -131,7 +134,7 @@ test('asynchronous attribution rejects temp metadata and symlinks into temp', as
 	fs.symlinkSync(temp, link, process.platform === 'win32' ? 'junction' : 'dir');
 	const warnings: string[] = [];
 	const file = path.join(link, 'events.jsonl');
-	await primeJetBrainsCopilotSession(file, message => warnings.push(message));
+	await primeCopilotRuntimeHost(file, message => warnings.push(message));
 	assert.equal(isJetBrainsCopilotSessionFile(file), false);
 	assert.deepEqual(warnings, ['[workspaceHelpers] Refusing to read metadata from OS temp directory.']);
 });

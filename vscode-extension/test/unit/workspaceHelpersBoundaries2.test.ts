@@ -33,8 +33,8 @@ import {
 	detectClaudeCodeEditorVariant,
 	detectVibeSessionEditorVariant,
 	isCopilotAppSessionFile,
-	isJetBrainsCopilotSessionFile,
-	primeJetBrainsCopilotSession,
+	copilotRuntimeHost,
+	primeCopilotRuntimeHost,
 	resetVibeSessionEditorVariantCacheForTests,
 	MISTRAL_VIBE_DESKTOP_LABEL,
 } from '../../../src/workspaceHelpers';
@@ -587,7 +587,7 @@ async function withLocalTmpAsync<T>(fn: (dir: string) => Promise<T>): Promise<T>
 	try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('primeJetBrainsCopilotSession: priming a second JetBrains session keeps the first one known', async () => {
+test('primeCopilotRuntimeHost: priming a second JetBrains session keeps the first one known', async () => {
 	await withLocalTmpAsync(async dir => {
 		const a = path.join(dir, '.copilot', 'session-state', 'a', 'events.jsonl');
 		const b = path.join(dir, '.copilot', 'session-state', 'b', 'events.jsonl');
@@ -595,10 +595,10 @@ test('primeJetBrainsCopilotSession: priming a second JetBrains session keeps the
 		write(b);
 		write(path.join(path.dirname(a), 'workspace.yaml'), 'client_name: copilot-intellij\n');
 		write(path.join(path.dirname(b), 'workspace.yaml'), 'client_name: copilot-intellij\n');
-		assert.equal(await primeJetBrainsCopilotSession(a), true);
-		assert.equal(await primeJetBrainsCopilotSession(b), true);
-		assert.equal(isJetBrainsCopilotSessionFile(a), true);
-		assert.equal(isJetBrainsCopilotSessionFile(b), true);
+		assert.equal(await primeCopilotRuntimeHost(a), 'JetBrains');
+		assert.equal(await primeCopilotRuntimeHost(b), 'JetBrains');
+		assert.equal(copilotRuntimeHost(a), 'JetBrains');
+		assert.equal(copilotRuntimeHost(b), 'JetBrains');
 	});
 });
 

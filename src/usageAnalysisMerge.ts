@@ -6,7 +6,7 @@ import { createLatencyHistogram, mergeLatencyHistogram } from './latencyHistogra
 import { addHydraFusionRollup, createEmptyHydraFusionRollup } from './hydrafusion';
 import type { SessionUsageAnalysis, SessionDurationData, ModelUsage, UsageAnalysisPeriod, ModelPricing, SessionFileCache, LatencyHistogram, VendorSessionStats, VendorToolOutcomes, ModelEfficiencyUsage } from './types';
 import { mergeAutonomyUsage } from './autonomy';
-import { totalModeInteractions } from './surfaceProfile';
+import { interactionsBySurface } from './surfaceProfile';
 import { mergeAgentUsage } from './agentUsage';
 import { TASK_CATEGORIES } from './taskClassification';
 import { mergeTaskCategoryCost } from './taskCategoryCost';
@@ -279,11 +279,11 @@ export function mergeSessionSpend(
 /** Count the session's interactions under its editor, for surface-aware fluency scoring (`surfaceProfile.ts`). */
 function _muaMergeEditorInteractions(period: UsageAnalysisPeriod, analysis: SessionUsageAnalysis, editor: string | undefined): void {
 	if (!editor || editor === 'Unknown') { return; }
-	const interactions = totalModeInteractions(analysis.modeUsage);
-	if (interactions === 0) { return; }
-	if (!period.interactionsByEditor) { period.interactionsByEditor = {}; }
-	const byEditor = period.interactionsByEditor;
-	byEditor[editor] = (Object.hasOwn(byEditor, editor) ? byEditor[editor] : 0) + interactions;
+	for (const [surface, interactions] of interactionsBySurface(editor, analysis.modeUsage)) {
+		if (!period.interactionsByEditor) { period.interactionsByEditor = {}; }
+		const byEditor = period.interactionsByEditor;
+		byEditor[surface] = (Object.hasOwn(byEditor, surface) ? byEditor[surface] : 0) + interactions;
+	}
 }
 
 /** A period with every counter at zero, ready for {@link mergeUsageAnalysis}. */

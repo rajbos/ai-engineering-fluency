@@ -216,6 +216,10 @@ test('collection refreshes a persisted runtime origin when workspace metadata ch
 	assert.equal((await collect()).sources.length, 0, 'unavailable metadata keeps the verified label');
 	fs.writeFileSync(metadata, 'client_name: [broken\n');
 	assert.equal((await collect()).sources.length, 0, 'malformed metadata is not evidence of a changed origin');
+	fs.writeFileSync(metadata, 'client_name: vscode-agent-host\n');
+	assert.equal((await collect()).sources.length, 1, 'a change from one host to another is reindexed');
+	assert.equal(searchIndex(index, { text: 'zebra', editor: 'VS Code' }).sessionsMatched, 1);
+	assert.equal((await collect()).sources.length, 0, 'an unchanged host is not');
 	fs.writeFileSync(metadata, 'client_name: github/cli\n');
 	assert.equal((await collect()).sources.length, 1);
 	assert.equal(searchIndex(index, { text: 'zebra', editor: 'Copilot CLI' }).sessionsMatched, 1);
