@@ -24,7 +24,7 @@ import { createEmptyUsageAnalysisPeriod } from '../../src/usageAnalysisMerge';
 import { activeSessionDays, addSessionToDailyStats, sortedDailyStats, sessionLocFromUsageAnalysis, isEventOnlyRollup, type CopilotCostAccumulator } from '../../src/statsHelpers';
 import { resolveSessionTaskAttribution, countSessionSubAgentCalls } from '../../src/taskClassification';
 import { mergeTaskCategoryCost } from '../../src/taskCategoryCost';
-import { syncSessionDetails } from '../../src/usageSyncRows';
+import { syncActivity, syncSessionDetails } from '../../src/usageSyncRows';
 import { repositoryOrRecorded } from '../../src/workItemCollector';
 import { createSessionAttributesCache, resolveSessionAttributes, resolveSessionRepository, type SessionAttributesCache } from '../../src/sessionRepository';
 import { addSessionEfficiencyToDailyStats } from '../../src/modelEfficiency';
@@ -661,18 +661,19 @@ export async function processSessionFileAndRepository(filePath: string, walkCach
 	return { data, repository: await repositoryOrRecorded(data.repository, getEcosystems(), filePath).catch(() => undefined) };
 }
 
-/** A session's title and last activity as `sync` uploads them. Throws when its adapter cannot read it. */
-async function readSyncDetails(filePath: string, activityMs: number | undefined): Promise<NonNullable<SessionData['syncDetails']>> {
+/** What `sync` uploads of a session beyond its numbers; without `activity` when the analysis failed. Throws when its adapter cannot read it. */
+async function readSyncDetails(filePath: string, version: SessionVersion | undefined): Promise<NonNullable<SessionData['syncDetails']>> {
 	const adapter = getEcosystems().find(e => e.handles(filePath));
-	const meta = await adapter?.getMeta(filePath);
+	const [meta, { analysis, failed }] = await Promise.all([adapter?.getMeta(filePath), analyzeSessionUsageShared(filePath, version)]);
 	return {
 		...syncSessionDetails(adapter?.id, filePath, meta),
-		...(activityMs !== undefined ? { activityMs } : {}),
+		...(failed ? {} : { activity: syncActivity(analysis, meta?.title) }),
+		...(version?.activityMs !== undefined ? { activityMs: version.activityMs } : {}),
 	};
 }
 
 /**
- * {@link processSessionFileAndRepository} plus the session's title and last activity, for `sync`.
+ * {@link processSessionFileAndRepository} plus the session's title, last activity and what it did, for `sync`.
  * They need another read of the file, so they are kept in the session cache under the version
  * stat'ed before reading, as in {@link processSessionFileForViews}. A failed read is not cached.
  */
@@ -681,11 +682,11 @@ export async function processSessionFileForSync(filePath: string, walkCache: Ses
 	try { before = await sessionVersion(filePath, await statSessionFile(filePath)); } catch { /* the parse reports the failure */ }
 	const session = await processSessionFileAndRepository(filePath, walkCache);
 	const known = session?.data.syncDetails;
-	if (!session || (known && known.activityMs === before?.activityMs)) { return session; }
+	if (!session || (known?.activity && known.activityMs === before?.activityMs)) { return session; }
 	try {
-		const data: SessionData = { ...session.data, syncDetails: await readSyncDetails(filePath, before?.activityMs) };
+		const data: SessionData = { ...session.data, syncDetails: await readSyncDetails(filePath, before) };
 		const after = await sessionVersion(filePath, await statSessionFile(filePath));
-		if (before && sameSessionVersion(before, after)) {
+		if (data.syncDetails?.activity && before && sameSessionVersion(before, after)) {
 			const stamp = sessionCacheStamp(before);
 			setCached(filePath, stamp.mtimeMs, stamp.size, data);
 		}

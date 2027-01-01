@@ -9,9 +9,9 @@ import * as vscodeApi from 'vscode';
 
 import { createDefaultUsageUploaderDeps, UsageUploader, type UsageUploaderDeps, type UsageUploaderHost } from '../../src/services/usageUploader';
 import type { IEcosystemAdapter } from '../../../src/ecosystemAdapter';
-import type { SessionFileCache } from '../../../src/types';
+import type { SessionFileCache, SessionUsageAnalysis } from '../../../src/types';
 import { parseUsageSyncFile, type UsageSyncRow } from '../../../src/usageSync';
-import { buildSessionUsageRows, syncSessionDetails, type SyncableSession } from '../../../src/usageSyncRows';
+import { buildSessionUsageRows, syncActivity, syncSessionDetails, type SyncableSession } from '../../../src/usageSyncRows';
 import { runUsageSync } from '../../../src/usageSyncUpload';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-uploader-'));
@@ -30,6 +30,8 @@ function entry(tokens: number, extra: Partial<SessionFileCache> = {}): SessionFi
 		dailyRollups: { [DAY]: { tokens, actualTokens: tokens, thinkingTokens: 0, interactions: 2, modelUsage } }, ...extra,
 	} as SessionFileCache;
 }
+
+const ANALYSIS = { toolCalls: { total: 2, byTool: { Bash: 2, '__slash__private': 1 } }, mcpTools: { total: 0, byServer: {}, byTool: {} }, editScope: { linesAdded: 4, linesRemoved: 1 } } as unknown as SessionUsageAnalysis;
 
 /** The private repository, as the contents API answers. */
 function fakeGithub(visibility = 'private') {
@@ -55,7 +57,7 @@ function harness(options: Partial<UsageUploaderDeps> & { cache?: Array<[string, 
 	const logs: string[] = [];
 	const claude = path.join(homeDir, '.claude', 'projects', 'app', '11111111-2222-3333-4444-555555555555.jsonl');
 	const cli = adapter('copilotcli', { handles: () => false, getWorkSignalsForDiscoveredPath: async (file: string) => (file.includes('session-state') ? { repository: 'octo/recorded' } : undefined) });
-	const cache = new Map(options.cache ?? [[claude, entry(100, { title: 'Fix the example', repository: 'https://github.com/octo/app.git' })]]);
+	const cache = new Map(options.cache ?? [[claude, entry(100, { title: 'Fix the example', repository: 'https://github.com/octo/app.git', usageAnalysis: ANALYSIS })]]);
 	const host: UsageUploaderHost = {
 		github: { _githubSignedOutByUser: options.signedOut ?? false },
 		cacheManager: { cache },
@@ -143,16 +145,17 @@ test('the CLI\'s rows for the same sessions are identical, titles included, so a
 	assert.equal(uploaded.length, 3);
 
 	// As cli/src/helpers.ts builds them: its own parse, and the adapter's answer for title and last activity.
-	const parsed = (file: string, editorSource: string, tokens: number, id: string | undefined, meta: Parameters<typeof syncSessionDetails>[2]): SyncableSession => {
+	const parsed = (file: string, editorSource: string, tokens: number, id: string | undefined, meta: Parameters<typeof syncSessionDetails>[2], analysis?: SessionUsageAnalysis): SyncableSession => {
 		const { modelUsage, dailyRollups } = entry(tokens);
-		return { file, editorSource, tokens, actualTokens: tokens, interactions: 2, modelUsage, dailyRollups, dailyFractions: { [DAY]: 1 }, copilotNanoAiu: 0, thinkingTokens: 0, syncDetails: syncSessionDetails(id, file, meta) } as unknown as SyncableSession;
+		return { file, editorSource, tokens, actualTokens: tokens, interactions: 2, modelUsage, dailyRollups, dailyFractions: { [DAY]: 1 }, copilotNanoAiu: 0, thinkingTokens: 0, syncDetails: { ...syncSessionDetails(id, file, meta), activity: syncActivity(analysis, meta?.title) } } as unknown as SyncableSession;
 	};
 	const rows = [
-		...buildSessionUsageRows(parsed(h.claude, 'Claude Code', 100, 'claudecode', { title: 'Fix the example', lastInteraction: LAST }), 'git@github.com:octo/app.git', h.homeDir, true),
+		...buildSessionUsageRows(parsed(h.claude, 'Claude Code', 100, 'claudecode', { title: 'Fix the example', lastInteraction: LAST }, ANALYSIS), 'git@github.com:octo/app.git', h.homeDir, true),
 		...buildSessionUsageRows(parsed(events, 'Copilot CLI', 50, undefined, undefined), 'octo/recorded', h.homeDir, true),
 		...buildSessionUsageRows(parsed(scout, 'Copilot CLI', 70, undefined, undefined), 'octo/recorded', h.homeDir, true),
 	].sort((a, b) => a.session.localeCompare(b.session));
 	assert.deepEqual(uploaded, rows);
+	assert.deepEqual(uploaded.find(row => row.title)?.tools, { Bash: 2 });
 
 	const before = h.github.requests.length;
 	const result = await runUsageSync({

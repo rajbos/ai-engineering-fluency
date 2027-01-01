@@ -4,8 +4,8 @@
  *
  * Every environment (laptop, container, codespace) writes its own files, one per month:
  * `usage/v1/<environment-id>/<yyyy-mm>.json`. A file holds one row per session and day. Rows
- * carry numbers, model and editor names, the repository, an opaque session ID and the title the
- * tool gave the session: never prompts, responses, file names or local paths.
+ * carry numbers, model, editor and tool names, the repository, an opaque session ID and the title
+ * the tool gave the session: never prompts, responses, file names or local paths.
  */
 import { createHash } from 'crypto';
 
@@ -44,6 +44,15 @@ export interface UsageSyncRow {
 	title?: string;
 	lastActivity?: string;
 	parent?: string;
+	tasks?: Record<string, number>;
+	lines?: UsageSyncLines;
+	tools?: Record<string, number>;
+}
+
+/** Lines of code the session's edits added and removed. */
+export interface UsageSyncLines {
+	added: number;
+	removed: number;
 }
 
 /**
@@ -51,13 +60,23 @@ export interface UsageSyncRow {
  * these existed don't have them, and older clients keep them on the rows they don't replace, so
  * they need no new file version.
  */
-export interface UsageSyncSessionDetails {
+export interface UsageSyncSessionDetails extends UsageSyncActivity {
 	/** The session's name in its tool, never the text of a prompt. */
 	title?: string;
 	/** ISO time of the last event. */
 	lastActivity?: string;
 	/** For the transcript of a sub-agent: the ID of the session that started it. */
 	parent?: string;
+}
+
+/** What the session did, as far as its log shows. Newer than the other details. */
+export interface UsageSyncActivity {
+	/** Share of the session per kind of task (TaskCategory), adding up to about 1. */
+	tasks?: Record<string, number>;
+	/** Absent when the tool's log does not show its edits, which is not the same as 0. */
+	lines?: UsageSyncLines;
+	/** Calls per tool, MCP tools included. Only the name: never what it was called with. */
+	tools?: Record<string, number>;
 }
 
 export interface UsageSyncEnvironment {
@@ -263,6 +282,15 @@ function isText(value: unknown): value is string {
 	return typeof value === 'string' && value.length > 0;
 }
 
+function isCountMap(value: unknown): value is Record<string, number> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every(isCount);
+}
+
+function hasValidActivity({ tasks, tools, lines }: Partial<UsageSyncRow>): boolean {
+	return [tasks, tools].every(counts => counts === undefined || isCountMap(counts))
+		&& (lines === undefined || (isCountMap(lines) && isCount(lines.added) && isCount(lines.removed)));
+}
+
 function hasValidNumbers(row: Partial<UsageSyncRow>): boolean {
 	return [row.tokens, row.interactions, row.costUsd, row.thinkingTokens ?? 0].every(isCount)
 		&& typeof row.models === 'object' && row.models !== null && !Array.isArray(row.models)
@@ -274,5 +302,5 @@ function isUsageRow(value: unknown): value is UsageSyncRow {
 	const row = value as Partial<UsageSyncRow>;
 	return isText(row.session) && isText(row.editor) && isText(row.day) && DAY.test(row.day)
 		&& [row.repository, row.title, row.lastActivity, row.parent].every(text => text === undefined || isText(text))
-		&& hasValidNumbers(row);
+		&& hasValidNumbers(row) && hasValidActivity(row);
 }

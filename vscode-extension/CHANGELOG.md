@@ -7,6 +7,7 @@ All notable changes to the VS Code extension will be documented in this file.
 ### Features
 - The status bar, its tooltip, Details, Environmental Impact, the budgets and the Chart now include the usage of your other machines and containers, if you chose a private usage repository in Diagnostics → **Environments**. Each session is counted once, and Details and the tooltip show how much ran elsewhere. For this, VS Code checks that repository in the background, at most every 15 minutes. Click **Count only this machine** in that tab or set `aiEngineeringFluency.usageSync.includeInTotals` to `false` to keep the old totals
 - Diagnostics → **Environments** shows when each environment last uploaded, so you notice a container whose sync stopped, and the totals per repository
+- Diagnostics → **Environments** shows what your environments did: lines changed and tool calls for each, usage per kind of task, and the most used tools. The Chart's views by task and by lines of code include your other environments too. Each environment has to sync with this version first
 - Usage Analysis → Coaching → Insights: insights that ask you to change something now link to a Tech Hub (tech.hub.ms) page about it, for example how to use fewer tokens when your chats run long
 - Fluency Score has a **Keep learning on Tech Hub** section, and the Stage 4 tips in the scoring guide now link to what to look at next
 - Usage Analysis → Workspace → Worktrees has an **Old Worktrees** card that deletes every worktree nobody worked in for 1 week (or 2 weeks, 30 or 90 days) in one go, pushed or not. You choose whether worktrees with uncommitted files go too. Worktrees with an open or recent Claude Code or Copilot session are kept, and so are commits that are on no branch or remote
@@ -19,6 +20,7 @@ All notable changes to the VS Code extension will be documented in this file.
 - Diagnostics → Pricing Check no longer says it shows the cost the dashboard uses: it prices everything at API rates, while the dashboard uses Copilot rates or exact charges for Copilot
 
 ### Changed
+- Uploads to your private usage repository also have the kind of task, the lines of code added and removed, and how often each tool was called. Only the tool's name is uploaded, never what it was called with. The name of an MCP tool contains its server's name. Slash commands are left out
 - Uploads to your private usage repository also have the reasoning tokens and the one-hour cache writes, which cost more. The first upload after this update sends months whose session logs still exist once more
 - Cursor is now shown as **Grok Build** (Cursor was renamed). Existing Cursor data and paths are still read, and `~/.grok` paths are recognised. The on-disk session format of the new Grok Build CLI is not verified yet, so only the Cursor desktop store is parsed
 - Fluency tips link to newer Tech Hub videos, and VS Code documentation links go to the current pages. Tech Hub links carry a tag that says they came from this extension and from which screen, nothing about you or your usage

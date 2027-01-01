@@ -217,7 +217,8 @@ before(() => {
 	fs.writeFileSync(path.join(project, `${SESSION}.jsonl`), [
 		{ ...base, type: 'user', uuid: 'u1', timestamp: '2026-12-01T12:00:00.000Z', message: { role: 'user', content: PROMPT } },
 		{ type: 'ai-title', sessionId: SESSION, aiTitle: 'Login repair' },
-		{ ...base, type: 'assistant', uuid: 'a1', parentUuid: 'u1', timestamp: '2026-12-01T12:00:05.000Z', requestId: 'r1', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } },
+		{ ...base, type: 'assistant', uuid: 'a1', parentUuid: 'u1', timestamp: '2026-12-01T12:00:05.000Z', requestId: 'r1', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-4-5', content: [{ type: 'text', text: 'done' }, { type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: '/SENTINEL/file.ts', old_string: 'a', new_string: 'SENTINEL 1\nSENTINEL 2' } }, { type: 'tool_use', id: 't2', name: 'mcp__docs__search', input: { query: 'SENTINEL' } }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } },
+		{ ...base, type: 'user', uuid: 'u2', parentUuid: 'a1', timestamp: '2026-12-01T12:00:05.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }, { type: 'tool_result', tool_use_id: 't2', content: 'SENTINEL' }] } },
 	].map(line => JSON.stringify(line)).join('\n') + '\n');
 	// Keeps the repository in a folder, so every child process sees the same one.
 	fs.writeFileSync(preload, `
@@ -285,6 +286,8 @@ test('sync uploads usage without prompts, paths or credentials, then throttles',
 	assert.ok(row.costUsd > 0);
 	assert.deepEqual([row.title, row.lastActivity], ['Login repair', '2026-12-01T12:00:05.000Z']);
 	assert.deepEqual(row.models, { 'claude-sonnet-4.5': { inputTokens: 1000, outputTokens: 200 } });
+	assert.deepEqual(row.tools, { Edit: 1, mcp__docs__search: 1 });
+	assert.ok(row.lines?.added === 2 && row.lines.removed === 1 && Object.keys(row.tasks ?? {}).length > 0, JSON.stringify(row));
 	for (const secret of [TOKEN, REMOTE_PASSWORD, 'SENTINEL', 'private-client', 'workspace', SESSION, 'done']) {
 		assert.ok(!text.includes(secret), `the upload holds ${secret}`);
 	}
@@ -360,6 +363,8 @@ test('report shows other environments beside this machine, counts it once, and w
 		assert.deepEqual(report.sessions.map((s: { environment: string; title: string; thisMachine: boolean }) => [s.environment, s.title, s.thisMachine]), [['Remote VM', 'Remote work', false], ['Test box', 'Login repair', true]]);
 		assert.deepEqual(report.repositories.map((r: { repository: string; sessions: number }) => [r.repository, r.sessions]), [['github.com/acme/widget', 2]]);
 
+		assert.deepEqual(report.tools.map((t: { tool: string; calls: number }) => [t.tool, t.calls]), [['Edit', 1], ['mcp__docs__search', 1]]);
+
 		const requests = fs.readFileSync(path.join(remote, 'log'), 'utf8').slice(before);
 		assert.equal((requests.match(/\/git\/trees\//g) ?? []).length, 1);
 		const offline = await runCli(['report', '--days', days], { FAKE_STATUS: '500' });
@@ -367,6 +372,7 @@ test('report shows other environments beside this machine, counts it once, and w
 		assert.match(offline.output, /Other environments are shown as of .*HTTP 500/);
 		assert.match(offline.output, /Remote VM\s+Remote work\s+github\.com\/acme\/widget/);
 		assert.match(offline.output, /Test box \(this machine\)/);
+		assert.match(offline.output, /Most used tools[\s\S]*Edit\s+1\s+Test box/);
 		assert.deepEqual(homeFilesWithToken(), []);
 	} finally {
 		fs.rmSync(vm);

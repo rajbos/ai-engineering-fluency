@@ -3,7 +3,7 @@ import type { IEcosystemAdapter } from '../../../src/ecosystemAdapter';
 import { extensionEntryNumbers } from '../../../src/extensionSessionCache';
 import type { SessionFileCache } from '../../../src/types';
 import { dedupeUsageRows, type UsageSyncRow } from '../../../src/usageSync';
-import { buildSessionUsageRows, hasUsageToSync, syncSessionDetails } from '../../../src/usageSyncRows';
+import { buildSessionUsageRows, hasUsageToSync, syncActivity, syncSessionDetails } from '../../../src/usageSyncRows';
 import { toLocalDayKey } from '../../../src/utils/dayKeys';
 import { dedupeByNormalizedKeyKeepGreatest } from '../../../src/utils/pathUtils';
 import { repositoryOrRecorded } from '../../../src/workItemCollector';
@@ -61,7 +61,8 @@ export async function localUsageRows(host: LocalUsageHost, { homeDir, since, fil
 		const adapter = host.findEcosystem(file);
 		const session = {
 			...extensionEntryNumbers(entry, new Date(entry.mtime)), file,
-			editorSource: host.getEditorTypeFromPath(file), syncDetails: syncSessionDetails(adapter?.id, file, entry),
+			editorSource: host.getEditorTypeFromPath(file),
+			syncDetails: { ...syncSessionDetails(adapter?.id, file, entry), activity: syncActivity(entry.usageAnalysis, entry.title) },
 		};
 		if (hasUsageToSync(session)) { rows.push(...buildSessionUsageRows(session, await sessionRepository(host, file, entry, adapter), homeDir, titles)); }
 	}

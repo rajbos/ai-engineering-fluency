@@ -1,9 +1,9 @@
 ---
 title: Private-repository usage sync
 description: Design for collecting usage from containers and other machines in a private GitHub repository the user owns
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-01
 status: in progress
-version: 0.7
+version: 0.8
 ---
 
 # Private-repository usage sync
@@ -48,20 +48,30 @@ reads and writes, plus
 | Session title | Recognize a session that ran elsewhere. Claude Code only, see below |
 | Time of the last activity | Sort sessions |
 | Parent session ID, hashed, for sub-agents | Count a sub-agent as part of its session |
+| Kind of task, as shares of the session | Chart by task, and the report |
+| Lines of code added and removed | Chart by lines, and the report. Absent when the tool's log does not show its edits |
+| Calls per tool, MCP tools included | See which tools the other environments use |
 
 Prompts, responses, file names and local paths are never stored.
+
+**Tool names:** only the name and how often it was called, never what it was called with. The name of an
+MCP tool has the name of its server in it, as `mcp__<server>__<tool>`, and that can say what you work with
+or for whom. Slash commands are left out: the logs keep them next to the tools, but the user made up their
+names. Lines are not split by language.
 
 **Titles:** a title is the name Claude Code generated or the user chose. A generated one can say what
 a prompt was about, so `AI_ENGINEERING_FLUENCY_SYNC_TITLES=off` leaves titles out. Other tools' titles
 are not uploaded: several fall back to the first words of the prompt.
 
-**Compatibility:** the last three fields are optional, and the file version stays 1. They are stored
+**Compatibility:** the title and the fields after it are optional, and the file version stays 1. They are stored
 on the row of the session's last day only, so a new turn does not rewrite older months. A client that
 does not know them keeps them for sessions it does not have itself, and drops them for its own. A
 newer client adds them for every session whose log still exists, at its first sync.
 
 Reasoning tokens and the one-hour part of the cache writes were added later in the same way. Without the
-latter, a cost calculated again from a row is too low: those writes cost more.
+latter, a cost calculated again from a row is too low: those writes cost more. Kind of task, lines and tool
+calls came after that. They are of the whole session, so they are stored like the title. The CLI has to
+analyze each session once for them, and keeps the result in its session cache.
 
 ### Rules that prevent wrong totals
 
@@ -86,8 +96,10 @@ latter, a cost calculated again from a row is too low: those writes cost more.
 - A file that cannot be read, for example from a newer version, keeps its last readable content and is
   reported.
 - The report also says when each environment last uploaded, so a sync that stopped working is noticed.
-- Fluency scores, tool usage, lines of code and kinds of task of other environments are not available:
-  they are not uploaded.
+- The report has the lines of code and tool calls per environment, the usage per kind of task and the calls
+  per tool. Lines and calls are not dated, so they count on the session's last day. Usage uploaded without a
+  kind of task is listed as such.
+- Fluency scores of other environments are not available: what they need is not uploaded.
 
 #### In the VS Code extension
 
@@ -123,6 +135,8 @@ Environmental Impact, the budgets and the Chart; `syncedTotals.ts` in the extens
   user disconnected GitHub. The new numbers show at the next refresh.
 - **Cost:** the uploaded one for Copilot, because it has the exact billing. For other tools it is calculated
   from the models, as for local sessions.
+- **Chart by task and by lines of code:** from the uploaded shares and lines, in the same way as for local
+  sessions. A session uploaded without them counts in the other charts only. By language has no synced lines.
 - **Local on purpose:** the stored per-day numbers, and so Efficiency, the comparison with a team server and
   the badge, plus Usage Analysis (except the month's Copilot cost it compares with GitHub's) and the fluency
   score. They need detail that is not uploaded, or are about

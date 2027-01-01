@@ -19,6 +19,8 @@ const SYNC_GUIDE_URL = "https://github.com/rajbos/ai-engineering-fluency/blob/ma
 type Report = NonNullable<SyncedUsageView["report"]>;
 type EnvironmentRow = Report["environments"][number];
 type RepositoryRow = NonNullable<Report["repositories"]>[number];
+type TaskRow = NonNullable<Report["tasks"]>[number];
+type ToolRow = NonNullable<Report["tools"]>[number];
 type SessionRow = Report["sessions"][number];
 
 const text = (key: string, ...args: Array<string | number>): string => localizeFormat(`diagnostics.environments.${key}`, ...args);
@@ -43,12 +45,18 @@ function numberColumns<Row extends { interactions: number; tokens: number; costU
   ];
 }
 
+function linesText(lines: EnvironmentRow["lines"]): string {
+  return lines ? `+${formatNumber(lines.added)} −${formatNumber(lines.removed)}` : "—";
+}
+
 function renderTotals({ environments, total }: Report): string {
   const columns: DataTableColumn<EnvironmentRow>[] = [
     { id: "name", label: text("col.environment"), sortValue: row => row.name, render: row => (row.thisMachine ? text("thisMachine", row.name) : row.name) },
     { id: "type", label: text("col.type"), sortValue: row => row.type, render: row => row.type },
     { id: "sessions", label: text("col.sessions"), align: "right", sortValue: row => row.sessions, render: row => formatNumber(row.sessions) },
     ...numberColumns<EnvironmentRow>(),
+    { id: "lines", label: text("col.lines"), align: "right", sortValue: row => (row.lines ? row.lines.added + row.lines.removed : -1), render: row => linesText(row.lines), cellTitle: () => text("activityHint") },
+    { id: "toolCalls", label: text("col.toolCalls"), align: "right", sortValue: row => row.toolCalls, render: row => formatNumber(row.toolCalls), cellTitle: () => text("activityHint") },
     {
       id: "lastUpload", label: text("col.lastUpload"), sortValue: row => row.uploadedAt ?? "",
       render: row => (row.uploadedAt ? formatAbsoluteDateTime(row.uploadedAt) : text("neverUploaded")), cellTitle: () => text("lastUploadHint"),
@@ -61,6 +69,7 @@ function renderTotals({ environments, total }: Report): string {
     columns,
     footerRows: [{ cells: {
       name: text("total"), sessions: formatNumber(total.sessions), turns: formatNumber(total.interactions), tokens: tokensHtml(total.tokens), cost: formatCost(total.costUsd),
+      lines: linesText(total.lines), toolCalls: formatNumber(total.toolCalls),
     } }],
   });
 }
@@ -80,6 +89,45 @@ function renderRepositories(repositories: RepositoryRow[]): string {
     initialSort: { columnId: "cost", direction: "desc" },
     emptyMessage: text("noRepositories"),
   });
+}
+
+function renderTasks(tasks: TaskRow[]): string {
+  const columns: DataTableColumn<TaskRow>[] = [
+    { id: "task", label: text("col.task"), sortValue: row => row.task ?? "", render: row => row.task ?? text("unknownTask") },
+    { id: "tokens", label: text("col.tokens"), align: "right", sortValue: row => row.tokens, render: row => tokensHtml(row.tokens) },
+    { id: "cost", label: text("col.cost"), align: "right", sortValue: row => row.costUsd, render: row => formatCost(row.costUsd) },
+  ];
+  return renderDataTable({
+    tableId: "diagnostics-environment-tasks",
+    ariaLabel: text("tasksTitle"),
+    rows: tasks,
+    columns,
+    initialSort: { columnId: "tokens", direction: "desc" },
+  });
+}
+
+/** The rest are in `sync report --json`; a long history has hundreds. */
+const MAX_TOOLS = 25;
+
+function renderTools(tools: ToolRow[]): string {
+  const columns: DataTableColumn<ToolRow>[] = [
+    { id: "tool", label: text("col.tool"), sortValue: row => row.tool, render: row => row.tool },
+    { id: "environments", label: text("col.environments"), sortValue: row => row.environments.join(", "), render: row => row.environments.join(", ") },
+    { id: "calls", label: text("col.calls"), align: "right", sortValue: row => row.calls, render: row => formatNumber(row.calls) },
+  ];
+  return renderDataTable({
+    tableId: "diagnostics-environment-tools",
+    ariaLabel: text("toolsTitle"),
+    rows: tools.slice(0, MAX_TOOLS),
+    columns,
+    initialSort: { columnId: "calls", direction: "desc" },
+  });
+}
+
+/** Nothing when no environment uploaded it yet. */
+function renderActivity({ tasks = [], tools = [] }: Report): string {
+  return (tasks.some(({ task }) => task) ? `<h3>${html("tasksTitle")}</h3>${renderTasks(tasks)}` : "")
+    + (tools.length > 0 ? `<h3>${html("toolsTitle")}</h3>${renderTools(tools)}` : "");
 }
 
 function sessionTitle({ title, session }: SessionRow): string {
@@ -184,6 +232,6 @@ ${renderControls(current)}
 ${renderUpload(current)}
 ${renderTotalsSwitch(current)}
 ${notices(current).map(notice => `<div class="info-box environments-notice">${escapeHtml(notice)}</div>`).join("")}
-${report ? `<h3>${html("totalsTitle", report.since)}</h3>${renderTotals(report)}${report.repositories ? `<h3>${html("repositoriesTitle")}</h3>${renderRepositories(report.repositories)}` : ""}<h3>${html("sessionsTitle")}</h3>${renderSessions(report.sessions)}` : ""}
+${report ? `<h3>${html("totalsTitle", report.since)}</h3>${renderTotals(report)}${report.repositories ? `<h3>${html("repositoriesTitle")}</h3>${renderRepositories(report.repositories)}` : ""}${renderActivity(report)}<h3>${html("sessionsTitle")}</h3>${renderSessions(report.sessions)}` : ""}
 </div>`;
 }

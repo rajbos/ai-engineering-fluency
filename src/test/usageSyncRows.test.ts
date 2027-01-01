@@ -1,8 +1,10 @@
 import test from 'node:test';
 import * as assert from 'node:assert/strict';
 
-import { parseUsageSyncFile, serializeUsageSyncFile } from '../usageSync';
-import { buildSessionUsageRows, type SyncableSession } from '../usageSyncRows';
+import { classifySessionTurns } from '../taskClassification';
+import type { SessionUsageAnalysis } from '../types';
+import { parseUsageSyncFile, serializeUsageSyncFile, type UsageSyncRow } from '../usageSync';
+import { buildSessionUsageRows, syncActivity, type SyncableSession } from '../usageSyncRows';
 
 const HOME = '/home/user';
 
@@ -37,4 +39,32 @@ test('reasoning tokens and one-hour cache writes are uploaded, and left out when
 	const file = { version: 1 as const, environment: { id: 'box-1', name: 'Box', type: 'container' }, month: '2026-10', updatedAt: '2026-10-02T00:00:00.000Z', rows: [row] };
 	assert.deepEqual(parseUsageSyncFile(serializeUsageSyncFile(file)).rows, [row]);
 	assert.throws(() => parseUsageSyncFile(serializeUsageSyncFile({ ...file, rows: [{ ...row, thinkingTokens: -1 }] })));
+});
+
+const analysis = (toolCalls: Record<string, number>, mcpCalls: Record<string, number>, extra: object = {}): SessionUsageAnalysis => ({
+	toolCalls: { total: 0, byTool: toolCalls }, mcpTools: { total: 0, byServer: {}, byTool: mcpCalls }, ...extra,
+}) as unknown as SessionUsageAnalysis;
+
+test('what a session did: shares per kind of task, lines, and calls per tool without slash commands', () => {
+	const classified = { ...classifySessionTurns([{ messageText: 'fix the bug' }, { messageText: 'fix the error' }, { toolNames: ['task'] }]) };
+	assert.deepEqual(syncActivity(analysis({ Edit: 2, Bash: 3, '__slash__secret-client': 1, __auto_compact__: 1, none: 0, 'a\nb': 1 }, { mcp__srv__run: 4, Bash: 1 }, {
+		taskClassification: classified, editScope: { linesAdded: 12, linesRemoved: 0, languageUsage: { '.ts': { linesAdded: 12, linesRemoved: 0 } } },
+	})), {
+		tasks: { Debugging: 0.667, Delegation: 0.333 }, lines: { added: 12, removed: 0 }, tools: { Bash: 4, Edit: 2, 'a b': 1, mcp__srv__run: 4 },
+	});
+	// Lines that were not measured are not the same as 0, and no analysis is not "Conversation".
+	assert.deepEqual(syncActivity(analysis({}, {})), { tasks: { Conversation: 1 } });
+	assert.deepEqual(syncActivity(undefined), {});
+});
+
+test('what a session did is on the row of its last day, and survives being stored', () => {
+	const activity = { tasks: { Coding: 1 }, lines: { added: 0, removed: 0 }, tools: { Bash: 2 } };
+	const data = session({ '2026-10-01': 0.5, '2026-10-06': 0.5 });
+	const rows = buildSessionUsageRows({ ...data, syncDetails: { activity } }, undefined, HOME, true);
+	assert.deepEqual(rows.map(({ tasks, lines, tools }) => ({ tasks, lines, tools })), [{ tasks: undefined, lines: undefined, tools: undefined }, activity]);
+	const file = { version: 1 as const, environment: { id: 'box-1', name: 'Box', type: 'container' }, month: '2026-10', updatedAt: '2026-10-06T00:00:00.000Z', rows };
+	assert.deepEqual(parseUsageSyncFile(serializeUsageSyncFile(file)).rows, rows);
+	for (const bad of [{ tasks: { Coding: -1 } }, { tools: ['Bash'] }, { lines: { added: 1 } }]) {
+		assert.throws(() => parseUsageSyncFile(serializeUsageSyncFile({ ...file, rows: [{ ...rows[0], ...bad } as UsageSyncRow] })), JSON.stringify(bad));
+	}
 });

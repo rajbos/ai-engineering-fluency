@@ -470,7 +470,7 @@ ai-engineering-fluency sync report          # Usage of all environments together
 | `AI_ENGINEERING_FLUENCY_SYNC_ENVIRONMENT` | Optional name for this environment. Defaults to the codespace name or the hostname. Set it in containers, so a rebuilt one continues under the same name. Give each environment its own name: two with the same one are stored as one. |
 | `AI_ENGINEERING_FLUENCY_SYNC_TITLES` | Optional. Set to `off` (or `0`, `false`, `no`) to leave session titles out of the upload. |
 
-- **What is uploaded:** one row per session and day, with tokens, interactions, cost, editor, models, the repository (from its git remote), a hashed session ID, the time of the last activity and, for Claude Code, the session's title, plus the environment's name and type. A title that Claude Code generated can say what a prompt was about. Never prompts, responses, file names or local paths.
+- **What is uploaded:** one row per session and day, with tokens, interactions, cost, editor, models, the repository (from its git remote), a hashed session ID, the time of the last activity, the kind of task, the lines of code added and removed, how often each tool was called and, for Claude Code, the session's title, plus the environment's name and type. A title that Claude Code generated can say what a prompt was about, and the name of an MCP tool contains its server's name. Never what a tool was called with, and never prompts, responses, file names or local paths.
 - **Where:** `usage/v1/<environment>/<yyyy-mm>.json`, one commit per changed month. The first run uploads your whole history.
 - **Refused:** any repository GitHub does not report as private, checked on every run that uploads.
 - **Tokens:** read on every run and never saved. `GH_TOKEN` and `GITHUB_TOKEN` are not used.
@@ -480,12 +480,12 @@ ai-engineering-fluency sync report          # Usage of all environments together
 
 #### `sync report`: all environments together
 
-Shows usage per environment and per repository, and the sessions that ran on other environments. It reads this machine's session files and the private repository, and uploads nothing.
+Shows usage per environment, repository and kind of task, the most used tools, and the sessions that ran on other environments. It reads this machine's session files and the private repository, and uploads nothing.
 
 | Option | Effect |
 |---|---|
 | `--days <n>` | How many days to include, today included (default 30). |
-| `--limit <n>` | How many repositories and sessions to print (default 20). |
+| `--limit <n>` | How many repositories, tools and sessions to print (default 20). |
 | `--json` | Everything as JSON, this machine's sessions included. |
 
 - **Counted once:** this machine's uploaded usage is replaced by its current usage, and a session that two environments uploaded counts for the one with the highest total.
@@ -789,7 +789,7 @@ The CLI writes these files under `~/.ai-engineering-fluency/`. Versions before t
 | `cli-config.json` | The CLI's own settings (see [Configuration](#configuration)) — today the `budget` block. Written only by `budget set` / `budget clear`. | Until you change it. |
 | `credit-ledger.json` | The [`credit-ledger`](#credit-ledger--ai-credit-gap-ledger) history: Copilot quota readings, per-day local AI Credits, per-repository PR and AI-run counts with the credits GitHub reported for agent sessions, and AI security scan usage. Cannot be rebuilt: older quota readings and run history are not available again. | Until you delete it. |
 | `usage-sync.json` | What [`sync`](#sync--sync-to-a-private-repository) and the VS Code extension last uploaded: the repository, the environment's name, the time, and per month a hash and the hashed IDs of sessions that are no longer on this machine. Never a token. | Until you delete it; the next `sync` then compares every month again. |
-| `usage-sync-remote.json` | The copy of your private usage repository that [`sync report`](#sync--sync-to-a-private-repository) reads: numbers, repository names and session titles of all your environments. Owner-only. Not used with `--no-cache`. | Updated by every `sync report`. You can delete it; the next one fetches it again. |
+| `usage-sync-remote.json` | The copy of your private usage repository that [`sync report`](#sync--sync-to-a-private-repository) reads: numbers, repository and tool names and session titles of all your environments. Owner-only. Not used with `--no-cache`. | Updated by every `sync report`. You can delete it; the next one fetches it again. |
 | `usage-sync-id` | A random ID that keeps this installation apart from others with the same hostname. | Until you delete it; the next `sync` then counts as a new environment, unless you gave it a name. |
 | `usage-sync.lock` | ID of the process that is syncing, so two syncs don't run at once. | Removed when that sync ends; taken over if its process has exited. |
 | `copilot-quota.json` | The latest Copilot quota reading the VS Code extension took. With the readings in `credit-ledger.json` it puts the usage GitHub counted outside this machine in this month's Copilot cost (`month.untrackedCopilotCostUsd`). The CLI only reads it. | Until the extension's next reading. Ignored once the month is over; removed when you sign out of GitHub in the extension. |
@@ -912,7 +912,7 @@ Every session file is parsed once; later runs only re-parse files that changed.
 
 - Everything runs locally unless you turn on [`sync`](#sync--sync-to-a-private-repository). The CLI reads session files from your disk and writes only its [cache files](#cache-files).
 - `query` searches a 100% local index (`search-index.json`): queries never leave your machine and the index is never added to any upload or sharing payload.
-- `sync` is the only command that uploads usage. It does nothing until you set `AI_ENGINEERING_FLUENCY_SYNC_REPO`, and then uploads per-session numbers and Claude Code session titles, never prompts or paths, to that private repository. `AI_ENGINEERING_FLUENCY_SYNC_TITLES=off` leaves the titles out. The VS Code extension can upload the same, with a setting of its own that is off by default.
+- `sync` is the only command that uploads usage. It does nothing until you set `AI_ENGINEERING_FLUENCY_SYNC_REPO`, and then uploads per-session numbers, tool names and Claude Code session titles, never prompts or paths, to that private repository. `AI_ENGINEERING_FLUENCY_SYNC_TITLES=off` leaves the titles out. The VS Code extension can upload the same, with a setting of its own that is off by default.
 - `memory-files --server` (and `--repo` / `--promote`) takes your github.com token from the GitHub CLI (`gh auth token`) and reads the repository's Copilot memories from `api.githubcopilot.com`. It is read-only.
 - `credit-ledger` also calls GitHub, read-only, with your github.com token (`GH_TOKEN` / `GITHUB_TOKEN`, else `gh auth token`). It reads your Copilot quota, the pull requests you opened, workflow runs and workflow files, and AI security scan logs from `api.github.com`, and your agent sessions on those repositories' pull requests and their tasks' usage from `api.githubcopilot.com`, and saves the counts and credit totals locally.
 - [`serve`](#serve--local-http-api) exposes the same local data over a localhost HTTP API: loopback-only by default, a bearer token required on every request, no CORS headers, and read-only — its only mutating endpoint (`POST /refresh`) re-parses local files. It never uploads anything either.
