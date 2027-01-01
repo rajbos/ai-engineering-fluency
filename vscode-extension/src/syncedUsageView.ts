@@ -18,7 +18,7 @@ export interface SyncedUsageView {
 	/** ISO time of the last successful check with GitHub. */
 	checkedAt?: string;
 	/** Absent until GitHub was reached once. `sessions` has only the ones that ran elsewhere. */
-	report?: Pick<SyncedUsageReport, 'since' | 'total' | 'environments' | 'sessions'> & Partial<Pick<SyncedUsageReport, 'repositories'>>;
+	report?: Pick<SyncedUsageReport, 'since' | 'total' | 'environments' | 'sessions'> & Partial<Pick<SyncedUsageReport, 'repositories' | 'tasks' | 'tools'>>;
 	problem?: SyncedUsageProblem;
 	/** What went wrong, for `failed`. */
 	detail?: string;

@@ -10,8 +10,9 @@
 import { addDailyStats } from './chartDataBuilder';
 import { sessionCountsAsSession } from './sessionCounting';
 import { accumulatePeriod, addSessionToDailyStats, COPILOT_EDITOR_NAMES, normalizeEditorLabel, sortedDailyStats, type AggregateResult, type UtcDateRanges } from './statsHelpers';
+import { TASK_CATEGORIES, type TaskCategory, type TaskCategoryBreakdown } from './taskClassification';
 import type { DailyTokenStats, ModelUsage, SyncedPeriodUsage } from './types';
-import type { UsageSyncRow } from './usageSync';
+import type { UsageSyncLines, UsageSyncRow } from './usageSync';
 import { combineSessions, storedUsage, type SyncedUsageCopy } from './usageSyncReport';
 import { isUnsafeObjectKey } from './utils/protoGuard';
 import { repositoryIdentity } from './workspaceGrouping';
@@ -24,6 +25,19 @@ export interface SyncedSession {
 	/** Whether it is a session of its own; a sub-agent only adds its usage. */
 	countsAsSession: boolean;
 	rows: readonly UsageSyncRow[];
+	/** Absent when its environment uploaded with a version that did not send these yet. */
+	tasks?: TaskCategoryBreakdown;
+	lines?: UsageSyncLines;
+}
+
+/** The uploaded shares as local sessions have them, without kinds of task this version does not know. */
+function taskShares(tasks: Record<string, number> | undefined): TaskCategoryBreakdown | undefined {
+	const shares = Object.fromEntries(TASK_CATEGORIES.map(task => [task, tasks && Object.hasOwn(tasks, task) ? tasks[task] : 0])) as TaskCategoryBreakdown;
+	return Object.values(shares).some(share => share > 0) ? shares : undefined;
+}
+
+function largestShare(shares: TaskCategoryBreakdown): TaskCategory {
+	return TASK_CATEGORIES.reduce((largest, task) => (shares[task] > shares[largest] ? task : largest));
 }
 
 /** The row's models as local sessions have them. Which session used a model is counted by the day it ran. */
@@ -37,8 +51,10 @@ export function syncedSessionsElsewhere(copy: SyncedUsageCopy, localSessions: Re
 		if (localSessions.has(id)) { return []; }
 		const editor = normalizeEditorLabel(rows[0].editor);
 		const repository = rows.find(row => row.repository)?.repository;
+		const tasks = taskShares(rows.find(row => row.tasks)?.tasks);
+		const lines = rows.find(row => row.lines)?.lines;
 		return [{
-			id, rows, ...(repository ? { repository } : {}),
+			id, rows, ...(repository ? { repository } : {}), ...(tasks ? { tasks } : {}), ...(lines ? { lines } : {}),
 			editor: isUnsafeObjectKey(editor) ? 'Unknown' : editor,
 			countsAsSession: !rows.some(row => row.parent) && sessionCountsAsSession({ tokens, interactions }),
 		}];
@@ -88,7 +104,7 @@ export function addSyncedSessions(totals: AggregateResult, sessions: readonly Sy
 /** The sessions per day, under the name `repositories` has for their repository. */
 function syncedDays(sessions: readonly SyncedSession[], repositories: ReadonlyMap<string, string>): DailyTokenStats[] {
 	const days = new Map<string, DailyTokenStats>();
-	for (const { id, editor, repository, countsAsSession, rows } of sessions) {
+	for (const { id, editor, repository, countsAsSession, rows, tasks, lines } of sessions) {
 		const tokens = rows.reduce((sum, row) => sum + row.tokens, 0);
 		const interactions = rows.reduce((sum, row) => sum + row.interactions, 0);
 		const perDay = <T>(pick: (row: UsageSyncRow) => T): Record<string, T> => Object.fromEntries(rows.map(row => [row.day, pick(row)]));
@@ -101,15 +117,21 @@ function syncedDays(sessions: readonly SyncedSession[], repositories: ReadonlyMa
 			dailyFractions: tokens > 0 ? perDay(row => row.tokens / tokens) : {},
 			dailyInteractions: perDay(row => row.interactions),
 			dailyModelUsage: perDay(modelUsageOf),
+			...(tasks ? { taskCategory: largestShare(tasks), taskCategoryShares: tasks } : {}),
+			...(lines ? { linesAdded: lines.added, linesRemoved: lines.removed } : {}),
 		});
 	}
-	for (const day of days.values()) {
-		// The kind of task is not uploaded, and would show as "Conversation".
+	return sortedDailyStats(days);
+}
+
+/** The days of sessions whose kind of task was not uploaded. It is unknown, and would show as "Conversation". */
+function withoutTasks(days: DailyTokenStats[]): DailyTokenStats[] {
+	for (const day of days) {
 		delete day.taskCategoryTokens;
 		delete day.taskCategorySessions;
 		delete day.taskCategoryModelUsage;
 	}
-	return sortedDailyStats(days);
+	return days;
 }
 
 /** This machine's days with the sessions added, for the Chart. `local` is not changed. */
@@ -121,7 +143,11 @@ export function withSyncedDays(local: DailyTokenStats[], sessions: readonly Sync
 		return identity ? [[identity, name]] : [];
 	}));
 	const days = new Map(local.map(day => [day.date, day]));
-	for (const day of syncedDays(sessions, repositories)) {
+	const added = [
+		...syncedDays(sessions.filter(session => session.tasks), repositories),
+		...withoutTasks(syncedDays(sessions.filter(session => !session.tasks), repositories)),
+	];
+	for (const day of added) {
 		const own = days.get(day.date);
 		days.set(day.date, own ? addDailyStats(own, day) : day);
 	}

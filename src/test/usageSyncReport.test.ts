@@ -180,3 +180,19 @@ test('the report says when each environment last uploaded, also when an older mo
 	const { environments } = buildSyncedUsageReport(usageByEnvironment(copy, LAPTOP, [row('b', '2026-12-02', 1)]), '2026-11-01');
 	assert.deepEqual(environments.map(({ name, uploadedAt }) => [name, uploadedAt]), [['Laptop', undefined], ['Box', '2026-12-21T00:00:00.000Z']]);
 });
+
+test('the report adds up what the sessions did, per environment, kind of task and tool', () => {
+	const usage = [
+		{ environment: LAPTOP, rows: [row('a', '2026-12-01', 30), row('a', '2026-12-02', 70, { tasks: { Coding: 0.5, Testing: 0.5 }, lines: { added: 5, removed: 1 }, tools: { Bash: 2, Edit: 1 } })] },
+		{ environment: BOX, rows: [
+			row('b', '2026-12-02', 10, { tasks: { Coding: 0.333, 'Newer kind': 0.667 }, lines: { added: 2, removed: 2 }, tools: { Bash: 4 } }), row('old', '2026-12-02', 20),
+			row('gone', '2026-11-01', 9, { tools: { Bash: 100 } }),
+		] },
+	];
+	const report = buildSyncedUsageReport(usage, '2026-12-02');
+	assert.deepEqual([report.total.lines, report.total.toolCalls], [{ added: 7, removed: 3 }, 7]);
+	assert.deepEqual(report.environments.map(({ lines, toolCalls }) => [lines, toolCalls]), [[{ added: 5, removed: 1 }, 3], [{ added: 2, removed: 2 }, 4]]);
+	assert.deepEqual(report.tasks.map(({ task, tokens }) => [task, tokens]), [['Coding', 45], ['Testing', 35], [undefined, 20]]);
+	assert.deepEqual(report.tools, [{ tool: 'Bash', calls: 6, environments: ['Box', 'Laptop'] }, { tool: 'Edit', calls: 1, environments: ['Laptop'] }]);
+	assert.ok(!('lines' in buildSyncedUsageReport([{ environment: BOX, rows: [row('old', '2026-12-02', 20)] }], '2026-12-01').total), 'not measured is not 0');
+});

@@ -856,14 +856,16 @@ test('GitHub Auth tab: a githubAuthUpdated push (e.g. sign-out in VS Code\'s Acc
 
 /** What the host posts for the Environments tab; synthetic. */
 function syncedUsageView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-	const usage = { sessions: 1, interactions: 4, tokens: 1500, costUsd: 0.25 };
+	const usage = { sessions: 1, interactions: 4, tokens: 1500, costUsd: 0.25, toolCalls: 7 };
 	return {
 		checkedAt: '2026-12-28T10:00:00.000Z',
 		report: {
 			since: '2026-11-29',
-			total: { sessions: 2, interactions: 8, tokens: 3000, costUsd: 0.5 },
-			environments: [{ id: 'laptop-1', name: 'Laptop', type: 'local', thisMachine: true, ...usage }, { id: 'box-1', name: 'Box', type: 'container', thisMachine: false, uploadedAt: '2026-12-25T10:00:00.000Z', ...usage }],
+			total: { sessions: 2, interactions: 8, tokens: 3000, costUsd: 0.5, lines: { added: 1200, removed: 30 }, toolCalls: 14 },
+			environments: [{ id: 'laptop-1', name: 'Laptop', type: 'local', thisMachine: true, ...usage }, { id: 'box-1', name: 'Box', type: 'container', thisMachine: false, uploadedAt: '2026-12-25T10:00:00.000Z', lines: { added: 1200, removed: 30 }, ...usage }],
 			repositories: [{ repository: 'github.com/octo/<b>lib</b>', environments: ['Laptop', 'Box'], ...usage }, { environments: ['Box'], ...usage }],
+			tasks: [{ task: 'Debugging', tokens: 2000, costUsd: 0.4 }, { tokens: 1000, costUsd: 0.1 }],
+			tools: [{ tool: 'mcp__<i>srv</i>__run', calls: 9, environments: ['Box', 'Laptop'] }, { tool: 'Bash', calls: 5, environments: ['Box'] }],
 			sessions: [
 				{ environment: 'Box', environmentId: 'box-1', thisMachine: false, session: 'abcdef1234567890', title: '<img src=x onerror=alert(1)>', editor: 'Claude Code', repository: 'github.com/octo/app', models: [], lastActivity: '2026-12-27T09:00:00.000Z', interactions: 4, tokens: 1500, costUsd: 0.25, subAgents: 2 },
 				{ environment: 'Box', environmentId: 'box-1', thisMachine: false, session: 'fedcba0987654321', editor: 'Copilot CLI', models: [], lastActivity: '2026-12-26', interactions: 1, tokens: 10, costUsd: 0, subAgents: 0 },
@@ -979,16 +981,27 @@ test('Environments tab: asks for the usage when opened, and lists other environm
 	harness.post({ command: 'syncedUsage', view: syncedUsageView() });
 	assert.ok(document.getElementById('tab-environments').classList.contains('active'), 'the new content stays open');
 	const rendered = harness.text('#tab-environments') ?? '';
-	for (const expected of ['Laptop (this machine)', 'Box', 'container', '<img src=x onerror=alert(1)>', '(no title, fedcba09)', 'github.com/octo/app', 'Dec 26, 2026', '1.5K', '$0.25', 'Dec 25, 2026', 'Never', 'github.com/octo/<b>lib</b>', 'Laptop, Box', '(unknown repository)']) {
+	for (const expected of ['Laptop (this machine)', 'Box', 'container', '<img src=x onerror=alert(1)>', '(no title, fedcba09)', 'github.com/octo/app', 'Dec 26, 2026', '1.5K', '$0.25', 'Dec 25, 2026', 'Never', 'github.com/octo/<b>lib</b>', 'Laptop, Box', '(unknown repository)', '+1,200 −30', 'Debugging', '(not uploaded)', 'mcp__<i>srv</i>__run', 'Box, Laptop']) {
 		assert.ok(rendered.includes(expected), `shows ${expected}: ${rendered}`);
 	}
 	assert.equal(document.querySelector('#tab-environments img'), null, 'an uploaded title is text, never markup');
 
 	// Newest first; a click on the header sorts the other way round.
-	const firstTitle = (): string => document.querySelectorAll('#tab-environments table')[2].querySelector('tbody tr td:nth-child(3)').textContent;
+	const firstTitle = (): string => document.querySelectorAll('#tab-environments table')[4].querySelector('tbody tr td:nth-child(3)').textContent;
 	assert.ok(firstTitle().includes('<img'));
-	document.querySelectorAll('#tab-environments table')[2].querySelector('thead button').click();
+	document.querySelectorAll('#tab-environments table')[4].querySelector('thead button').click();
 	assert.ok(firstTitle().includes('no title'));
+});
+
+test('Environments tab: usage without lines, tool calls or kinds of task still shows', async () => {
+	await preloadBundle();
+	const harness = bootWebviewUnsettled(buildInitialData({ syncedUsageTab: 'usage' }), { activeTab: 'environments' });
+	await harness.settle();
+	const usage = { sessions: 1, interactions: 4, tokens: 1500, costUsd: 0.25 };
+	harness.post({ command: 'syncedUsage', view: { report: { since: '2026-11-29', total: usage, environments: [{ id: 'box-1', name: 'Box', type: 'container', thisMachine: false, ...usage }], sessions: [] } } });
+	const rendered = harness.text('#tab-environments') ?? '';
+	assert.ok(rendered.includes('Box') && rendered.includes('—'), rendered);
+	assert.ok(!rendered.includes('Checking GitHub') && !rendered.includes('Most used tools'), rendered);
 });
 
 test('Environments tab: only the access button may prompt for a sign-in, and a refresh asks again', async () => {

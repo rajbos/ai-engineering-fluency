@@ -16,6 +16,7 @@ import type { EfficiencySessionInput, EfficiencyViewData } from '../../src/effic
 import type { ChartDataPayload, DailyTokenStats, DailyRollupEntry, LanguageUsage, ModelUsage, ModelPricing, PeriodStats, UsageAnalysisStats } from '../../src/types';
 import type { TaskCategory, TaskCategoryBreakdown } from '../../src/taskClassification';
 import type { DailyExactUsage } from '../../src/cliUsageRecords';
+import type { UsageSyncActivity } from '../../src/usageSync';
 export type { PeriodStats, UsageAnalysisPeriod } from '../../src/types';
 
 /** Type alias for a single model pricing entry from modelPricing.json. */
@@ -97,6 +98,8 @@ export interface SessionData {
 	syncDetails?: {
 		title?: string;
 		lastActivity?: string;
+		/** Kind of task, lines of code and tool calls. Absent in entries from before these were uploaded. */
+		activity?: UsageSyncActivity;
 		/** DB-backed sessions: the session's own last-activity time these were read at, as `viewActivityMs`. */
 		activityMs?: number;
 	};
