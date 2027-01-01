@@ -66,16 +66,16 @@ function assertBothDetectors(filePath: string, expected: string): void {
 	assert.equal(getEditorTypeFromPath(filePath), expected, `extension: ${filePath}`);
 }
 
-test('CLI and shared labels agree on verified JetBrains runtime clients and unmatched fallback', () => {
+test('CLI and shared labels agree on verified JetBrains and VS Code runtime clients and unmatched fallback', () => {
 	const root = fs.mkdtempSync(path.join(__dirname, 'editor-origin-'));
 	try {
 		const file = path.join(root, '.copilot', 'session-state', '11111111-1111-4111-8111-111111111111', 'events.jsonl');
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		const yaml = path.join(path.dirname(file), 'workspace.yaml');
 		assertBothDetectors(file, 'Copilot CLI');
-		for (const marker of ['copilot-intellij', 'air-plugin:idea']) {
+		for (const [marker, label] of [['copilot-intellij', 'JetBrains'], ['air-plugin:idea', 'JetBrains'], ['vscode-agent-host', 'VS Code']]) {
 			fs.writeFileSync(yaml, `client_name: ${marker}\n`);
-			assertBothDetectors(file, 'JetBrains');
+			assertBothDetectors(file, label);
 		}
 		fs.writeFileSync(yaml, 'producer: copilot-agent\nclient_name: unrelated\n');
 		assertBothDetectors(file, 'Copilot CLI');

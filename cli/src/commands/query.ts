@@ -27,14 +27,16 @@ import { findWorkspacePathForDiscoveredPath, getEcosystemDisplayName } from '../
 import { createSessionAttributesCache, resolveSessionAttributes, type SessionAttributesCache } from '../../../src/sessionRepository';
 import { MAX_SESSION_FILE_BYTES } from '../../../src/utils/safeFileRead';
 import { sanitizeForDisplay } from '../../../src/utils/terminalSanitize';
-import { noteJetBrainsCopilotSession, primeJetBrainsCopilotSession } from '../../../src/workspaceHelpers';
+import type { CopilotRuntimeHost } from '../../../src/copilotCliStore';
+import { noteCopilotRuntimeHost, primeCopilotRuntimeHost } from '../../../src/workspaceHelpers';
 import {
 	createEmptyIndex,
 	extractMessagesFromSessionContent,
 	fingerprintKey,
-	jetBrainsOriginChanged,
+	indexedRuntimeHost,
 	loadSearchIndexFromDisk,
 	messagesFromTurns,
+	runtimeHostChanged,
 	saveSearchIndexToDisk,
 	sessionNeedsReindex,
 	updateSearchIndex,
@@ -119,12 +121,12 @@ export interface CollectedSearchSources {
 export async function collectSearchSources(files: readonly string[], opts: CollectSearchSourcesOptions): Promise<CollectedSearchSources> {
 	const ecosystems = getEcosystems();
 	const attrsCache = createSessionAttributesCache();
-	interface FileStamp { file: string; fingerprint: string; jetBrainsOrigin: boolean | undefined }
+	interface FileStamp { file: string; fingerprint: string; runtimeHost: CopilotRuntimeHost | null | undefined }
 	const stamps = await runWithConcurrency([...files], async (file): Promise<FileStamp | null> => {
 		try {
 			const stats = await statSessionFile(file);
 			const version = await sessionVersion(file, { mtimeMs: stats.mtimeMs, size: stats.size });
-			return { file, fingerprint: fingerprintKey(version), jetBrainsOrigin: await primeJetBrainsCopilotSession(file) };
+			return { file, fingerprint: fingerprintKey(version), runtimeHost: await primeCopilotRuntimeHost(file) };
 		} catch {
 			return null; // vanished between discovery and stat: not live, not changed
 		}
@@ -136,14 +138,13 @@ export async function collectSearchSources(files: readonly string[], opts: Colle
 	for (const entry of stamps) {
 		if (!entry) { continue; }
 		liveFiles.push(entry.file);
-		const originChanged = jetBrainsOriginChanged(opts.index, entry.file, entry.jetBrainsOrigin);
+		const originChanged = runtimeHostChanged(opts.index, entry.file, entry.runtimeHost);
 		if (!opts.force && !originChanged && !sessionNeedsReindex(opts.index, entry.file, entry.fingerprint)) {
 			skippedUnchanged++;
 			continue;
 		}
-		if (entry.jetBrainsOrigin === undefined && opts.index.sessions[opts.index.byFile[entry.file]]?.editor === 'JetBrains') {
-			noteJetBrainsCopilotSession(entry.file, true);
-		}
+		const knownHost = indexedRuntimeHost(opts.index, entry.file);
+		if (entry.runtimeHost === undefined && knownHost) { noteCopilotRuntimeHost(entry.file, knownHost); }
 		changed.push(entry);
 	}
 

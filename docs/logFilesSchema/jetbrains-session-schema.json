@@ -61,7 +61,7 @@
       "attribution": "Exactly one top-level client_name field with a verified value labels the existing runtime session JetBrains. Paired single or double quotes are supported. Missing, duplicate, oversized or unrecognized metadata leaves existing attribution unchanged; cached CLI attribution upgrades when verified metadata becomes available.",
       "accounting": "CopilotCliAdapter remains the parser and discovery owner. Tokens, models, exact billing and interaction totals retain runtime behavior, including the existing cli interaction-mode bucket. No second session or token stream is added.",
       "nonEvidence": "producer: copilot-agent, hostType: github, and IDE conversation IDs do not establish JetBrains origin. No Nitrite reader or JVM dependency is used.",
-      "implementation": "src/workspaceHelpers.ts isJetBrainsCopilotSessionFile() and src/copilotCliStore.ts isJetBrainsCopilotWorkspaceYaml()."
+      "implementation": "src/workspaceHelpers.ts copilotRuntimeHost() and src/copilotCliStore.ts copilotRuntimeHostFromWorkspaceYaml(). The same code labels VS Code agent host sessions (client_name: vscode-agent-host) VS Code."
     },
     "ideLog": {
       "path": "{IDE config root}/log/idea.log",

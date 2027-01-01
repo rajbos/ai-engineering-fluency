@@ -40,7 +40,7 @@ The dashboard tracks these interaction modes:
 - **💬 Ask Mode (Chat)**: Regular conversational interactions where you ask Copilot questions or request explanations in the chat panel
 - **🤖 Agent Mode**: Autonomous task execution where Copilot operates as an independent agent in the chat panel
 - **📋 Plan Mode / ⚡ Custom Agent**: Plan-mode and custom-agent (.agent.md) interactions
-- **🖥️ CLI**: Interactions in terminal-based agent CLIs (Copilot CLI, Claude Code CLI, OpenCode, Crush, Mistral Vibe, Hermes, Pi, etc.)
+- **🖥️ CLI**: Interactions in terminal-based agent CLIs (Copilot CLI, Claude Code CLI, OpenCode, Crush, Mistral Vibe, Hermes, Pi, etc.). Sessions from VS Code's Copilot harness and the JetBrains Copilot runtime count here too: they run the Copilot CLI runtime, although their editor is shown as VS Code or JetBrains
 - **✨ Copilot App**: Subset of Copilot CLI usage — sessions started via the Copilot desktop app (detected from `client_name: github/autopilot` in the session's `workspace.yaml`), broken out from terminal CLI usage
 - **🖥️ Claude Desktop**: Claude Code sessions launched from the standalone Claude Desktop app (detected via the session's `entrypoint` field), broken out from terminal CLI usage
 - **🧩 Claude (VS Code)**: Claude Code sessions running inside an IDE, e.g. the VS Code extension (also detected via `entrypoint`), broken out from terminal CLI usage

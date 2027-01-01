@@ -2,6 +2,7 @@ import test from 'node:test';
 import * as assert from 'node:assert/strict';
 import { computeSurfaceMix, hasExplicitContextAffordance, totalModeInteractions } from '../surfaceProfile';
 import { createEmptySessionUsageAnalysis, mergeUsageAnalysis } from '../usageAnalysis';
+import { createEmptyUsageAnalysisPeriod } from '../usageAnalysisMerge';
 import { blendSurfaceStages } from '../maturityScoring';
 import type { ModeUsage, UsageAnalysisPeriod } from '../types';
 
@@ -77,4 +78,16 @@ test('blendSurfaceStages: explicit references always count in full; agent-first 
 	// Out-of-range shares are clamped.
 	assert.equal(blendSurfaceStages(1, 4, 7), 4);
 	assert.equal(blendSurfaceStages(2, 4, Number.NaN), 2);
+});
+
+test('Copilot harness sessions labelled VS Code are scored as an agent-first surface', () => {
+	const period = createEmptyUsageAnalysisPeriod();
+	const session = (usage: Partial<ModeUsage>) => ({ ...createEmptySessionUsageAnalysis(), modeUsage: modes(usage) });
+	mergeUsageAnalysis(period, session({ cli: 6 }), 'VS Code');
+	mergeUsageAnalysis(period, session({ ask: 1, agent: 3 }), 'VS Code');
+	assert.deepEqual(period.interactionsByEditor, { 'Copilot harness': 6, 'VS Code': 4 });
+	const mix = computeSurfaceMix(period.modeUsage, period.interactionsByEditor);
+	assert.equal(mix.explicitInteractions, 4);
+	assert.equal(mix.agentNativeInteractions, 6);
+	assert.deepEqual(mix.agentNativeSurfaces, ['Copilot harness']);
 });

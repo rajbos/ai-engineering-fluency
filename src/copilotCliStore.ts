@@ -58,9 +58,27 @@ export function isCopilotAppClientName(clientName: string | null | undefined): b
 	return clientName === 'github/autopilot';
 }
 
-/** Verified runtime client names for JetBrains Regular Chat and IntelliJ ACP respectively. */
-export function isJetBrainsCopilotClientName(clientName: string | null | undefined): boolean {
-	return clientName === 'copilot-intellij' || clientName === 'air-plugin:idea';
+/** Editors that run the Copilot runtime themselves, by the label their sessions get. */
+export type CopilotRuntimeHost = 'JetBrains' | 'VS Code';
+
+/**
+ * Verified runtime client names: JetBrains Regular Chat, IntelliJ ACP, and the VS Code agent host (the Copilot
+ * harness). VS Code stable and Insiders write the same name, so both are labelled 'VS Code'.
+ */
+const COPILOT_RUNTIME_HOSTS: ReadonlyMap<string, CopilotRuntimeHost> = new Map([
+	['copilot-intellij', 'JetBrains'],
+	['air-plugin:idea', 'JetBrains'],
+	['vscode-agent-host', 'VS Code'],
+]);
+
+/** The editor behind a session's `client_name`, or undefined for the terminal CLI, the desktop app and unknown clients. */
+export function copilotRuntimeHostFromClientName(clientName: string | null | undefined): CopilotRuntimeHost | undefined {
+	return clientName ? COPILOT_RUNTIME_HOSTS.get(clientName) : undefined;
+}
+
+/** True when a label is one {@link copilotRuntimeHostFromClientName} can give. */
+export function isCopilotRuntimeHostLabel(label: string | undefined): label is CopilotRuntimeHost {
+	return label === 'JetBrains' || label === 'VS Code';
 }
 
 /** Read only a unique, valid top-level scalar client marker. */
@@ -72,8 +90,8 @@ export function getCopilotWorkspaceClientName(content: string): string | undefin
 }
 
 /** Empty or conflicting fields are not attribution evidence. */
-export function isJetBrainsCopilotWorkspaceYaml(content: string): boolean {
-	return isJetBrainsCopilotClientName(getCopilotWorkspaceClientName(content));
+export function copilotRuntimeHostFromWorkspaceYaml(content: string): CopilotRuntimeHost | undefined {
+	return copilotRuntimeHostFromClientName(getCopilotWorkspaceClientName(content));
 }
 
 export interface CliStoreTurn {

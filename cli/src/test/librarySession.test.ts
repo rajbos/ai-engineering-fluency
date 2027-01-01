@@ -125,9 +125,9 @@ test('cache: an unchanged file is not re-parsed; appending to it is', async () =
 	assert.equal(await analyzeSessionFile(file), third);
 });
 
-test('cache: both JetBrains clients refine an unchanged runtime without changing accounting', async () => {
+test('cache: JetBrains and VS Code clients refine an unchanged runtime without changing accounting', async () => {
 	const files: string[] = [];
-	for (const marker of ['copilot-intellij', 'air-plugin:idea']) {
+	for (const [marker, label] of [['copilot-intellij', 'JetBrains'], ['air-plugin:idea', 'JetBrains'], ['vscode-agent-host', 'VS Code']]) {
 		const file = copilotCliSession();
 		files.push(file);
 		const first = await analyzeSessionFile(file);
@@ -139,7 +139,7 @@ test('cache: both JetBrains clients refine an unchanged runtime without changing
 		fs.writeFileSync(yaml, `client_name: ${marker}\n`);
 		const refined = await analyzeSessionFile(file);
 		assert.ok(refined);
-		assert.deepEqual(refined, { ...first, editorSource: 'JetBrains' });
+		assert.deepEqual(refined, { ...first, editorSource: label });
 		assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
 		assert.ok(Object.isFrozen(refined));
 		assert.equal(await analyzeSessionFile(file), refined);
@@ -149,8 +149,8 @@ test('cache: both JetBrains clients refine an unchanged runtime without changing
 		assert.equal(await analyzeSessionFile(file), refined, 'missing metadata preserves verified cached attribution');
 	}
 	const results = await analyzeSessionFiles([...files, files[0]]);
-	assert.equal(results.size, 2, 'each existing runtime is counted once');
-	assert.equal([...results.values()].reduce((total, usage) => total + usage.interactions, 0), 4);
+	assert.equal(results.size, 3, 'each existing runtime is counted once');
+	assert.equal([...results.values()].reduce((total, usage) => total + usage.interactions, 0), 6);
 });
 
 test('CLI cache paths persist late JetBrains attribution without reparsing the runtime', async () => {
