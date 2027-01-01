@@ -73,6 +73,30 @@ this is meant to prevent.
 |---|---|
 | `unit` | `pnpm run test:node` |
 
+### Moving tests toward behavioral contracts
+
+Prefer a small number of synthetic scenarios through a real public boundary over
+separate tests for every implementation helper. For example, the CLI
+`sessionCountConsistency.test.ts` runs the built CLI in an isolated fake home and
+checks that `usage`, `usage-analysis`, `chart`, and `all` agree for populated and
+empty data. This exercises discovery, parsing, aggregation and serialization
+together; the existing lower-level tests still cover sub-agent and daily-count
+edges that this CLI fixture does not.
+
+Good next candidates are the same session fixtures across editor adapters and
+hosts, and authenticated HTTP responses and exports on the sharing server. Assert
+meaningful values and privacy invariants, not only that JSON parses or that two
+outputs happen to agree. Keep targeted unit tests for boundary cases, security,
+errors, and algorithms that are hard to reach or diagnose through a public API.
+
+Migrate incrementally: add the contract test first, then compare the affected
+modules' line, function and branch coverage and relevant mutation results before
+removing a lower-level test. The extension's `pnpm run test:coverage` thresholds
+cover only its configured subset of modules and run the extension test suite;
+they do not measure a spawned CLI process. A passing threshold is therefore not
+proof that a CLI contract replaces a unit test's coverage. Keep the existing
+test where comparable coverage and behavior have not been demonstrated.
+
 ### `ui` — what the panels actually do when you click them
 
 | Check | Command | Catches |
