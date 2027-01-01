@@ -257,7 +257,9 @@ of `render()`), so changing scope repeatedly does not leak canvases.
 
 | Concern | Location |
 |---|---|
-| Ranges, resolutions, buckets, bucketed series, editor/vendor helpers | `src/efficiencyAnalysis.ts` |
+| Ranges, resolutions, buckets | `src/efficiencyBuckets.ts` |
+| Bucketed series, editor helpers | `src/efficiencyAnalysis.ts` |
+| Model and harness comparison, model vendor filter | `src/modelComparison.ts` |
 | Scope state, persistence, drill navigation | `vscode-extension/src/webview/efficiency/viewState.ts` |
 | Toolbar rendering, chart wiring | `vscode-extension/src/webview/efficiency/main.ts` |
 | Per-editor daily aggregation, payload assembly | `vscode-extension/src/extension.ts` |

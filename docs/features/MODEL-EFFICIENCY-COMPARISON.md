@@ -277,7 +277,7 @@ The webview receives one row per (day, editor) pair, built by
 those rows by each editor's share of the day's model tokens, so the shares sum
 back to 1 and the unfiltered task mix is identical to the unsplit day's.
 
-The comparison engine itself lives in `src/efficiencyAnalysis.ts`
+The comparison engine itself lives in `src/modelComparison.ts`
 (`computeModelPeriodMetrics`, `listComparableModels`, `compareModels`,
 `buildModelBucketSeries`, `selectModelDaysForEditor`, `listModelVendors`,
 `filterModelsByVendor`) and is shared, so the CLI and other hosts can consume

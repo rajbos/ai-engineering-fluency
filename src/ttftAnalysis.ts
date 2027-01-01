@@ -4,6 +4,7 @@
  * Diagnostics Report's Research > TTFT tab. Pure aggregation — no file I/O; the extension
  * host collects TtftSample[] across many sessions' debug logs and passes them in here.
  */
+import { fmtWeekLabel, getMondayOfWeek } from './efficiencyBuckets';
 import type { TtftSample } from './tokenEstimation';
 
 export type TtftGranularity = 'day' | 'week' | 'month';
@@ -34,23 +35,6 @@ export interface TtftModelSeries {
 
 function fmtDayKey(d: Date): string {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function getMondayOfWeek(d: Date): Date {
-	const copy = new Date(d);
-	copy.setHours(0, 0, 0, 0);
-	const day = copy.getDay();
-	copy.setDate(copy.getDate() - (day === 0 ? 6 : day - 1));
-	return copy;
-}
-
-function fmtWeekLabel(monday: Date): string {
-	const sunday = new Date(monday);
-	sunday.setDate(monday.getDate() + 6);
-	if (monday.getMonth() === sunday.getMonth()) {
-		return `${monday.toLocaleDateString('en-US', { month: 'short' })} ${monday.getDate()}–${sunday.getDate()}`;
-	}
-	return `${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}–${sunday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 }
 
 /** Returns the bucket key + display label the given local day falls into for a granularity. */
