@@ -139,9 +139,6 @@ export class OptimizationBacklogPayloadCache {
 	}
 }
 
-/** Messages the Optimization section posts (the webview side mirrors these command names). */
-export type BacklogWebviewCommand = 'backlogPreview' | 'backlogApply';
-
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
